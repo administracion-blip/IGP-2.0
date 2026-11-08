@@ -698,22 +698,8 @@ export default function PedidosCompletadosScreen() {
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Error al actualizar preparada');
       await fetchLineas(pedidoId);
-      const lineasTrasToggle = lineas.map((l) => (String(l.LineaIndex) === lineaIndex ? { ...l, Preparada: nuevoValor } : l));
-      const todasPreparadas = lineasTrasToggle.length > 0 && lineasTrasToggle.every((l) => !!l.Preparada);
-      const estadoActual = String(valorEnLocal(pedidoParaLineas, 'Estado') ?? '');
-      if (todasPreparadas) {
-        await apiFetch('/api/pedidos', {
-          method: 'PUT',
-          body: JSON.stringify({ Id: pedidoId, Estado: 'Completado' }),
-        });
-        setPedidoParaLineas((p) => (p ? { ...p, Estado: 'Completado' } : null));
-        refetch();
-      } else if (estadoActual === 'Completado') {
-        await apiFetch('/api/pedidos', {
-          method: 'PUT',
-          body: JSON.stringify({ Id: pedidoId, Estado: 'Pendiente' }),
-        });
-        setPedidoParaLineas((p) => (p ? { ...p, Estado: 'Pendiente' } : null));
+      if (data.estadoPedido) {
+        setPedidoParaLineas((p) => (p ? { ...p, Estado: String(data.estadoPedido) } : null));
         refetch();
       }
     } catch (e) {
@@ -756,7 +742,7 @@ export default function PedidosCompletadosScreen() {
           return (
             <View key={key} style={styles.lineasTableRow}>
               <View style={styles.lineasColPreparada}>
-                {READ_ONLY ? (
+                {READ_ONLY || !hasPermiso('pedidos.preparar') ? (
                   <MaterialIcons name={preparada ? 'check-circle' : 'check-circle-outline'} size={22} color={preparada ? '#16a34a' : '#94a3b8'} />
                 ) : (
                   <TouchableOpacity

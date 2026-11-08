@@ -18,6 +18,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'secreto-solo-para-las-prueba
 const { docClient, tables } = await import('../lib/db.js');
 const { crearDynamoMemoria } = await import('./dynamoMemoria.mjs');
 const { invalidarContextoAcceso } = await import('../lib/tasks/acceso.js');
+const { invalidarPermisosRol } = await import('../lib/permisos/cachePermisos.js');
 const { invalidarMaestroLocales } = await import('../lib/alcance.js');
 const { olvidarAlmacenGeneralCacheado } = await import('../lib/pedidos/almacenGeneral.js');
 const { default: pedidosRouter } = await import('../routes/pedidos.js');
@@ -109,6 +110,8 @@ function montar() {
   for (const p of ['pedidos.borrar', 'pedidos.borrar_enviado', 'pedidos.editar_enviado']) {
     for (const rol of ['Local', 'SuperUser']) db.sembrar(tables.rolesPermisos, { PK: `ROL#${rol}`, SK: `PERMISO#${p}` });
   }
+  db.sembrar(tables.rolesPermisos, { PK: 'ROL#SuperUser', SK: 'PERMISO#pedidos.preparar' });
+  invalidarPermisosRol();
   db.sembrar(tables.almacenes, { Id: '1', Nombre: 'ALMACEN GENERAL' });
   db.sembrar(tables.almacenes, { Id: '2', Nombre: 'Almacen Norte' });
   db.sembrar(tables.locales, { id_Locales: '000001', nombre: 'DISTRIBUIDORA', empresa: 'Central SL', 'almacen origen': 'ALMACEN GENERAL' });

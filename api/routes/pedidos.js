@@ -970,22 +970,25 @@ router.post('/pedidos', async (req, res) => {
     const ahora = new Date().toISOString();
     const fecha = String(body.Fecha ?? '').trim();
     const año = añoDesdeFecha(fecha) ?? new Date().getFullYear();
+    // El alta no admite otro estado: cambiarlo en silencio a Borrador ocultaría
+    // que el cliente pretendía dejarlo ya enviado o completado.
+    const estadoRecibido = body.Estado != null ? String(body.Estado).trim() : '';
+    if (estadoRecibido && estadoRecibido !== ESTADO_BORRADOR) {
+      return res.status(400).json({ error: 'Un pedido nuevo solo puede crearse en Borrador' });
+    }
     const baseItem = {
       LocalId: String(body.LocalId ?? '').trim(),
       AlmacenOrigenId: String(body.AlmacenOrigenId ?? '').trim(),
       AlmacenDestinoId: String(body.AlmacenDestinoId ?? '').trim(),
       TotalAlbaran: typeof body.TotalAlbaran === 'number' ? body.TotalAlbaran : parseFloat(String(body.TotalAlbaran ?? 0)) || 0,
       Fecha: fecha,
-      Estado: String(body.Estado ?? ESTADO_BORRADOR).trim() || ESTADO_BORRADOR,
+      Estado: ESTADO_BORRADOR,
       // Tipo de movimiento: 'Pedido' (general → local) o 'Devolucion' (local → general).
       Tipo: String(body.Tipo ?? 'Pedido').trim() === 'Devolucion' ? 'Devolucion' : 'Pedido',
       CreadoEn: body.CreadoEn ?? ahora,
       CreadoPor: String(body.CreadoPor ?? req.user?.email ?? '').trim(),
       Notas: String(body.Notas ?? '').trim(),
     };
-    if (baseItem.Estado === 'Enviado') {
-      baseItem.EnviadoEn = ahora;
-    }
 
     if (!(await permiteEscribirPedido(req, baseItem))) return sinAccesoLocal(res);
 
@@ -1091,6 +1094,12 @@ router.put('/pedidos', async (req, res) => {
     if (estadoExistente && estadoExistente !== ESTADO_BORRADOR) {
       if (!(await hasPermission(req.user, 'pedidos.editar_enviado'))) {
         return res.status(403).json({ error: 'No puedes modificar un pedido ya enviado' });
+      }
+    }
+    const estadoSolicitado = body.Estado != null ? String(body.Estado).trim() : estadoExistente;
+    if (estadoSolicitado === 'Completado' && estadoExistente !== 'Completado') {
+      if (!(await hasPermission(req.user, 'pedidos.preparar'))) {
+        return res.status(403).json({ error: 'No tienes permiso para preparar pedidos' });
       }
     }
     const fijar = {
@@ -1438,6 +1447,11 @@ router.put('/pedidos/:pedidoId/lineas', async (req, res) => {
 
     const cabecera = await getCabeceraPedido(pedidoId);
     if (!(await permitePedido(req, cabecera))) return sinAccesoLocal(res);
+    // Marcar o desmarcar Preparada (y, con la última línea, pasar a Completado)
+    // es preparar el pedido. El alcance ya se ha comprobado: este permiso no lo sustituye.
+    if (body.Preparada != null && !(await hasPermission(req.user, 'pedidos.preparar'))) {
+      return res.status(403).json({ error: 'No tienes permiso para preparar pedidos' });
+    }
     const estadoPadre = cabecera ? String(cabecera.Estado ?? '') : null;
     if (!soloPreparada) {
       if (estadoPadre && estadoPadre !== ESTADO_BORRADOR) {

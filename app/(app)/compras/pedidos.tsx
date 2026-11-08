@@ -611,7 +611,7 @@ export default function PedidosScreen() {
         AlmacenDestinoId: form.AlmacenDestinoId.trim(),
         TotalAlbaran: totalAlbaranCalculado,
         Fecha: fechaIso,
-        Estado: form.Estado || 'Borrador',
+        Estado: editingPedidoId != null ? (form.Estado || 'Borrador') : 'Borrador',
         Notas: form.Notas.trim(),
       };
       const res = await apiFetch('/api/pedidos', {
@@ -860,22 +860,8 @@ export default function PedidosScreen() {
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Error al actualizar preparada');
       await fetchLineas(pedidoId);
-      const lineasTrasToggle = lineas.map((l) => (String(l.LineaIndex) === lineaIndex ? { ...l, Preparada: nuevoValor } : l));
-      const todasPreparadas = lineasTrasToggle.length > 0 && lineasTrasToggle.every((l) => !!l.Preparada);
-      const estadoActual = String(valorEnLocal(pedidoParaLineas, 'Estado') ?? '');
-      if (todasPreparadas) {
-        await apiFetch('/api/pedidos', {
-          method: 'PUT',
-          body: JSON.stringify({ Id: pedidoId, Estado: 'Completado' }),
-        });
-        setPedidoParaLineas((p) => (p ? { ...p, Estado: 'Completado' } : null));
-        refetch();
-      } else if (estadoActual === 'Completado') {
-        await apiFetch('/api/pedidos', {
-          method: 'PUT',
-          body: JSON.stringify({ Id: pedidoId, Estado: 'Pendiente' }),
-        });
-        setPedidoParaLineas((p) => (p ? { ...p, Estado: 'Pendiente' } : null));
+      if (data.estadoPedido) {
+        setPedidoParaLineas((p) => (p ? { ...p, Estado: String(data.estadoPedido) } : null));
         refetch();
       }
     } catch (e) {
@@ -908,6 +894,7 @@ export default function PedidosScreen() {
   // Enviar solo saca un borrador hacia almacén. En Completado (y el resto) no
   // debe reaparecer: volver a Enviado borra CompletadoEn.
   const puedeEnviar = estadoPedidoActual === 'Borrador';
+  const puedePreparar = hasPermiso('pedidos.preparar');
   const puedeEditarEnviado = hasPermiso('pedidos.editar_enviado');
   const puedeBorrarEnviado = hasPermiso('pedidos.borrar_enviado');
   /**
@@ -1065,8 +1052,9 @@ export default function PedidosScreen() {
             <View key={key} style={styles.lineasTableRow}>
               <View style={styles.lineasColPreparada}>
                 <TouchableOpacity
-                  onPress={() => togglePreparadaLinea(key)}
-                  disabled={guardandoPreparada !== null || pedidoActualFacturado}
+                  onPress={() => puedePreparar && togglePreparadaLinea(key)}
+                  disabled={!puedePreparar || guardandoPreparada !== null || pedidoActualFacturado}
+                  accessibilityState={{ disabled: !puedePreparar }}
                   style={[styles.lineasCheckBtn, preparada && styles.lineasCheckBtnActive]}
                 >
                   {guardandoPreparada === key ? (
@@ -1891,7 +1879,11 @@ export default function PedidosScreen() {
                 <View style={styles.formGroup}>
                   <Text style={styles.formLabel}>Estado</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerRow}>
-                    {ESTADOS.map((est) => {
+                    {ESTADOS.filter((est) => {
+                      if (editingPedidoId == null) return est === 'Borrador';
+                      if (est === 'Completado') return puedePreparar || form.Estado === 'Completado';
+                      return true;
+                    }).map((est) => {
                       const sel = form.Estado === est;
                       return (
                         <TouchableOpacity
