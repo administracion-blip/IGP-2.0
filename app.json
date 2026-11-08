@@ -33,7 +33,15 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "name": "IGP",
+      "shortName": "IGP",
+      "lang": "es",
+      "themeColor": "#0ea5e9",
+      "backgroundColor": "#f8fafc",
+      "display": "standalone",
+      "startUrl": "/",
+      "scope": "/"
     },
     "plugins": [
       "expo-router",
