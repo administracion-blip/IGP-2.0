@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -31,8 +24,11 @@ import {
   puedeProgramacionActuaciones,
   puedeGestionarArtistas,
 } from '../../lib/permisosModulos';
-import { HubNavCard } from '../../components/ui/HubNavCard';
-import { hubAccentById } from '../../lib/hubNavAccent';
+import { MIN_TOUCH } from '../../constants/layout';
+import { EstadoVacio } from '../../components/ui/EstadoVacio';
+import { Etiqueta } from '../../components/ui/Etiqueta';
+import { Skeleton } from '../../components/ui/Skeleton';
+import { Tarjeta } from '../../components/ui/Tarjeta';
 
 type ActuacionDia = {
   id_actuacion: string;
@@ -88,6 +84,14 @@ function minutosHoraInicio(hora: string | undefined): number {
   return hh * 60 + mm;
 }
 
+function iniciales(nombre: string): string {
+  const partes = nombre.split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return '?';
+  const primera = partes[0].charAt(0);
+  const segunda = partes.length > 1 ? partes[1].charAt(0) : '';
+  return (primera + segunda).toUpperCase() || '?';
+}
+
 /** Importe a pagar por actuación: final si existe, si no previsto. */
 function importeMusicoActuacion(a: ActuacionDia): number {
   if (a.importe_final != null && !Number.isNaN(Number(a.importe_final))) return num(a.importe_final);
@@ -97,9 +101,7 @@ function importeMusicoActuacion(a: ActuacionDia): number {
 export default function ActuacionesIndexScreen() {
   const router = useRouter();
   const { hasPermiso } = useAuth();
-  const { width: winWidth } = useBreakpoint();
-  // 900 no es un breakpoint del sistema (768 / 1024).
-  const isNarrow = winWidth < 900;
+  const { isPhone, isTablet, isDesktop } = useBreakpoint();
   const puedeArtistas = puedeGestionarArtistas(hasPermiso);
   const puedeProgramacion = puedeProgramacionActuaciones(hasPermiso);
 
@@ -139,27 +141,38 @@ export default function ActuacionesIndexScreen() {
     try {
       const r = await apiFetch(`/api/actuaciones?${qs.toString()}`);
       const d = await r.json();
+      if (fecha !== diaSeleccionadoRef.current) return;
       if (d.error) setError(d.error);
       setActuaciones(Array.isArray(d.actuaciones) ? d.actuaciones : []);
     } catch (e) {
+      if (fecha !== diaSeleccionadoRef.current) return;
       setError(e instanceof Error ? e.message : 'Error de red');
       setActuaciones([]);
     } finally {
-      setLoadingActs(false);
+      if (fecha === diaSeleccionadoRef.current) setLoadingActs(false);
     }
   }, []);
 
+  const previsionToken = useRef(0);
+
   const cargarPrevisiones = useCallback(
     async (fecha: string, acts: ActuacionDia[]) => {
+      const token = ++previsionToken.current;
+      const sigueVigente = () =>
+        token === previsionToken.current && fecha === diaSeleccionadoRef.current;
       const workplaceIds = new Set<string>();
       for (const a of acts) {
-        const idLoc = formatId6(String(a.id_local ?? ''));
-        const loc = locPorIdLocal.get(idLoc);
+        const rawId = String(a.id_local ?? '').trim();
+        if (!rawId) continue;
+        const loc = locPorIdLocal.get(formatId6(rawId));
         const wp = (loc?.agoraCode ?? loc?.AgoraCode ?? '').toString().trim();
         if (wp) workplaceIds.add(wp);
       }
       if (workplaceIds.size === 0) {
-        setPrevisionPorWorkplace({});
+        if (sigueVigente()) {
+          setPrevisionPorWorkplace({});
+          setLoadingPrev(false);
+        }
         return;
       }
       setLoadingPrev(true);
@@ -176,8 +189,9 @@ export default function ActuacionesIndexScreen() {
             }
           }),
         );
-        setPrevisionPorWorkplace(next);
       } finally {
+        if (!sigueVigente()) return;
+        setPrevisionPorWorkplace(next);
         setLoadingPrev(false);
       }
     },
@@ -193,6 +207,8 @@ export default function ActuacionesIndexScreen() {
   );
 
   useEffect(() => {
+    setPrevisionPorWorkplace({});
+    setLoadingPrev(false);
     void cargarActuacionesDia(diaSeleccionado);
   }, [diaSeleccionado, cargarActuacionesDia]);
 
@@ -207,14 +223,12 @@ export default function ActuacionesIndexScreen() {
       { idKey: string; nombreLocal: string; workplaceId: string; acts: ActuacionDia[] }
     >();
     for (const a of actuaciones) {
-      const idKey = formatId6(String(a.id_local ?? ''));
-      const loc = idKey ? locPorIdLocal.get(idKey) : undefined;
+      const rawId = String(a.id_local ?? '').trim();
+      const nombreSnapshot = a.local_nombre_snapshot?.trim() || '';
+      const idKey = rawId ? formatId6(rawId) : `nombre:${nombreSnapshot || 'sin-local'}`;
+      const loc = rawId ? locPorIdLocal.get(idKey) : undefined;
       const nombreLocal =
-        (a.local_nombre_snapshot?.trim() ||
-          loc?.nombre ||
-          loc?.Nombre ||
-          idKey ||
-          'Local')?.toString() ?? 'Local';
+        nombreSnapshot || loc?.nombre || loc?.Nombre || (rawId ? idKey : 'Local');
       const workplaceId = (loc?.agoraCode ?? loc?.AgoraCode ?? '').toString().trim();
       if (!map.has(idKey || '_')) {
         map.set(idKey || '_', {
@@ -243,316 +257,442 @@ export default function ActuacionesIndexScreen() {
     [actuaciones],
   );
 
-  const panelDia = (
-    <View style={[styles.panelDerecha, isNarrow && styles.panelDerechaNarrow]}>
-      <View style={styles.fechaNav}>
-        <TouchableOpacity
-          onPress={() => setDiaSeleccionado((d) => addDaysIso(d, -1))}
-          style={styles.fechaNavBtn}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          <MaterialIcons name="chevron-left" size={26} color={colors.accent} />
-        </TouchableOpacity>
-        <View style={styles.fechaNavCenter}>
-          <Text style={styles.fechaNavTitulo} numberOfLines={2}>
-            {formatFechaLargaEs(diaSeleccionado)}
-          </Text>
-          <TouchableOpacity onPress={() => setDiaSeleccionado(fechaJornadaNegocioIso())} style={styles.hoyLink}>
-            <Text style={styles.hoyLinkText}>Hoy</Text>
-          </TouchableOpacity>
-        </View>
-        <TouchableOpacity
-          onPress={() => setDiaSeleccionado((d) => addDaysIso(d, 1))}
-          style={styles.fechaNavBtn}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          <MaterialIcons name="chevron-right" size={26} color={colors.accent} />
-        </TouchableOpacity>
-      </View>
+  const tocarFecha = { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH };
 
-      <View style={styles.totalDiaRow}>
-        <Text style={styles.totalDiaLabel}>TOTAL DEL DÍA</Text>
-        <Text style={styles.totalDiaValor}>
-          {loadingActs ? '…' : formatMoneda(totalDiaMusico)}
+  const fechaNav = (
+    <View style={[styles.fechaNav, isPhone && styles.fechaNavLlena]}>
+      <TouchableOpacity
+        onPress={() => {
+          setLoadingActs(true);
+          setDiaSeleccionado((d) => addDaysIso(d, -1));
+        }}
+        style={[styles.fechaNavBtn, tocarFecha]}
+        accessibilityRole="button"
+        accessibilityLabel="Día anterior"
+      >
+        <MaterialIcons name="chevron-left" size={26} color={colors.textStrong} />
+      </TouchableOpacity>
+      <View style={[styles.fechaNavCenter, isPhone ? styles.fechaNavCenterLlena : styles.fechaNavCenterTope]}>
+        <Text style={styles.fechaNavTitulo} numberOfLines={2}>
+          {formatFechaLargaEs(diaSeleccionado)}
         </Text>
+        <TouchableOpacity
+          onPress={() => {
+            const hoy = fechaJornadaNegocioIso();
+            if (hoy === diaSeleccionadoRef.current) return;
+            setLoadingActs(true);
+            setDiaSeleccionado(hoy);
+          }}
+          style={[styles.hoyLink, tocarFecha]}
+          accessibilityRole="button"
+          accessibilityLabel="Ir a hoy"
+        >
+          <Text style={styles.hoyLinkText}>Hoy</Text>
+        </TouchableOpacity>
       </View>
-      {loadingPrev && !loadingActs && agrupado.length > 0 ? (
-        <Text style={styles.hintPrevision}>Actualizando previsión de facturación (Agora)…</Text>
-      ) : null}
+      <TouchableOpacity
+        onPress={() => {
+          setLoadingActs(true);
+          setDiaSeleccionado((d) => addDaysIso(d, 1));
+        }}
+        style={[styles.fechaNavBtn, tocarFecha]}
+        accessibilityRole="button"
+        accessibilityLabel="Día siguiente"
+      >
+        <MaterialIcons name="chevron-right" size={26} color={colors.textStrong} />
+      </TouchableOpacity>
+    </View>
+  );
 
-      {error ? <Text style={styles.panelError}>{error}</Text> : null}
+  const selector = (
+    <View style={[styles.segmentado, isPhone && styles.segmentadoLleno]} accessibilityRole="tablist">
+      {(
+        [
+          { id: 'dia', titulo: 'Día', permitido: true, ruta: null },
+          { id: 'artistas', titulo: 'Artistas', permitido: puedeArtistas, ruta: '/actuaciones/artistas' },
+          { id: 'programacion', titulo: 'Programación', permitido: puedeProgramacion, ruta: '/actuaciones/programacion' },
+        ] as const
+      ).map((op) => {
+        const activo = op.id === 'dia';
+        return (
+          <TouchableOpacity
+            key={op.id}
+            disabled={!op.permitido}
+            onPress={() => {
+              if (op.ruta) router.push(op.ruta as never);
+            }}
+            style={[
+              styles.segmentoOpt,
+              isPhone && styles.segmentoOptLleno,
+              activo && styles.segmentoOptOn,
+              !op.permitido && styles.segmentoOff,
+            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activo, disabled: !op.permitido }}
+          >
+            <Text
+              style={[styles.segmentoText, activo && styles.segmentoTextOn]}
+              numberOfLines={1}
+            >
+              {op.titulo}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
 
+  const kpi = (
+    <View style={[styles.kpi, !isDesktop && styles.kpiLleno]}>
+      <Text style={styles.kpiEtiqueta}>Total del día</Text>
       {loadingActs ? (
-        <View style={styles.panelLoading}>
-          <ActivityIndicator color={colors.accent} />
+        <Skeleton ancho={108} alto={24} />
+      ) : (
+        <Text style={styles.kpiValor}>{error ? '—' : formatMoneda(totalDiaMusico)}</Text>
+      )}
+    </View>
+  );
+
+  const titulo = <Text style={styles.titulo}>Actuaciones</Text>;
+
+  return (
+    <View style={styles.pantalla}>
+      {isDesktop ? (
+        <View style={styles.cabecera}>
+          <View style={[styles.cabeceraFila, styles.cabeceraIzquierda]}>
+            {titulo}
+            {selector}
+          </View>
+          <View style={styles.cabeceraDerecha}>
+            {fechaNav}
+            {kpi}
+          </View>
+        </View>
+      ) : isTablet ? (
+        <View style={styles.cabeceraPila}>
+          {titulo}
+          <View style={styles.cabeceraFila}>
+            {selector}
+            {fechaNav}
+          </View>
+          {kpi}
+        </View>
+      ) : (
+        <View style={styles.cabeceraPila}>
+          {titulo}
+          {selector}
+          {fechaNav}
+          {kpi}
+        </View>
+      )}
+
+      {loadingPrev && !loadingActs && agrupado.length > 0 ? (
+        <Text style={styles.hintPrevision}>Actualizando previsión de facturación…</Text>
+      ) : null}
+      {loadingActs ? (
+        <View style={styles.rejilla}>
+          <View style={[styles.grupo, isDesktop && styles.grupoTres]}>
+            <Tarjeta style={styles.tarjetaCuerpo}>
+              <Skeleton ancho="55%" alto={18} />
+              <View style={styles.cifras}>
+                <Skeleton ancho="30%" alto={36} />
+                <Skeleton ancho="30%" alto={36} />
+                <Skeleton ancho="30%" alto={36} />
+              </View>
+              <Skeleton alto={MIN_TOUCH} />
+              <Skeleton alto={MIN_TOUCH} />
+            </Tarjeta>
+          </View>
         </View>
       ) : (
         <ScrollView
           style={styles.listaScroll}
           contentContainerStyle={styles.listaScrollContent}
           showsVerticalScrollIndicator
-          nestedScrollEnabled
         >
-          {agrupado.length === 0 ? (
-            <Text style={styles.listaVacia}>No hay actuaciones este día.</Text>
+          {error ? (
+            <EstadoVacio icon="error-outline" mensaje={error} />
+          ) : agrupado.length === 0 ? (
+            <EstadoVacio icon="event-busy" mensaje="No hay actuaciones este día." />
           ) : (
-            agrupado.map((grupo) => {
-              const gastoLocal = grupo.acts.reduce((s, a) => s + importeMusicoActuacion(a), 0);
-              const prev = grupo.workplaceId ? previsionPorWorkplace[grupo.workplaceId] : undefined;
-              const prevNum = prev ?? 0;
-              const ratioPct =
-                prevNum > 0 && gastoLocal >= 0 ? (gastoLocal / prevNum) * 100 : null;
-
-              return (
-                <View key={grupo.idKey} style={styles.bloqueLocal}>
-                  <View style={styles.localHeaderRow}>
-                    <View style={styles.localHeaderIzq}>
-                      <MaterialIcons name="place" size={18} color={colors.accent} />
-                      <Text style={styles.localNombre} numberOfLines={1}>
-                        {grupo.nombreLocal.toUpperCase()}
-                      </Text>
+            <View style={styles.rejilla}>
+              {agrupado.map((grupo) => {
+                const gastoLocal = grupo.acts.reduce((s, a) => s + importeMusicoActuacion(a), 0);
+                const prev = grupo.workplaceId ? previsionPorWorkplace[grupo.workplaceId] : undefined;
+                const hayPrevision = prev != null;
+                const prevNum = prev ?? 0;
+                const ratioPct = hayPrevision && prevNum > 0 && gastoLocal >= 0 ? (gastoLocal / prevNum) * 100 : null;
+                const cifras = (
+                  <View style={styles.cifras}>
+                    <View style={styles.cifra}>
+                      <Text style={styles.cifraEtiqueta}>Previsión</Text>
+                      {hayPrevision ? (
+                        <Text style={styles.cifraValor}>{formatMoneda(prevNum)}</Text>
+                      ) : (
+                        <Text style={styles.pillTextoVacio}>—</Text>
+                      )}
                     </View>
-                    <Text style={styles.localPrev}>{formatMoneda(prevNum)}</Text>
-                    {ratioPct != null ? (
-                      <View style={styles.ratioBadge}>
-                        <Text style={styles.ratioBadgeText}>{ratioPct.toFixed(1)}%</Text>
-                      </View>
-                    ) : (
-                      <View style={styles.ratioBadgeMuted}>
-                        <Text style={styles.ratioBadgeTextMuted}>—</Text>
-                      </View>
-                    )}
-                    <Text style={styles.localGasto}>{formatMoneda(gastoLocal)}</Text>
+                    <View style={styles.cifra}>
+                      <Text style={styles.cifraEtiqueta}>Ratio</Text>
+                      {hayPrevision && ratioPct != null ? (
+                        <Etiqueta texto={`${ratioPct.toFixed(1)} %`} tono="info" />
+                      ) : (
+                        <Text style={styles.pillTextoVacio}>—</Text>
+                      )}
+                    </View>
+                    <View style={styles.cifra}>
+                      <Text style={styles.cifraEtiqueta}>Caché</Text>
+                      <Text style={styles.cifraValor}>{formatMoneda(gastoLocal)}</Text>
+                    </View>
                   </View>
-                  <Text style={styles.localSubLabel}>
-                    Previsión · ratio gasto/previsión · total músicos
-                  </Text>
-
-                  {grupo.acts.map((a) => {
-                    const imp = importeMusicoActuacion(a);
-                    const hora = a.hora_inicio?.trim() || '—';
-                    const art = a.artista_nombre_snapshot?.trim() || '—';
-                    const inicial = art.charAt(0).toUpperCase() || '?';
-                    return (
-                      <View key={a.id_actuacion} style={styles.filaAct}>
-                        <Text style={styles.filaHora}>{hora}</Text>
-                        <View style={styles.avatar}>
-                          <Text style={styles.avatarText}>{inicial}</Text>
-                        </View>
-                        <View style={styles.filaTextos}>
-                          <Text style={styles.filaArtista} numberOfLines={2}>
-                            {art}
-                          </Text>
-                        </View>
-                        <Text style={styles.filaImporte}>{formatMoneda(imp)}</Text>
+                );
+                const filas = grupo.acts.map((a) => {
+                  const imp = importeMusicoActuacion(a);
+                  const hora = a.hora_inicio?.trim() || '—';
+                  const art = a.artista_nombre_snapshot?.trim() || '—';
+                  const cuerpo = (
+                    <>
+                      <Text style={styles.filaHora}>{hora}</Text>
+                      <View style={styles.avatar}>
+                        <Text style={styles.avatarText}>{iniciales(art)}</Text>
                       </View>
+                      <Text style={styles.filaArtista} numberOfLines={2}>{art}</Text>
+                      <Text style={styles.filaImporte}>{formatMoneda(imp)}</Text>
+                    </>
+                  );
+                  if (isPhone) {
+                    return (
+                      <Tarjeta key={a.id_actuacion} style={styles.filaAct}>
+                        {cuerpo}
+                      </Tarjeta>
                     );
-                  })}
-                </View>
-              );
-            })
+                  }
+                  return (
+                    <View key={a.id_actuacion} style={[styles.filaAct, { minHeight: MIN_TOUCH }]}>
+                      {cuerpo}
+                    </View>
+                  );
+                });
+                return (
+                  <View key={grupo.idKey} style={[styles.grupo, isDesktop && styles.grupoTres]}>
+                    <Tarjeta style={styles.tarjetaCuerpo}>
+                      <View style={styles.localCabecera}>
+                        <View style={styles.localNombreFila}>
+                          <MaterialIcons name="place" size={18} color={colors.accent} />
+                          <Text style={styles.localNombre} numberOfLines={1}>{grupo.nombreLocal}</Text>
+                        </View>
+                        {cifras}
+                      </View>
+                      {isPhone ? null : filas}
+                    </Tarjeta>
+                    {isPhone ? filas : null}
+                  </View>
+                );
+              })}
+            </View>
           )}
         </ScrollView>
       )}
     </View>
   );
-
-  const menuIzquierda = (
-    <View style={[styles.columnaIzq, isNarrow && styles.columnaIzqNarrow]}>
-      <Text style={styles.title}>Actuaciones</Text>
-      <Text style={styles.subtitle}>Artistas y programación de actuaciones.</Text>
-
-      <HubNavCard
-        label="Artistas"
-        description="Fichas, tarifas, contacto e imagen"
-        icon="person"
-        accentBg={hubAccentById('artistas').accentBg}
-        accentFg={hubAccentById('artistas').accentFg}
-        width="100%"
-        compact
-        disabled={!puedeArtistas}
-        onPress={() => router.push('/actuaciones/artistas' as never)}
-        style={styles.menuCard}
-      />
-
-      <HubNavCard
-        label="Programación"
-        description="Actuaciones, firma y asociación a facturas"
-        icon="event"
-        accentBg={hubAccentById('programacion').accentBg}
-        accentFg={hubAccentById('programacion').accentFg}
-        width="100%"
-        compact
-        disabled={!puedeProgramacion}
-        onPress={() => router.push('/actuaciones/programacion' as never)}
-        style={styles.menuCard}
-      />
-    </View>
-  );
-
-  return (
-    <View style={styles.outer}>
-      <View style={[styles.mainRow, isNarrow && styles.mainRowNarrow]}>
-        {menuIzquierda}
-        {panelDia}
-      </View>
-    </View>
-  );
 }
 
 const styles = StyleSheet.create({
-  outer: {
+  pantalla: {
     flex: 1,
     minHeight: 0,
-    padding: SPACING.md,
-    backgroundColor: colors.border,
-  },
-  mainRow: {
-    flex: 1,
-    flexDirection: 'row',
+    padding: SPACING.lg,
+    backgroundColor: colors.bg,
     gap: SPACING.md,
-    alignItems: 'stretch',
-    minHeight: 0,
-    width: '100%',
   },
-  mainRowNarrow: { flexDirection: 'column' },
-  columnaIzq: {
-    flex: 4,
-    maxWidth: 420,
-    minWidth: 260,
-    flexShrink: 0,
+  cabecera: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.lg,
   },
-  columnaIzqNarrow: {
-    flex: 0,
-    maxWidth: '100%',
-    minWidth: 0,
-    width: '100%',
+  cabeceraPila: { gap: SPACING.sm },
+  cabeceraDerecha: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexShrink: 0 },
+  cabeceraIzquierda: { flexShrink: 1, minWidth: 0 },
+  cabeceraFila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    flexWrap: 'wrap',
   },
-  title: { fontSize: fontSizes[20], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textPrimary, marginBottom: 2 },
-  subtitle: { fontFamily: fontFamily.regular, fontSize: fontSizes[13], color: colors.textMuted, marginBottom: SPACING.md },
-  menuCard: { marginBottom: SPACING.sm },
-  panelDerecha: {
-    flex: 6,
-    minWidth: 0,
-    minHeight: 0,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 10,
+  titulo: {
+    fontSize: fontSizes[20],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: colors.textStrong,
+  },
+  segmentado: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: colors.navActive,
+    borderRadius: radius.md,
+    padding: 2,
+  },
+  segmentadoLleno: { alignSelf: 'stretch' },
+  segmentoOpt: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.md,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: 'transparent',
   },
-  panelDerechaNarrow: { flex: 1, minHeight: 0 },
+  segmentoOptLleno: { flex: 1 },
+  segmentoOptOn: { backgroundColor: colors.surface, borderColor: colors.border },
+  segmentoOff: { opacity: 0.4 },
+  segmentoText: {
+    fontSize: fontSizes[13],
+    fontFamily: fontFamily.medium,
+    fontWeight: typography.nav.fontWeight,
+    color: colors.textMuted,
+  },
+  segmentoTextOn: {
+    color: colors.textStrong,
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+  },
   fechaNav: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-    gap: SPACING.xs,
-  },
-  fechaNavBtn: { padding: SPACING.xs },
-  fechaNavCenter: { flex: 1, alignItems: 'center', minWidth: 0 },
-  fechaNavTitulo: {
-    fontSize: fontSizes[14],
-    fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight,
-    color: colors.textPrimary,
-    textAlign: 'center',
-  },
-  hoyLink: { marginTop: 2 },
-  hoyLinkText: { fontSize: fontSizes[12], color: colors.accent, fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight },
-  totalDiaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.xs,
-    marginBottom: SPACING.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  totalDiaLabel: { fontSize: fontSizes[13], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textMuted },
-  totalDiaValor: { fontVariant: ['tabular-nums'],  fontSize: fontSizes[18], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.accent },
-  panelError: { color: statusColors.danger.text, fontFamily: fontFamily.regular, fontSize: fontSizes[12], marginBottom: 6 },
-  panelLoading: { paddingVertical: SPACING.xl, alignItems: 'center' },
-  listaScroll: { flex: 1, minHeight: 0 },
-  listaScrollContent: { paddingBottom: SPACING.md, flexGrow: 1 },
-  listaVacia: {
-    fontFamily: fontFamily.regular, fontSize: fontSizes[13],
-    color: colors.textMuted,
-    fontStyle: 'italic',
-    paddingVertical: SPACING.md,
-  },
-  bloqueLocal: {
-    marginBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.navActive,
-    paddingBottom: SPACING.sm,
-  },
-  localHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-    marginBottom: 2,
-  },
-  localHeaderIzq: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    flex: 1,
-    minWidth: 120,
-  },
-  localNombre: { fontSize: fontSizes[13], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: statusColors.info.text, flex: 1 },
-  localPrev: { fontVariant: ['tabular-nums'],  fontSize: fontSizes[12], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textPrimary },
-  ratioBadge: {
-    backgroundColor: colors.accentMuted,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 3,
+    flexShrink: 0,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.md,
   },
-  ratioBadgeText: { fontVariant: ['tabular-nums'],  fontSize: typography.etiqueta.fontSize, fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: statusColors.info.text },
-  ratioBadgeMuted: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 3,
-  },
-  ratioBadgeTextMuted: { fontFamily: fontFamily.regular, fontSize: typography.etiqueta.fontSize, color: colors.textMuted },
-  localGasto: { fontVariant: ['tabular-nums'],  fontSize: fontSizes[14], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.accent, marginLeft: 'auto' },
-  localSubLabel: {
-    fontFamily: fontFamily.regular, fontSize: typography.etiqueta.fontSize,
-    color: colors.textMuted,
-    marginBottom: 6,
-  },
-  hintPrevision: {
-    fontFamily: fontFamily.regular, fontSize: fontSizes.badge,
-    color: colors.textMuted,
-    fontStyle: 'italic',
-    marginBottom: 6,
+  fechaNavLlena: { alignSelf: 'stretch' },
+  fechaNavBtn: { alignItems: 'center', justifyContent: 'center' },
+  fechaNavCenter: { alignItems: 'center', minWidth: 0, paddingHorizontal: SPACING.xs },
+  fechaNavCenterLlena: { flex: 1 },
+  fechaNavCenterTope: { maxWidth: 280 },
+  fechaNavTitulo: {
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    color: colors.textStrong,
     textAlign: 'center',
   },
+  hoyLink: { justifyContent: 'center', paddingHorizontal: SPACING.sm },
+  hoyLinkText: {
+    fontSize: fontSizes[13],
+    color: colors.accent,
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+  },
+  kpi: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    gap: SPACING.xs,
+    flexShrink: 0,
+  },
+  kpiLleno: { alignSelf: 'stretch' },
+  kpiEtiqueta: {
+    fontSize: fontSizes[12],
+    fontFamily: fontFamily.regular,
+    color: colors.textMuted,
+  },
+  kpiValor: {
+    fontVariant: ['tabular-nums'],
+    fontSize: fontSizes[20],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: colors.textStrong,
+  },
+  hintPrevision: {
+    fontFamily: fontFamily.regular,
+    fontSize: fontSizes[12],
+    color: colors.textMuted,
+  },
+  listaScroll: { flex: 1, minHeight: 0 },
+  listaScrollContent: { paddingBottom: SPACING.lg },
+  rejilla: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    marginHorizontal: -SPACING.sm,
+  },
+  grupo: { width: '100%', gap: SPACING.sm, paddingHorizontal: SPACING.sm, marginBottom: SPACING.md },
+  grupoTres: { width: '33.333%' },
+  tarjetaCuerpo: { gap: SPACING.sm },
+  localCabecera: { gap: SPACING.sm },
+  localNombreFila: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, flex: 1, minWidth: 0 },
+  localNombre: {
+    flex: 1,
+    fontSize: fontSizes[16],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: colors.textStrong,
+  },
+  cifras: { flexDirection: 'row', justifyContent: 'space-between', gap: SPACING.sm },
+  cifra: { gap: SPACING.xs, alignItems: 'flex-start', flex: 1 },
+  cifraEtiqueta: {
+    fontSize: fontSizes[12],
+    fontFamily: fontFamily.regular,
+    color: colors.textMuted,
+  },
+  cifraValor: {
+    fontVariant: ['tabular-nums'],
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: colors.textStrong,
+  },
+  pillTextoVacio: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: colors.textMuted },
   filaAct: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
-    paddingVertical: 6,
-    paddingLeft: 2,
   },
-  filaHora: { fontVariant: ['tabular-nums'], 
-    fontSize: fontSizes[12],
-    fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight,
+  filaHora: {
+    fontVariant: ['tabular-nums'],
+    fontSize: fontSizes[13],
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
     color: colors.accent,
-    width: 42,
+    width: 48,
     flexShrink: 0,
   },
   avatar: {
     width: 32,
     height: 32,
-    borderRadius: radius.xl,
+    borderRadius: radius.pill,
     backgroundColor: colors.accentMuted,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  avatarText: { fontSize: fontSizes[14], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: statusColors.info.text },
-  filaTextos: { flex: 1, minWidth: 0 },
-  filaArtista: { fontSize: fontSizes[13], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textStrong },
-  filaImporte: { fontVariant: ['tabular-nums'],  fontSize: fontSizes[13], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textStrong, flexShrink: 0 },
+  avatarText: {
+    fontSize: fontSizes[12],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: statusColors.info.text,
+  },
+  filaArtista: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    color: colors.textStrong,
+  },
+  filaImporte: {
+    fontVariant: ['tabular-nums'],
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: colors.textStrong,
+    flexShrink: 0,
+  },
 });
