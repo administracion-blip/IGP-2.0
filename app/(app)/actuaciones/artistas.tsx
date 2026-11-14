@@ -14,13 +14,16 @@ import {
   KeyboardAvoidingView,
   Image,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalToast } from '../../components/Toast';
-import { TablaBasica } from '../../components/TablaBasica';
-import { erpListTableStyles } from '../../constants/erpListTableStyles';
-import { ICON_SIZE } from '../../constants/icons';
+import { EstadoVacio } from '../../components/ui/EstadoVacio';
+import { Etiqueta } from '../../components/ui/Etiqueta';
+import { Skeleton } from '../../components/ui/Skeleton';
+import { Tarjeta } from '../../components/ui/Tarjeta';
+import { ICONS, ICON_SIZE } from '../../constants/icons';
+import { MIN_TOUCH } from '../../constants/layout';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { API_BASE_URL as API_URL } from '../../utils/apiBaseUrl';
 import { formatMoneda } from '../../utils/facturacion';
 import { apiFetch } from '../../utils/api';
@@ -29,6 +32,7 @@ import {
   colors,
   fontFamily,
   fontSizes,
+  inputCursorProps,
   radius,
   statusColors,
   typography,
@@ -213,8 +217,24 @@ function getValorCeldaArtista(item: Artista, col: string): string {
   }
 }
 
+function inicialesArtista(nombre: string): string {
+  const partes = nombre.split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return '?';
+  const segunda = partes.length > 1 ? partes[1].charAt(0) : '';
+  return (partes[0].charAt(0) + segunda).toUpperCase() || '?';
+}
+
+function textoTipo(a: Artista): string {
+  return Array.isArray(a.tipo_artista) && a.tipo_artista.length ? a.tipo_artista.join(', ') : '—';
+}
+
+function tarifaBaseTexto(a: Artista): string {
+  const valor = tarifasDesdeApi(a.tarifas).tarde.laborable;
+  return valor > 0 ? formatMoneda(valor) : '—';
+}
+
 export default function ArtistasScreen() {
-  const router = useRouter();
+  const { isPhone, isTablet, isDesktop } = useBreakpoint();
   const { hasPermiso } = useAuth();
   const puedeGestionar = puedeGestionarArtistas(hasPermiso);
   const { show: showToast, ToastView } = useLocalToast();
@@ -222,7 +242,7 @@ export default function ArtistasScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filtroBusqueda, setFiltroBusqueda] = useState('');
-  const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
+  const [menuArtista, setMenuArtista] = useState<Artista | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Partial<Artista> | null>(null);
   const [saving, setSaving] = useState(false);
@@ -523,7 +543,6 @@ export default function ArtistasScreen() {
         return;
       }
       showToast('Eliminado', 'El artista se ha eliminado.', 'success');
-      setSelectedRowIndex(null);
       setConfirmDeleteVisible(false);
       setArtistaToDelete(null);
       fetchLista();
@@ -560,64 +579,241 @@ export default function ArtistasScreen() {
         </View>
       ) : (
       <>
-      <TablaBasica<Artista>
-        title="Artistas"
-        onBack={() => router.back()}
-        columnas={[...COLUMNAS_TABLA]}
-        datos={listaFiltrada}
-        getValorCelda={getValorCeldaArtista}
-        loading={loading}
-        error={error}
-        onRetry={fetchLista}
-        filtroBusqueda={filtroBusqueda}
-        onFiltroChange={setFiltroBusqueda}
-        selectedRowIndex={selectedRowIndex}
-        onSelectRow={setSelectedRowIndex}
-        onCrear={abrirNuevo}
-        onEditar={(item) => abrirEditar(item)}
-        onBorrar={(item) => solicitarBorrado(item)}
-        guardando={saving || deleting}
-        emptyMessage="No hay artistas. Pulsa crear para añadir uno."
-        emptyFilterMessage="Ningún artista coincide con la búsqueda"
-        defaultColWidth={90}
-        getColumnCellStyle={(col) => {
-          if (col === 'Nombre') return { cell: { minWidth: 160 } };
-          if (col === 'Imagen') return { cell: { width: 56, minWidth: 52, maxWidth: 64 } };
-          return undefined;
-        }}
-        renderCell={(item, col, _defaultText) => {
-          if (col === 'Imagen') {
-            if (!item.imagen_key) {
-              return <Text style={erpListTableStyles.cellText}>—</Text>;
-            }
+      <View style={[styles.cabecera, !isDesktop && styles.cabeceraPila]}>
+        <View style={styles.cabeceraTitulo}>
+          <Text style={styles.titulo}>Artistas</Text>
+          {!loading && !error ? (
+            <Text style={styles.contador}>
+              {listaFiltrada.length === 1 ? '1 artista' : `${listaFiltrada.length} artistas`}
+            </Text>
+          ) : null}
+        </View>
+        <View style={[styles.cabeceraBusca, !isDesktop && styles.cabeceraBuscaPila]}>
+          <View style={styles.busca}>
+            <MaterialIcons name="search" size={ICON_SIZE} color={colors.textMuted} />
+            <TextInput
+              {...inputCursorProps}
+              style={styles.buscaInput}
+              value={filtroBusqueda}
+              onChangeText={setFiltroBusqueda}
+              placeholder="Buscar artista"
+              placeholderTextColor={colors.textMuted}
+              accessibilityLabel="Buscar artista"
+            />
+          </View>
+          {isPhone ? null : (
+            <TouchableOpacity
+              style={styles.btnNuevo}
+              onPress={abrirNuevo}
+              accessibilityRole="button"
+              accessibilityLabel="Nuevo artista"
+            >
+              <MaterialIcons name={ICONS.add} size={ICON_SIZE} color={colors.surface} />
+              <Text style={styles.btnNuevoText}>Nuevo artista</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+
+      {loading ? (
+        <View style={styles.lista}>
+          {(isPhone ? [0, 1, 2] : [0, 1, 2, 3, 4]).map((i) =>
+            isPhone ? (
+              <Tarjeta key={i} style={styles.ficha}>
+                <Skeleton ancho="62%" alto={20} />
+                <Skeleton ancho="40%" alto={14} />
+                <Skeleton alto={MIN_TOUCH} />
+              </Tarjeta>
+            ) : (
+              <Skeleton key={i} alto={MIN_TOUCH + SPACING.md} />
+            ),
+          )}
+        </View>
+      ) : error ? (
+        <EstadoVacio
+          icon="error-outline"
+          mensaje={error}
+          accion={
+            <TouchableOpacity style={styles.btnNuevo} onPress={fetchLista} accessibilityRole="button">
+              <Text style={styles.btnNuevoText}>Reintentar</Text>
+            </TouchableOpacity>
+          }
+        />
+      ) : listaFiltrada.length === 0 ? (
+        <EstadoVacio
+          icon="person-outline"
+          mensaje={filtroBusqueda.trim() ? 'Ningún artista coincide con la búsqueda' : 'No hay artistas. Pulsa crear para añadir uno.'}
+          accion={
+            <TouchableOpacity style={styles.btnNuevo} onPress={abrirNuevo} accessibilityRole="button" accessibilityLabel="Nuevo artista">
+              <MaterialIcons name={ICONS.add} size={ICON_SIZE} color={colors.surface} />
+              <Text style={styles.btnNuevoText}>Nuevo artista</Text>
+            </TouchableOpacity>
+          }
+        />
+      ) : isPhone ? (
+        <ScrollView style={styles.listaScroll} contentContainerStyle={[styles.lista, styles.listaConFab]} keyboardShouldPersistTaps="handled">
+          {listaFiltrada.map((a) => {
+            const nombre = a.nombre_artistico?.trim() || '—';
+            const estilos = (a.estilos_musicales ?? []).filter(Boolean);
             return (
+              <Tarjeta key={a.id_artista} style={styles.ficha}>
+                <View style={styles.fichaTope}>
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarTexto}>{inicialesArtista(nombre)}</Text>
+                  </View>
+                  <Text style={styles.nombre} numberOfLines={1}>{nombre}</Text>
+                  <Etiqueta texto={a.activo === false ? 'Inactivo' : 'Activo'} tono={a.activo === false ? 'danger' : 'success'} />
+                  <TouchableOpacity
+                    style={styles.menuBtn}
+                    onPress={() => setMenuArtista(a)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Acciones de ${nombre}`}
+                  >
+                    <MaterialIcons name="more-vert" size={ICON_SIZE} color={colors.textStrong} />
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {textoTipo(a)}
+                  {a.componentes != null ? ` · ${a.componentes} componentes` : ''}
+                </Text>
+                {estilos.length > 0 ? (
+                  <View style={styles.chips}>
+                    {estilos.slice(0, 3).map((e) => <Etiqueta key={e} texto={e} />)}
+                    {estilos.length > 3 ? <Text style={styles.meta}>+{estilos.length - 3}</Text> : null}
+                  </View>
+                ) : null}
+                <View style={styles.fichaTarifa}>
+                  <View>
+                    <Text style={styles.cifraEtiqueta}>Tarifa base</Text>
+                    <Text style={styles.cifraValor}>{tarifaBaseTexto(a)}</Text>
+                  </View>
+                  <TouchableOpacity style={styles.verTarifasBtn} onPress={() => abrirEditar(a)} accessibilityRole="button">
+                    <Text style={styles.verTarifas} numberOfLines={1}>Ver tarifas</Text>
+                  </TouchableOpacity>
+                </View>
+              </Tarjeta>
+            );
+          })}
+        </ScrollView>
+      ) : (
+        <View style={styles.tabla}>
+          <View style={styles.filaCabecera}>
+            <Text style={[styles.cabCol, styles.colArtista]}>Artista</Text>
+            <Text style={[styles.cabCol, styles.colTipo]}>Tipo</Text>
+            {isTablet ? null : <Text style={[styles.cabCol, styles.colComponentes]}>Componentes</Text>}
+            {isTablet ? null : <Text style={[styles.cabCol, styles.colEstilos]}>Estilos</Text>}
+            <Text style={[styles.cabCol, styles.colEstado]}>Estado</Text>
+            <Text style={[styles.cabCol, styles.colTarifa]}>Tarifa base</Text>
+            <View style={styles.colMenu} />
+          </View>
+          <ScrollView style={styles.listaScroll} keyboardShouldPersistTaps="handled">
+            {listaFiltrada.map((a) => {
+              const nombre = a.nombre_artistico?.trim() || '—';
+              const estilos = (a.estilos_musicales ?? []).filter(Boolean);
+              return (
+                <View key={a.id_artista} style={styles.fila}>
+                  <View style={[styles.celda, styles.colArtista]}>
+                    <View style={styles.avatar}>
+                      <Text style={styles.avatarTexto}>{inicialesArtista(nombre)}</Text>
+                    </View>
+                    <Text style={styles.nombre} numberOfLines={1}>{nombre}</Text>
+                  </View>
+                  <Text style={[styles.celdaTexto, styles.colTipo]} numberOfLines={1}>{textoTipo(a)}</Text>
+                  {isTablet ? null : (
+                    <Text style={[styles.celdaTexto, styles.colComponentes]} numberOfLines={1}>
+                      {a.componentes != null ? String(a.componentes) : '—'}
+                    </Text>
+                  )}
+                  {isTablet ? null : (
+                    <View style={[styles.celda, styles.colEstilos]}>
+                      <View style={styles.chips}>
+                        {estilos.slice(0, 2).map((e) => <Etiqueta key={e} texto={e} />)}
+                        {estilos.length > 2 ? <Text style={styles.meta}>+{estilos.length - 2}</Text> : null}
+                        {estilos.length === 0 ? <Text style={styles.celdaTexto}>—</Text> : null}
+                      </View>
+                    </View>
+                  )}
+                  <View style={[styles.celda, styles.colEstado]}>
+                    <Etiqueta texto={a.activo === false ? 'Inactivo' : 'Activo'} tono={a.activo === false ? 'danger' : 'success'} />
+                  </View>
+                  <View style={[styles.celda, styles.colTarifa]}>
+                    <Text style={styles.cifraValor} numberOfLines={1}>{tarifaBaseTexto(a)}</Text>
+                    <TouchableOpacity style={styles.verTarifasBtn} onPress={() => abrirEditar(a)} accessibilityRole="button">
+                      <Text style={styles.verTarifas} numberOfLines={1}>Ver tarifas</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.menuBtn, styles.colMenu]}
+                    onPress={() => setMenuArtista(a)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Acciones de ${nombre}`}
+                  >
+                    <MaterialIcons name="more-vert" size={ICON_SIZE} color={colors.textStrong} />
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      {isPhone && !loading && !error ? (
+        <TouchableOpacity
+          style={styles.fab}
+          onPress={abrirNuevo}
+          accessibilityRole="button"
+          accessibilityLabel="Nuevo artista"
+        >
+          <MaterialIcons name="add" size={28} color={colors.surface} />
+        </TouchableOpacity>
+      ) : null}
+
+      <Modal visible={menuArtista != null} transparent animationType="fade" onRequestClose={() => setMenuArtista(null)}>
+        <View style={styles.menuFondo}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuArtista(null)} accessibilityLabel="Cerrar menú" />
+          <View style={styles.menuCaja}>
+            <Text style={styles.menuTitulo} numberOfLines={1}>{menuArtista?.nombre_artistico?.trim() || 'Artista'}</Text>
+            {menuArtista?.imagen_key ? (
               <TouchableOpacity
-                onPress={() => abrirVistaImagenDesdeTabla(item)}
-                style={styles.cellImagenBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={styles.menuOpcion}
+                onPress={() => {
+                  const artista = menuArtista;
+                  setMenuArtista(null);
+                  if (artista) void abrirVistaImagenDesdeTabla(artista);
+                }}
                 accessibilityRole="button"
-                accessibilityLabel="Ver imagen del artista"
               >
-                <MaterialIcons name="photo-camera" size={20} color={colors.accent} />
+                <MaterialIcons name="photo-camera" size={ICON_SIZE} color={colors.textStrong} />
+                <Text style={styles.menuOpcionTexto}>Ver imagen</Text>
               </TouchableOpacity>
-            );
-          }
-          if (col === 'Activo') {
-            const on = item.activo !== false;
-            return (
-              <View style={[styles.badge, on ? styles.badgeActivo : styles.badgeInactivo]}>
-                <Text style={[erpListTableStyles.cellText, styles.badgeText, on ? styles.badgeTextActivo : styles.badgeTextInactivo]}>{on ? 'Activo' : 'Inactivo'}</Text>
-              </View>
-            );
-          }
-          return null;
-        }}
-        extraToolbarRight={
-          <TouchableOpacity style={styles.refreshBtn} onPress={fetchLista} disabled={loading} accessibilityLabel="Refrescar">
-            {loading ? <ActivityIndicator size="small" color={colors.accent} /> : <MaterialIcons name="refresh" size={ICON_SIZE} color={colors.accent} />}
-          </TouchableOpacity>
-        }
-      />
+            ) : null}
+            <TouchableOpacity
+              style={styles.menuOpcion}
+              onPress={() => {
+                const artista = menuArtista;
+                setMenuArtista(null);
+                if (artista) abrirEditar(artista);
+              }}
+              accessibilityRole="button"
+            >
+              <MaterialIcons name={ICONS.edit} size={ICON_SIZE} color={colors.textStrong} />
+              <Text style={styles.menuOpcionTexto}>Editar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.menuOpcion}
+              onPress={() => {
+                const artista = menuArtista;
+                setMenuArtista(null);
+                if (artista) solicitarBorrado(artista);
+              }}
+              accessibilityRole="button"
+            >
+              <MaterialIcons name={ICONS.delete} size={ICON_SIZE} color={colors.danger} />
+              <Text style={[styles.menuOpcionTexto, styles.menuOpcionPeligro]}>Eliminar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={modalOpen} animationType="fade" transparent onRequestClose={cerrarModal}>
         <KeyboardAvoidingView
@@ -974,6 +1170,202 @@ const styles = StyleSheet.create({
   screenWrap: { flex: 1, backgroundColor: colors.bg },
   sinPermisoBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACING.sm, padding: SPACING.xl },
   sinPermisoText: { fontFamily: fontFamily.regular, fontSize: fontSizes[14], color: colors.textMuted, textAlign: 'center' },
+  cabecera: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    padding: SPACING.lg,
+    paddingBottom: SPACING.sm,
+  },
+  cabeceraPila: { flexDirection: 'column', alignItems: 'stretch' },
+  cabeceraTitulo: { flexDirection: 'row', alignItems: 'baseline', gap: SPACING.sm, flexShrink: 0 },
+  titulo: {
+    fontSize: fontSizes[20],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: colors.textStrong,
+  },
+  contador: { fontFamily: fontFamily.regular, fontSize: fontSizes[13], color: colors.textMuted },
+  cabeceraBusca: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minWidth: 0 },
+  cabeceraBuscaPila: { flexGrow: 0, alignSelf: 'stretch' },
+  busca: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+  },
+  buscaInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: MIN_TOUCH,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSizes[14],
+    color: colors.textStrong,
+  },
+  btnNuevo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.accent,
+  },
+  btnNuevoText: {
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    fontSize: fontSizes[14],
+    color: colors.surface,
+  },
+  lista: { gap: SPACING.sm, paddingHorizontal: SPACING.lg, paddingBottom: SPACING.lg },
+  listaConFab: { paddingBottom: MIN_TOUCH + SPACING.xl * 2 },
+  listaScroll: { flex: 1, minHeight: 0 },
+  tabla: { flex: 1, minHeight: 0, paddingHorizontal: SPACING.lg },
+  filaCabecera: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  cabCol: {
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    fontSize: fontSizes[12],
+    color: colors.textMuted,
+  },
+  fila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    minHeight: MIN_TOUCH + SPACING.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  celda: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minWidth: 0 },
+  celdaTexto: {
+    fontFamily: fontFamily.regular,
+    fontSize: fontSizes[14],
+    color: colors.textStrong,
+  },
+  colArtista: { flex: 2.2, minWidth: 0 },
+  colTipo: { flex: 1.2, minWidth: 0 },
+  colComponentes: { width: 110 },
+  colEstilos: { flex: 2, minWidth: 0 },
+  colEstado: { width: 96 },
+  colTarifa: { flex: 1.6, minWidth: 0, flexDirection: 'column', alignItems: 'flex-start' },
+  colMenu: { width: MIN_TOUCH, flexGrow: 0 },
+  avatar: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accentMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  avatarTexto: {
+    fontSize: fontSizes[12],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    color: statusColors.info.text,
+  },
+  nombre: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    fontSize: fontSizes[14],
+    color: colors.textStrong,
+  },
+  meta: { fontFamily: fontFamily.regular, fontSize: fontSizes[13], color: colors.textMuted },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, flexWrap: 'wrap', flex: 1, minWidth: 0 },
+  cifraEtiqueta: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textMuted },
+  cifraValor: {
+    fontVariant: ['tabular-nums'],
+    fontFamily: fontFamily.bold,
+    fontWeight: typography.titulo.fontWeight,
+    fontSize: fontSizes[14],
+    color: colors.textStrong,
+  },
+  verTarifasBtn: {
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xs,
+    alignSelf: 'stretch',
+  },
+  verTarifas: {
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    fontSize: fontSizes[13],
+    color: colors.accent,
+  },
+  menuBtn: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  ficha: { gap: SPACING.sm },
+  fichaTope: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  fichaTarifa: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.sm },
+  fab: {
+    position: 'absolute',
+    right: SPACING.lg,
+    bottom: SPACING.lg,
+    width: MIN_TOUCH + SPACING.md,
+    height: MIN_TOUCH + SPACING.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  menuFondo: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.lg,
+    backgroundColor: colors.overlay,
+  },
+  menuCaja: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: SPACING.sm,
+    gap: SPACING.xs,
+    zIndex: 2,
+  },
+  menuTitulo: {
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    fontSize: fontSizes[14],
+    color: colors.textStrong,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.sm,
+  },
+  menuOpcion: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: radius.md,
+  },
+  menuOpcionTexto: {
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    fontSize: fontSizes[14],
+    color: colors.textStrong,
+  },
+  menuOpcionPeligro: { color: colors.danger },
 
   cellImagenBtn: { alignItems: 'center', justifyContent: 'center', padding: SPACING.xs },
   vistaImagenOverlay: {
