@@ -23,6 +23,8 @@ import { SelectorRangoSemana } from '../../components/SelectorRangoSemana';
 import { fechaJornadaNegocioIso } from '../../lib/jornadaNegocio';
 import { apiFetch } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { MIN_TOUCH } from '../../constants/layout';
 import {
   colors,
   fontFamily,
@@ -108,6 +110,13 @@ function formatEur(cents: number): string {
   return eur.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 }
 
+function textoTramo(
+  bloque: { inicio: string | null; fin: string | null; minutos: number } | null,
+): string {
+  if (!bloque) return '—';
+  return `${formatHora(bloque.inicio)}–${formatHora(bloque.fin)} · ${formatMin(bloque.minutos)}`;
+}
+
 /** Índice del bloque visual: filas consecutivas con el mismo employee_id cuentan como un grupo. */
 function grupoEmpleadoIndex(filas: Fila[], idx: number): number {
   let g = 0;
@@ -166,6 +175,9 @@ const DROPDOWN_Z = 10050;
 export default function CuadrantePersonalScreen() {
   const router = useRouter();
   const { localPermitido } = useAuth();
+  const { isPhone, isTablet, isPortrait, isCompact } = useBreakpoint();
+  const modoTarjetas = isPhone || (isTablet && isPortrait);
+  const tarjetasDosCols = isTablet && isPortrait;
 
   const [locales, setLocales] = useState<LocalItem[]>([]);
   const [localesLoading, setLocalesLoading] = useState(true);
@@ -288,7 +300,7 @@ export default function CuadrantePersonalScreen() {
     }
   }, [selectedLocalIds, from, to]);
 
-  const FlagChip = ({ flag }: { flag: string }) => {
+  const FlagChip = ({ flag, legible = false }: { flag: string; legible?: boolean }) => {
     const cfg: Record<string, { label: string; bg: string; fg: string; icon: 'warning' | 'schedule' | 'event-busy' | 'logout' }> = {
       sin_planificado: { label: 'Sin turno', bg: statusColors.warning.bg, fg: statusColors.warning.text, icon: 'event-busy' },
       sin_real: { label: 'Sin fichaje', bg: statusColors.warning.bg, fg: statusColors.warning.text, icon: 'schedule' },
@@ -297,9 +309,9 @@ export default function CuadrantePersonalScreen() {
     };
     const c = cfg[flag] || { label: flag, bg: colors.border, fg: colors.textPrimary, icon: 'warning' as const };
     return (
-      <View style={[styles.flagChip, { backgroundColor: c.bg }]}>
-        <MaterialIcons name={c.icon} size={10} color={c.fg} />
-        <Text style={[styles.flagChipText, { color: c.fg }]}>{c.label}</Text>
+      <View style={[styles.flagChip, legible && styles.flagChipLegible, { backgroundColor: c.bg }]}>
+        <MaterialIcons name={c.icon} size={legible ? 14 : 10} color={c.fg} />
+        <Text style={[styles.flagChipText, legible && styles.flagChipTextoLegible, { color: c.fg }]}>{c.label}</Text>
       </View>
     );
   };
@@ -325,7 +337,10 @@ export default function CuadrantePersonalScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={[styles.backBtn, isCompact && styles.backBtnCompact]}
+        >
           <MaterialIcons name="arrow-back" size={22} color={colors.textPrimary} />
         </TouchableOpacity>
         <View>
@@ -350,17 +365,23 @@ export default function CuadrantePersonalScreen() {
         </View>
       ) : (
         <>
-          {localDropdownOpen && Platform.OS === 'web' && (
-            <Pressable style={styles.dropdownBackdrop} onPress={() => setLocalDropdownOpen(false)} />
-          )}
-
-          <View style={[styles.filtersBlock, localDropdownOpen && styles.filtersBlockOnTop]}>
-            <View style={[styles.filtersRow, localDropdownOpen && styles.filtersRowOnTop]}>
-              <View style={[styles.filterField, styles.filterFieldLocals]}>
+          <View style={[styles.filtersBlock, localDropdownOpen && styles.filtersBlockOpen]}>
+            <View style={[styles.filtersRow, isPhone && styles.filtersRowPhone, localDropdownOpen && styles.filtersRowOpen]}>
+              {localDropdownOpen && (
+                <Pressable style={styles.dropdownBackdrop} onPress={() => setLocalDropdownOpen(false)} />
+              )}
+              <View
+                style={[
+                  styles.filterField,
+                  styles.filterFieldLocals,
+                  isPhone && styles.filterFieldFull,
+                  localDropdownOpen && styles.localFieldOnTop,
+                ]}
+              >
                 <Text style={styles.filterLabel}>Locales</Text>
                 <View style={styles.localPickerAnchor}>
                   <TouchableOpacity
-                    style={[styles.formInput, styles.formInputRow]}
+                    style={[styles.formInput, styles.formInputRow, isCompact && styles.campoTouch]}
                     onPress={() => setLocalDropdownOpen((o) => !o)}
                     activeOpacity={0.7}
                   >
@@ -427,18 +448,53 @@ export default function CuadrantePersonalScreen() {
                 </View>
               </View>
 
-              <View style={[styles.filterField, { minWidth: 132 }]}>
-                <Text style={styles.filterLabel}>Desde</Text>
-                <InputFecha style={styles.inputDmy} valueIso={from} onChangeIso={setFrom} />
-              </View>
-
-              <View style={[styles.filterField, { minWidth: 132 }]}>
-                <Text style={styles.filterLabel}>Hasta</Text>
-                <InputFecha style={styles.inputDmy} valueIso={to} onChangeIso={setTo} />
-              </View>
+              {isPhone ? (
+                <View style={styles.fechasRow}>
+                  <View style={styles.fechaFieldFlex}>
+                    <Text style={styles.filterLabel}>Desde</Text>
+                    <InputFecha
+                      style={[styles.inputDmy, isCompact && styles.campoTouch]}
+                      valueIso={from}
+                      onChangeIso={setFrom}
+                    />
+                  </View>
+                  <View style={styles.fechaFieldFlex}>
+                    <Text style={styles.filterLabel}>Hasta</Text>
+                    <InputFecha
+                      style={[styles.inputDmy, isCompact && styles.campoTouch]}
+                      valueIso={to}
+                      onChangeIso={setTo}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <View style={[styles.filterField, { minWidth: 132 }]}>
+                    <Text style={styles.filterLabel}>Desde</Text>
+                    <InputFecha
+                      style={[styles.inputDmy, isCompact && styles.campoTouch]}
+                      valueIso={from}
+                      onChangeIso={setFrom}
+                    />
+                  </View>
+                  <View style={[styles.filterField, { minWidth: 132 }]}>
+                    <Text style={styles.filterLabel}>Hasta</Text>
+                    <InputFecha
+                      style={[styles.inputDmy, isCompact && styles.campoTouch]}
+                      valueIso={to}
+                      onChangeIso={setTo}
+                    />
+                  </View>
+                </>
+              )}
 
               <TouchableOpacity
-                style={[styles.consultarBtn, (loading || selectedLocalIds.length === 0) && styles.consultarBtnDisabled]}
+                style={[
+                  styles.consultarBtn,
+                  isPhone && styles.consultarBtnFull,
+                  isCompact && styles.campoTouch,
+                  (loading || selectedLocalIds.length === 0) && styles.consultarBtnDisabled,
+                ]}
                 onPress={consultar}
                 disabled={loading || selectedLocalIds.length === 0}
                 activeOpacity={0.7}
@@ -499,11 +555,13 @@ export default function CuadrantePersonalScreen() {
                       </View>
                       {block.dias.map((dia) => (dia.filas.length === 0 ? null : (
                         <View key={`${block.local_id}-${dia.fecha}`} style={styles.diaBlock}>
-                          <View style={styles.diaHeader}>
-                            <MaterialIcons name="event" size={16} color={colors.accent} />
-                            <Text style={styles.diaTitle}>{formatFecha(dia.fecha)}</Text>
-                            <View style={styles.diaTotalsWrap}>
-                              <Text style={styles.diaTotalsText}>
+                          <View style={[styles.diaHeader, modoTarjetas && styles.diaHeaderTarjetas]}>
+                            <View style={styles.diaFechaRow}>
+                              <MaterialIcons name="event" size={16} color={colors.accent} />
+                              <Text style={styles.diaTitle}>{formatFecha(dia.fecha)}</Text>
+                            </View>
+                            <View style={modoTarjetas ? styles.diaTotalsTarjetas : styles.diaTotalsWrap}>
+                              <Text style={[styles.diaTotalsText, modoTarjetas && styles.diaTotalsTextTarjetas]}>
                                 Plan {formatMin(dia.totales.minutos_planificados)} · Real {formatMin(dia.totales.minutos_reales)}
                                 {' · '}
                                 Bruto {formatEur(dia.totales.coste_bruto_cents)} · Empresa {formatEur(dia.totales.coste_empresa_cents)}
@@ -511,6 +569,65 @@ export default function CuadrantePersonalScreen() {
                             </View>
                           </View>
 
+                          {modoTarjetas ? (
+                            <View style={[styles.cardsGrid, tarjetasDosCols ? styles.cardsGridDos : styles.cardsGridUna]}>
+                              {dia.filas.map((f, idx) => {
+                                const primera = esPrimeraFilaEmpleado(dia.filas, idx);
+                                const nGrupo = tamanoGrupoEmpleado(dia.filas, idx);
+                                const tramo = indiceTramoEnGrupo(dia.filas, idx);
+                                return (
+                                  <View
+                                    key={`${block.local_id}-${dia.fecha}-${f.employee_id}-${idx}`}
+                                    style={[styles.card, tarjetasDosCols ? styles.cardHalf : styles.cardFull]}
+                                  >
+                                    {primera ? (
+                                      <>
+                                        <Text style={styles.cardNombre} numberOfLines={2}>{f.nombre}</Text>
+                                        {nGrupo > 1 && (
+                                          <Text style={styles.cardMultitramo}>{nGrupo} tramos</Text>
+                                        )}
+                                        {f.sin_contrato && (
+                                          <Text style={styles.cardSubtext}>sin contrato</Text>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <Text style={styles.cardTramo}>Tramo {tramo}</Text>
+                                    )}
+                                    <View style={[styles.cardFila, styles.cardFilaPlan]}>
+                                      <Text style={styles.cardFilaLabel}>Planificado</Text>
+                                      <Text style={styles.cardFilaValor}>{textoTramo(f.planificado)}</Text>
+                                    </View>
+                                    <View style={[styles.cardFila, styles.cardFilaReal]}>
+                                      <Text style={styles.cardFilaLabel}>Fichado</Text>
+                                      <Text style={styles.cardFilaValor}>{textoTramo(f.real)}</Text>
+                                    </View>
+                                    <Text
+                                      style={[
+                                        styles.cardDesv,
+                                        f.desviacion_min > 0 && styles.desvPositiva,
+                                        f.desviacion_min < 0 && styles.desvNegativa,
+                                      ]}
+                                    >
+                                      Desviación {formatMin(f.desviacion_min)}
+                                    </Text>
+                                    <View style={styles.cardFlags}>
+                                      {f.flags.length === 0 ? (
+                                        <View style={[styles.flagChipOk, styles.flagChipLegible]}>
+                                          <MaterialIcons name="check" size={14} color={colors.success} />
+                                          <Text style={[styles.flagChipOkText, styles.flagChipTextoLegible]}>OK</Text>
+                                        </View>
+                                      ) : (
+                                        f.flags.map((fl) => <FlagChip key={fl} flag={fl} legible />)
+                                      )}
+                                    </View>
+                                    <Text style={styles.cardCostes}>
+                                      Bruto {formatEur(f.coste_bruto_cents)} · Empresa {formatEur(f.coste_empresa_cents)}
+                                    </Text>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          ) : (
                           <ScrollView horizontal showsHorizontalScrollIndicator>
                             <View>
                               <View style={styles.tableGroupHeader}>
@@ -608,6 +725,7 @@ export default function CuadrantePersonalScreen() {
                               })}
                             </View>
                           </ScrollView>
+                          )}
                         </View>
                       )))}
                     </View>
@@ -626,8 +744,8 @@ export default function CuadrantePersonalScreen() {
 const RADIO_MEDIO = 8;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 10 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
+  container: { flex: 1, padding: 10, backgroundColor: colors.bg },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10, backgroundColor: colors.bg },
   loadingText: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textMuted },
   errorText: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.danger, textAlign: 'center' },
 
@@ -636,6 +754,7 @@ const styles = StyleSheet.create({
     width: 36, height: 36, borderRadius: RADIO_MEDIO, backgroundColor: colors.navActive,
     alignItems: 'center', justifyContent: 'center',
   },
+  backBtnCompact: { width: MIN_TOUCH, height: MIN_TOUCH },
   title: { fontSize: fontSizes[18], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textPrimary },
   subtitle: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textMuted, marginTop: 2 },
 
@@ -661,19 +780,21 @@ const styles = StyleSheet.create({
         right: 0,
         top: 0,
         bottom: 0,
-        zIndex: DROPDOWN_Z - 1,
       },
-      default: {},
+      default: StyleSheet.absoluteFillObject,
     }),
+    zIndex: DROPDOWN_Z,
   },
 
   filtersBlock: {
     marginBottom: SPACING.sm,
     position: 'relative' as const,
-    zIndex: 1,
     overflow: 'visible' as const,
   },
-  filtersBlockOnTop: { zIndex: DROPDOWN_Z, ...(Platform.OS !== 'web' ? { elevation: 24 } : {}) },
+  filtersBlockOpen: {
+    zIndex: DROPDOWN_Z,
+    ...(Platform.OS !== 'web' ? { elevation: 24 } : {}),
+  },
 
   filtersRow: {
     flexDirection: 'row',
@@ -682,7 +803,34 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     overflow: 'visible' as const,
   },
-  filtersRowOnTop: { position: 'relative' as const, zIndex: DROPDOWN_Z + 2 },
+  filtersRowOpen: {
+    position: 'relative' as const,
+    zIndex: 2,
+    ...(Platform.OS !== 'web' ? { elevation: 2 } : {}),
+  },
+  filtersRowPhone: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  filterFieldFull: {
+    width: '100%',
+    minWidth: 0,
+    maxWidth: '100%',
+    alignSelf: 'stretch',
+  },
+  localFieldOnTop: {
+    position: 'relative' as const,
+    zIndex: DROPDOWN_Z + 2,
+    ...(Platform.OS !== 'web' ? { elevation: 32 } : {}),
+  },
+  fechasRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: SPACING.md,
+    width: '100%',
+  },
+  fechaFieldFlex: { flex: 1, minWidth: 0 },
+  campoTouch: { minHeight: MIN_TOUCH },
   presetRow: { marginTop: 10 },
   filterField: { flexShrink: 0 },
   filterFieldLocals: {
@@ -767,6 +915,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIO_MEDIO, backgroundColor: colors.accent,
     minHeight: 32,
   },
+  consultarBtnFull: { justifyContent: 'center', alignSelf: 'stretch' },
   consultarBtnDisabled: { opacity: 0.5 },
   consultarBtnText: { color: colors.surface, fontSize: fontSizes[13], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight },
 
@@ -818,22 +967,118 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10, paddingVertical: 6,
     backgroundColor: colors.bg, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
+  diaFechaRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  diaHeaderTarjetas: { flexDirection: 'column', alignItems: 'flex-start' },
   diaTitle: { fontSize: fontSizes[14], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textPrimary },
   diaTotalsWrap: { flex: 1, alignItems: 'flex-end' },
+  diaTotalsTarjetas: { width: '100%', alignItems: 'flex-start', marginTop: 2 },
   diaTotalsText: { fontFamily: fontFamily.regular, fontSize: typography.etiqueta.fontSize, color: colors.textMuted },
+  diaTotalsTextTarjetas: { fontSize: fontSizes[13], textAlign: 'left' },
+
+  cardsGrid: { padding: SPACING.sm },
+  cardsGridUna: { gap: SPACING.sm },
+  cardsGridDos: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: SPACING.sm,
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: RADIO_MEDIO,
+    padding: SPACING.md,
+  },
+  cardFull: { width: '100%' },
+  cardHalf: {
+    width: '48%',
+    maxWidth: '48%',
+  },
+  cardNombre: {
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    color: colors.textPrimary,
+  },
+  cardTramo: {
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.regular,
+    color: colors.textMuted,
+    fontStyle: 'italic',
+  },
+  cardMultitramo: {
+    fontSize: fontSizes[13],
+    color: statusColors.info.text,
+    marginTop: 2,
+    fontFamily: fontFamily.medium,
+    fontWeight: typography.nav.fontWeight,
+  },
+  cardSubtext: {
+    fontFamily: fontFamily.regular,
+    fontSize: fontSizes[13],
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  cardFila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+    paddingVertical: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: radius.sm,
+  },
+  cardFilaPlan: { backgroundColor: '#dbeafe' },
+  cardFilaReal: { backgroundColor: statusColors.success.bg },
+  cardFilaLabel: {
+    fontSize: fontSizes[13],
+    fontFamily: fontFamily.semibold,
+    fontWeight: typography.boton.fontWeight,
+    color: colors.textPrimary,
+    flexShrink: 0,
+  },
+  cardFilaValor: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: fontSizes[13],
+    fontFamily: fontFamily.regular,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  cardDesv: {
+    marginTop: SPACING.xs,
+    fontSize: fontSizes[14],
+    fontFamily: fontFamily.regular,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  cardFlags: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+    marginTop: SPACING.xs,
+  },
+  cardCostes: {
+    marginTop: SPACING.xs,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSizes[13],
+    color: colors.textMuted,
+  },
 
   tableGroupHeader: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.borderStrong },
   cellGroupHeader: {
     paddingVertical: SPACING.xs, paddingHorizontal: 6,
     borderRightWidth: 1, borderRightColor: colors.borderStrong,
     justifyContent: 'center', alignItems: 'center',
-    backgroundColor: '#eef2f6',
+    backgroundColor: colors.surface,
   },
   cellGroupHeaderPlan: { backgroundColor: '#dbeafe' },
   cellGroupHeaderReal: { backgroundColor: statusColors.success.bg },
   cellGroupHeaderText: { fontSize: fontSizes.badge, fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textPrimary, textAlign: 'center' },
 
-  tableHeader: { flexDirection: 'row', backgroundColor: colors.border, borderBottomWidth: 1, borderBottomColor: colors.borderStrong },
+  tableHeader: { flexDirection: 'row', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   cellHeader: {
     paddingVertical: SPACING.xs, paddingHorizontal: 6,
     borderRightWidth: 1, borderRightColor: colors.borderStrong,
@@ -874,6 +1119,8 @@ const styles = StyleSheet.create({
   },
   /** 9 px sube a 11 (suelo de etiqueta). */
   flagChipText: { fontSize: typography.etiqueta.fontSize, fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight },
+  flagChipLegible: { paddingHorizontal: SPACING.sm, paddingVertical: 3, gap: SPACING.xs },
+  flagChipTextoLegible: { fontSize: fontSizes[13] },
   flagChipOk: {
     flexDirection: 'row', alignItems: 'center', gap: 2,
     paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5, // 5 px; radius.sm es 6

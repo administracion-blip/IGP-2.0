@@ -6,6 +6,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '../../contexts/AuthContext';
 import { useHubNavGrid } from '../../hooks/useHubNavGrid';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { hubCardSpanWidthPercent, hubCardWidthPercent } from '../../constants/layout';
 import { fechaJornadaNegocioIso } from '../../lib/jornadaNegocio';
 import { hubAccentById } from '../../lib/hubNavAccent';
 import { apiFetch } from '../../utils/api';
@@ -33,6 +34,7 @@ import {
   fontFamily,
   fontSizes,
   typography,
+  sidebar,
   SPACING,
 } from '../../constants/theme';
 
@@ -143,9 +145,16 @@ function aviso(msg: string) {
 export default function PlanningDiaIndexScreen() {
   const router = useRouter();
   const { hasPermiso } = useAuth();
-  const { cardWidth, compact, rowSpanWidth, gridColumns } = useHubNavGrid();
-  const { isDesktop } = useBreakpoint();
-  const apilarKpis = !isDesktop || gridColumns < 3;
+  const { compact } = useHubNavGrid();
+  const { width, isPhone, isPortrait } = useBreakpoint();
+  // El menú lateral resta ancho real. Tres tarjetas de objetivo no caben en una tablet
+  // aunque la ventana supere 1024 px.
+  const anchoContenido = Math.max(0, width - (isPhone ? 0 : sidebar.widthExpanded) - SPACING.xl * 2);
+  const cabeFilaKpis = anchoContenido >= 320 * 3 + SPACING.md * 2;
+  const apilarKpis = !cabeFilaKpis;
+  const columnasHub = isPhone ? 1 : isPortrait && !cabeFilaKpis ? 1 : cabeFilaKpis ? 3 : 2;
+  const cardWidth = hubCardWidthPercent(columnasHub);
+  const anchoFila = apilarKpis ? '100%' : hubCardSpanWidthPercent(columnasHub, columnasHub);
   const [activacionesHoy, setActivacionesHoy] = useState(0);
   const [actuacionesHoy, setActuacionesHoy] = useState(0);
   const [limpiezaHoy, setLimpiezaHoy] = useState(0);
@@ -362,7 +371,7 @@ export default function PlanningDiaIndexScreen() {
               <View
                 style={[
                   styles.objetivosRow,
-                  { width: rowSpanWidth },
+                  { width: anchoFila },
                   apilarKpis && styles.objetivosRowStack,
                 ]}
               >
@@ -399,7 +408,7 @@ export default function PlanningDiaIndexScreen() {
               </View>
             ) : null}
             {muestraFilaSuperior ? (
-              <View style={[styles.sectionDivider, { width: rowSpanWidth }]} />
+              <View style={[styles.sectionDivider, { width: anchoFila }]} />
             ) : null}
             <HubNavGrid>
             {hubItems.map((item) => {

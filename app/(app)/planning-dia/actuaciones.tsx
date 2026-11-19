@@ -537,7 +537,7 @@ export default function PlanningActuacionesScreen() {
               <View style={styles.localHeader}>
                 <MaterialIcons name="place" size={18} color={colors.accent} />
                 <Text style={styles.localNombre} numberOfLines={1}>
-                  {grupo.nombreLocal.toUpperCase()}
+                  {grupo.nombreLocal}
                 </Text>
                 <View style={styles.localCountBadge}>
                   <Text style={styles.localCountText}>{grupo.acts.length}</Text>
@@ -646,7 +646,7 @@ export default function PlanningActuacionesScreen() {
           </View>
         ) : null}
         <View style={[styles.resumenChip, styles.resumenChipTotal]}>
-          <Text style={styles.resumenChipText}>Total músicos: {formatMoneda(totalDia)}</Text>
+          <Text style={[styles.resumenChipText, styles.resumenChipTextTotal]}>Total músicos: {formatMoneda(totalDia)}</Text>
         </View>
       </View>
 
@@ -701,7 +701,7 @@ const RADIO_MEDIO = 8;
 const RADIO_TARJETA = 14;
 
 const styles = StyleSheet.create({
-  outer: { flex: 1, padding: SPACING.md, backgroundColor: colors.border },
+  outer: { flex: 1, padding: SPACING.md, backgroundColor: colors.bg },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   backBtn: {
     width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: radius.md, backgroundColor: colors.surface,
@@ -731,6 +731,7 @@ const styles = StyleSheet.create({
   resumenChipTotal: { backgroundColor: statusColors.success.bg },
   resumenChipText: { fontSize: fontSizes[12], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: statusColors.info.text },
   resumenChipTextWarn: { color: statusColors.warning.text },
+  resumenChipTextTotal: { color: statusColors.success.text },
   error: { color: statusColors.danger.text, fontFamily: fontFamily.regular, fontSize: fontSizes[12], marginBottom: 6 },
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACING.sm, paddingVertical: 40 },
   emptyText: { fontFamily: fontFamily.regular, fontSize: fontSizes[14], color: colors.textMuted, textAlign: 'center' },
@@ -767,7 +768,7 @@ const styles = StyleSheet.create({
   avatarText: { fontSize: fontSizes[16], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: statusColors.info.text },
   filaTextos: { flex: 1, minWidth: 0 },
   filaArtista: { fontSize: fontSizes[16], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textStrong },
-  badgesRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, marginTop: 3 },
+  badgesRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.xs, marginTop: 3 },
   badgeMini: { fontFamily: fontFamily.regular, fontSize: typography.etiqueta.fontSize, color: colors.textMuted },
   filaImporte: { fontSize: fontSizes[14], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textStrong, flexShrink: 0, fontVariant: ['tabular-nums'] },
 
