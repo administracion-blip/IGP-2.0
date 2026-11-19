@@ -22,6 +22,7 @@ import {
   tasksTipo,
 } from '../../constants/tasksUiTokens';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { sidebar } from '../../constants/theme';
 import { hoyIso } from '../../lib/tasksUi';
 import {
   agruparPorFechaLimite,
@@ -32,14 +33,21 @@ import {
   lunesDeSemanaIso,
   tareasSinFecha,
   weekdayHeaderEs,
+  weekdayShortEs,
   weekdayUltraEs,
 } from '../../lib/tasksCalendario';
 import { colorDepartamento } from '../../lib/tasksDepartamentoColor';
 import { PastillaTareaCalendario } from './PastillaTareaCalendario';
 import type { Tarea } from '../../types/tasks';
 
-const COL_MIN = 132;
+/** Ancho mínimo de un día para pintarlo en columna, con el título de la tarea legible. */
+const COL_DIA_MIN = 160;
 const MAX_PUNTOS = 3;
+
+function nombreDiaCorto(iso: string): string {
+  const nombre = weekdayShortEs(iso);
+  return nombre.charAt(0).toUpperCase() + nombre.slice(1);
+}
 
 export function LeyendaDepartamentos({
   tareas,
@@ -105,13 +113,19 @@ export function CalendarioMisTareas({
   onAbrirTarea: (tarea: Tarea) => void;
   onAbrirProyecto: (tarea: Tarea) => void;
 }) {
-  const { isPhone, isPortrait } = useBreakpoint();
+  const { width, isPhone } = useBreakpoint();
   const [diaSeleccionado, setDiaSeleccionado] = useState<string | null>(null);
+  const [diaTira, setDiaTira] = useState<string | null>(null);
+
+  const anchoContenido = Math.max(0, width - (isPhone ? 0 : sidebar.widthExpanded) - 32);
+  const semanaEnColumnas = anchoContenido >= COL_DIA_MIN * 7 + tasksSpace[2] * 6;
 
   const hoy = hoyIso();
   const mesVisible = inicioMesIso(ancla);
   const porDia = useMemo(() => agruparPorFechaLimite(tareas), [tareas]);
   const sinFecha = useMemo(() => tareasSinFecha(tareas), [tareas]);
+
+  const diasSemana = useMemo(() => diasDeSemana(lunesDeSemanaIso(ancla)), [ancla]);
 
   useEffect(() => {
     if (modo !== 'mes') return;
@@ -119,6 +133,15 @@ export function CalendarioMisTareas({
       setDiaSeleccionado(null);
     }
   }, [modo, mesVisible, diaSeleccionado]);
+
+  useEffect(() => {
+    if (modo !== 'semana' || semanaEnColumnas) return;
+    setDiaTira((prev) => {
+      if (prev && diasSemana.includes(prev)) return prev;
+      if (diasSemana.includes(hoy)) return hoy;
+      return diasSemana[0] ?? prev;
+    });
+  }, [modo, semanaEnColumnas, diasSemana, hoy]);
 
   const semanas = useMemo(() => {
     const celdas = celdasCalendarioMes(ancla);
@@ -143,40 +166,65 @@ export function CalendarioMisTareas({
   return (
     <View style={styles.wrap}>
       {modo === 'semana' ? (
-        <ScrollView
-          horizontal={isPhone && isPortrait}
-          style={styles.semanaScroll}
-          contentContainerStyle={[
-            styles.semanaFila,
-            isPhone && isPortrait && styles.semanaFilaMovil,
-          ]}
-        >
-          {diasDeSemana(lunesDeSemanaIso(ancla)).map((iso) => {
-            const delDia = porDia.get(iso) ?? [];
-            const esHoy = iso === hoy;
-            return (
-              <View
-                key={iso}
-                style={[styles.col, isPhone && isPortrait && styles.colMovil, esHoy && styles.colHoy]}
-              >
-                <View style={styles.colHeader}>
-                  <Text style={[styles.colDia, esHoy && styles.colDiaHoy]}>{weekdayHeaderEs(iso)}</Text>
-                  {esHoy ? <Text style={styles.badgeHoy}>Hoy</Text> : null}
-                  {delDia.length > 0 ? (
-                    <Text style={styles.colCount}>{delDia.length}</Text>
-                  ) : null}
+        semanaEnColumnas ? (
+          <View style={styles.semanaFila}>
+            {diasSemana.map((iso) => {
+              const delDia = porDia.get(iso) ?? [];
+              const esHoy = iso === hoy;
+              return (
+                <View key={iso} style={[styles.col, esHoy && styles.colHoy]}>
+                  <View style={styles.colHeader}>
+                    <Text style={[styles.colDia, esHoy && styles.colDiaHoy]}>{nombreDiaCorto(iso).toUpperCase()}</Text>
+                    <View style={styles.colNumFila}>
+                      <Text style={[styles.colNum, esHoy && styles.colDiaHoy]}>{diaNumero(iso)}</Text>
+                      {delDia.length > 0 ? <Text style={styles.colCount}>{delDia.length}</Text> : null}
+                    </View>
+                    {esHoy ? <Text style={styles.badgeHoy}>Hoy</Text> : null}
+                  </View>
+                  <ScrollView
+                    style={styles.colLista}
+                    contentContainerStyle={styles.colListaContent}
+                    nestedScrollEnabled
+                  >
+                    {delDia.map((t) => pastilla(t))}
+                  </ScrollView>
                 </View>
-                <ScrollView
-                  style={styles.colLista}
-                  contentContainerStyle={styles.colListaContent}
-                  nestedScrollEnabled
-                >
-                  {delDia.map((t) => pastilla(t))}
-                </ScrollView>
-              </View>
-            );
-          })}
-        </ScrollView>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.tiraWrap}>
+            <View style={styles.tira}>
+              {diasSemana.map((iso) => {
+                const n = porDia.get(iso)?.length ?? 0;
+                const esHoy = iso === hoy;
+                const sel = iso === diaTira;
+                return (
+                  <TouchableOpacity
+                    key={iso}
+                    style={[styles.tiraDia, esHoy && styles.tiraDiaHoy, sel && styles.tiraDiaSel]}
+                    onPress={() => setDiaTira(iso)}
+                    accessibilityLabel={`${weekdayHeaderEs(iso)}, ${n} tareas`}
+                    accessibilityState={{ selected: sel }}
+                  >
+                    <Text style={[styles.tiraNombre, (sel || esHoy) && styles.tiraNombreActivo]} numberOfLines={1}>
+                      {nombreDiaCorto(iso)}
+                    </Text>
+                    <Text style={[styles.tiraNum, (sel || esHoy) && styles.tiraNombreActivo]}>{diaNumero(iso)}</Text>
+                    {n > 0 ? <Text style={styles.tiraCount}>{n}</Text> : <Text style={styles.tiraCount}> </Text>}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <ScrollView style={styles.tiraLista} contentContainerStyle={styles.tiraListaContent}>
+              {(porDia.get(diaTira ?? '') ?? []).length === 0 ? (
+                <Text style={styles.vacioDia}>No hay tareas este día.</Text>
+              ) : (
+                (porDia.get(diaTira ?? '') ?? []).map((t) => pastilla(t))
+              )}
+            </ScrollView>
+          </View>
+        )
       ) : (
         <View style={styles.mesWrap}>
           <View style={styles.mesCabecera}>
@@ -276,9 +324,7 @@ export function CalendarioMisTareas({
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, minHeight: 0, gap: tasksSpace[3] },
-  semanaScroll: { flex: 1, minHeight: 0 },
   semanaFila: { flex: 1, flexDirection: 'row', gap: tasksSpace[2], minHeight: 280 },
-  semanaFilaMovil: { flex: 0, paddingRight: tasksSpace[2] },
   col: {
     flex: 1,
     minWidth: 0,
@@ -288,12 +334,9 @@ const styles = StyleSheet.create({
     borderColor: tasksColor.bordeSutil,
     overflow: 'hidden',
   },
-  colMovil: { width: COL_MIN, flex: 0 },
   colHoy: { borderColor: tasksColor.acento, backgroundColor: tasksColor.acentoSuave },
   colHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tasksSpace[1],
+    gap: 2,
     paddingHorizontal: tasksSpace[2],
     paddingVertical: tasksSpace[2],
     borderBottomWidth: 1,
@@ -301,6 +344,8 @@ const styles = StyleSheet.create({
   },
   colDia: { ...tasksTipo.micro, fontWeight: '600', letterSpacing: 0.3 },
   colDiaHoy: { color: tasksColor.acentoTexto },
+  colNumFila: { flexDirection: 'row', alignItems: 'center', gap: tasksSpace[1] },
+  colNum: { ...tasksTipo.dato, ...tasksTabularNums, fontWeight: '700' },
   badgeHoy: { ...tasksTipo.micro, color: tasksColor.textoEnlace },
   colCount: {
     marginLeft: 'auto',
@@ -308,6 +353,28 @@ const styles = StyleSheet.create({
     ...tasksTabularNums,
     color: tasksColor.textoTerciario,
   },
+  tiraWrap: { flex: 1, minHeight: 0, gap: tasksSpace[2] },
+  tira: { flexDirection: 'row', gap: 4 },
+  tiraDia: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+    borderRadius: tasksRadius.contenedor,
+    borderWidth: 1,
+    borderColor: tasksColor.bordeSutil,
+    backgroundColor: tasksColor.superficie,
+  },
+  tiraDiaHoy: { backgroundColor: tasksColor.acentoSuave, borderColor: tasksColor.acento },
+  tiraDiaSel: { borderColor: tasksColor.acento, borderWidth: 2 },
+  tiraNombre: { ...tasksTipo.micro, color: tasksColor.textoSecundario },
+  tiraNombreActivo: { color: tasksColor.acentoTexto, fontWeight: '700' },
+  tiraNum: { ...tasksTipo.dato, ...tasksTabularNums, fontWeight: '700', color: tasksColor.textoPrimario },
+  tiraCount: { ...tasksTipo.micro, ...tasksTabularNums, color: tasksColor.textoTerciario, minHeight: 14 },
+  tiraLista: { flex: 1, minHeight: 0 },
+  tiraListaContent: { gap: tasksSpace[2], paddingBottom: tasksSpace[4] },
   colLista: { flex: 1, minHeight: 0 },
   colListaContent: { padding: tasksSpace[2], gap: tasksSpace[2] },
 

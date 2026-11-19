@@ -258,7 +258,7 @@ export default function MisTareasScreen() {
         </View>
 
         {vista !== 'tarjetas' ? (
-          <View style={styles.rango}>
+          <View style={[styles.rango, shouldStackToolbar && styles.rangoApilado]}>
             <TouchableOpacity
               style={styles.rangoBtn}
               onPress={() =>
@@ -302,7 +302,7 @@ export default function MisTareasScreen() {
           <View style={styles.rangoHueco} />
         )}
 
-        <View style={styles.viewModeWrap}>
+        <View style={[styles.viewModeWrap, shouldStackToolbar && styles.viewModeApilado]}>
           {(
             [
               ['tarjetas', 'view-list', 'Tarjetas'],
@@ -314,7 +314,7 @@ export default function MisTareasScreen() {
             return (
               <TouchableOpacity
                 key={id}
-                style={[styles.viewModeBtn, activo && styles.viewModeBtnActive, isCompact && styles.viewModeBtnTactil]}
+                style={[styles.viewModeBtn, activo && styles.viewModeBtnActive, isCompact && styles.viewModeBtnTactil, shouldStackToolbar && styles.viewModeBtnIgual]}
                 onPress={() => setVista(id)}
                 accessibilityLabel={`Vista ${etiqueta}`}
                 accessibilityState={{ selected: activo }}
@@ -598,6 +598,7 @@ const styles = StyleSheet.create({
     gap: 6,
     minWidth: 220,
   },
+  rangoApilado: { width: '100%', flexGrow: 0, flexBasis: '100%' },
   rangoHueco: { flex: 1, minWidth: 0 },
   rangoBtn: {
     width: MIN_TOUCH,
@@ -683,6 +684,8 @@ const styles = StyleSheet.create({
     backgroundColor: tasksColor.superficie,
   },
   viewModeBtnTactil: { minHeight: MIN_TOUCH, paddingHorizontal: 14 },
+  viewModeApilado: { width: '100%' },
+  viewModeBtnIgual: { flex: 1, justifyContent: 'center' },
   viewModeBtnActive: { backgroundColor: tasksColor.acentoSuave },
   viewModeTexto: { ...tasksTipo.dato, fontFamily: fontFamily.medium, color: tasksColor.textoTerciario },
   viewModeTextoActivo: { color: tasksColor.acento, fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight },

@@ -2186,76 +2186,106 @@ export function CalendarioInicio({ embebido = false }: { embebido?: boolean } = 
         />
       ) : null}
 
-      <View style={[styles.toolbar, styles.toolbarSobre, shouldStackToolbar && styles.toolbarWrap]}>
-        <View style={styles.rango}>
-          <TouchableOpacity
-            style={styles.rangoBtn}
-            onPress={() => ir(-1)}
-            accessibilityLabel={`${etiquetaPaso} anterior`}
-          >
-            <MaterialIcons name="chevron-left" size={22} color={tasksUi.color.textoPrimario} />
-          </TouchableOpacity>
-          {vista === 'dia' ? (
-            <View style={styles.rangoDia}>
-              <Text style={[styles.rangoTextoDia, fuenteInter('semibold')]} numberOfLines={1}>
-                {`${weekdayShortEs(ancla).charAt(0).toUpperCase()}${weekdayShortEs(ancla).slice(1)} ${diaNumero(ancla)}`}
-              </Text>
-              <Text style={styles.rangoPequeno} numberOfLines={1}>
-                {etiquetaMes(ancla)}
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.rangoTexto, fuenteInter('semibold')]} numberOfLines={1}>
-              {etiquetaMes(ancla)}
-            </Text>
-          )}
-          {vista === 'semana' ? (
-            <Text style={styles.rangoPequeno} numberOfLines={1}>
-              {etiquetaSemana(lunes)}
-            </Text>
-          ) : null}
-          <TouchableOpacity
-            style={styles.rangoBtn}
-            onPress={() => ir(1)}
-            accessibilityLabel={`${etiquetaPaso} siguiente`}
-          >
-            <MaterialIcons name="chevron-right" size={22} color={tasksUi.color.textoPrimario} />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.hoyBtn} onPress={() => setAncla(hoyIso())} accessibilityLabel="Ir a hoy">
-            <Text style={styles.hoyTexto}>Hoy</Text>
-          </TouchableOpacity>
-        </View>
-        <View style={styles.viewModeWrap}>
-          {(
-            [
-              ['dia', 'calendar-view-day', 'Día'],
-              ['semana', 'calendar-view-week', 'Semana'],
-              ['mes', 'calendar-month', 'Mes'],
-            ] as const
-          ).map(([id, icono, etiqueta]) => {
-            const activo = vista === id;
-            return (
-              <TouchableOpacity
-                key={id}
-                style={[styles.viewModeBtn, activo && styles.viewModeBtnActive, isCompact && styles.viewModeBtnTactil]}
-                onPress={() => setVista(id)}
-                accessibilityLabel={`Vista ${etiqueta}`}
-                accessibilityState={{ selected: activo }}
+      <View style={[styles.toolbar, styles.toolbarSobre, isCompact && styles.toolbarColumna]}>
+        <View style={[styles.rango, isCompact && styles.rangoCompacto]}>
+          <View style={[styles.rangoFila, !isCompact && styles.rangoFilaCrece]}>
+            <TouchableOpacity
+              style={styles.rangoBtn}
+              onPress={() => ir(-1)}
+              accessibilityLabel={`${etiquetaPaso} anterior`}
+            >
+              <MaterialIcons name="chevron-left" size={22} color={tasksUi.color.textoPrimario} />
+            </TouchableOpacity>
+            {vista === 'dia' && !isCompact ? (
+              <View style={styles.rangoDia}>
+                <Text style={[styles.rangoTextoDia, fuenteInter('semibold')]} numberOfLines={1}>
+                  {`${weekdayShortEs(ancla).charAt(0).toUpperCase()}${weekdayShortEs(ancla).slice(1)} ${diaNumero(ancla)}`}
+                </Text>
+                <Text style={styles.rangoPequeno} numberOfLines={1}>
+                  {etiquetaMes(ancla)}
+                </Text>
+              </View>
+            ) : (
+              <Text
+                style={[
+                  styles.rangoTexto,
+                  fuenteInter('semibold'),
+                  isCompact && styles.rangoTextoCompacto,
+                ]}
+                numberOfLines={1}
               >
-                <MaterialIcons name={icono} size={18} color={activo ? tasksUi.calendario.hoy : tasksUi.color.textoTerciario} />
-                <Text style={[styles.viewModeTexto, activo && styles.viewModeTextoActivo]}>{etiqueta}</Text>
+                {vista === 'dia'
+                  ? `${weekdayShortEs(ancla).charAt(0).toUpperCase()}${weekdayShortEs(ancla).slice(1)} ${diaNumero(ancla)}`
+                  : etiquetaMes(ancla)}
+              </Text>
+            )}
+            {!isCompact && vista === 'semana' ? (
+              <Text style={[styles.rangoPequeno, styles.rangoPequenoCrece]} numberOfLines={1}>
+                {etiquetaSemana(lunes)}
+              </Text>
+            ) : null}
+            <TouchableOpacity
+              style={styles.rangoBtn}
+              onPress={() => ir(1)}
+              accessibilityLabel={`${etiquetaPaso} siguiente`}
+            >
+              <MaterialIcons name="chevron-right" size={22} color={tasksUi.color.textoPrimario} />
+            </TouchableOpacity>
+            {!isCompact ? (
+              <TouchableOpacity style={styles.hoyBtn} onPress={() => setAncla(hoyIso())} accessibilityLabel="Ir a hoy">
+                <Text style={styles.hoyTexto}>Hoy</Text>
               </TouchableOpacity>
-            );
-          })}
+            ) : null}
+          </View>
+          {isCompact ? (
+            <View style={styles.rangoPie}>
+              <Text style={[styles.rangoPequeno, styles.rangoPequenoCrece]} numberOfLines={1}>
+                {vista === 'dia' ? etiquetaMes(ancla) : vista === 'semana' ? etiquetaSemana(lunes) : ''}
+              </Text>
+              <TouchableOpacity style={styles.hoyBtn} onPress={() => setAncla(hoyIso())} accessibilityLabel="Ir a hoy">
+                <Text style={styles.hoyTexto}>Hoy</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
-        <BotonCrearAgendaInicio
-          acceso={acceso}
-          compact={isCompact || shouldStackToolbar}
-          menuAbierto={menuCrearAbierto}
-          onMenuCambio={setMenuCrearAbierto}
-          onRecargar={recargarAgenda}
-          onAvisoCalendario={setAvisoCalendario}
-        />
+        <View style={[styles.toolbarPie, isCompact && styles.toolbarPieAncho]}>
+          <View style={[styles.viewModeWrap, isCompact && styles.viewModeApilado]}>
+            {(
+              [
+                ['dia', 'calendar-view-day', 'Día'],
+                ['semana', 'calendar-view-week', 'Semana'],
+                ['mes', 'calendar-month', 'Mes'],
+              ] as const
+            ).map(([id, icono, etiqueta]) => {
+              const activo = vista === id;
+              return (
+                <TouchableOpacity
+                  key={id}
+                  style={[
+                    styles.viewModeBtn,
+                    activo && styles.viewModeBtnActive,
+                    isCompact && styles.viewModeBtnTactil,
+                    isCompact && styles.viewModeBtnIgual,
+                  ]}
+                  onPress={() => setVista(id)}
+                  accessibilityLabel={`Vista ${etiqueta}`}
+                  accessibilityState={{ selected: activo }}
+                >
+                  <MaterialIcons name={icono} size={18} color={activo ? tasksUi.calendario.hoy : tasksUi.color.textoTerciario} />
+                  <Text style={[styles.viewModeTexto, activo && styles.viewModeTextoActivo]}>{etiqueta}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <BotonCrearAgendaInicio
+            acceso={acceso}
+            compact={isCompact || shouldStackToolbar}
+            menuAbierto={menuCrearAbierto}
+            onMenuCambio={setMenuCrearAbierto}
+            onRecargar={recargarAgenda}
+            onAvisoCalendario={setAvisoCalendario}
+          />
+        </View>
       </View>
 
       <View style={[styles.cuerpoAgenda, embebido && styles.cuerpoAgendaEmbebido]}>
@@ -2706,16 +2736,29 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  toolbarColumna: { flexDirection: 'column', alignItems: 'stretch' },
   toolbarSobre: {
     position: 'relative',
     zIndex: 30,
     ...(Platform.OS === 'web' ? {} : { elevation: 30 }),
   },
-  toolbarWrap: { flexWrap: 'wrap' },
+  toolbarPie: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 0 },
+  toolbarPieAncho: { width: '100%' },
   cuerpoAgenda: { position: 'relative', zIndex: 0, gap: 10 },
   cuerpoAgendaEmbebido: { flex: 1, minHeight: 0 },
   tituloBloque: { ...tasksUi.tipo.tituloSeccion },
   rango: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 6, minWidth: 0 },
+  rangoCompacto: { width: '100%', flexGrow: 0, flexBasis: '100%', flexDirection: 'column', alignItems: 'stretch', gap: 0 },
+  rangoFila: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  rangoFilaCrece: { flex: 1 },
+  rangoPie: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: MIN_TOUCH,
+    paddingLeft: MIN_TOUCH,
+  },
+  rangoTextoCompacto: { fontSize: 20, lineHeight: 26, letterSpacing: -0.3, flex: 1, textAlign: 'left' },
   rangoDia: { flexShrink: 1, minWidth: 0 },
   rangoBtn: {
     width: MIN_TOUCH,
@@ -2747,6 +2790,7 @@ const styles = StyleSheet.create({
     color: tasksUi.color.textoSecundario,
     ...tasksUi.tabularNums,
   },
+  rangoPequenoCrece: { flex: 1, minWidth: 0, flexShrink: 1 },
   hoyBtn: {
     minHeight: MIN_TOUCH,
     paddingHorizontal: 12,
@@ -2754,6 +2798,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   hoyTexto: { fontSize: 13, fontWeight: '600', color: tasksUi.calendario.hoy },
   viewModeWrap: {
@@ -2772,6 +2817,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   viewModeBtnTactil: { minHeight: MIN_TOUCH, paddingHorizontal: 14 },
+  viewModeApilado: { flex: 1 },
+  viewModeBtnIgual: { flex: 1, justifyContent: 'center' },
   viewModeBtnActive: { backgroundColor: 'rgba(17, 17, 17, 0.06)' },
   viewModeTexto: { fontSize: 13, fontWeight: '500', color: tasksUi.color.textoTerciario },
   viewModeTextoActivo: { color: tasksUi.calendario.hoy, fontWeight: '600' },
