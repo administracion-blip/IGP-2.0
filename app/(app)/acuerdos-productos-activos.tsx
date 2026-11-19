@@ -22,6 +22,8 @@ import { InputFecha } from '../components/InputFecha';
 import { ComprasProveedorModal } from '../components/ComprasProveedorModal';
 import { apiFetch } from '../utils/api';
 import type { LineaProductoActivo } from '../types/acuerdo';
+import { useBreakpoint } from '../hooks/useBreakpoint';
+import { BREAKPOINTS, MIN_TOUCH } from '../constants/layout';
 
 const W = {
   id: 58,
@@ -104,6 +106,9 @@ const EXCEL_HEADERS = [
 
 export default function AcuerdosProductosActivosScreen() {
   const router = useRouter();
+  const { width, height, isPhone, isTablet, isPortrait } = useBreakpoint();
+  const esTelefono = isPhone || Math.min(width, height) < BREAKPOINTS.phone;
+  const modoTarjetas = esTelefono || (isTablet && isPortrait);
   const { productosIgp } = useProductosCache();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -388,11 +393,15 @@ export default function AcuerdosProductosActivosScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Volver">
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={[styles.backBtn, esTelefono && styles.touch44]}
+          accessibilityLabel="Volver"
+        >
           <MaterialIcons name="arrow-back" size={22} color="#0ea5e9" />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Productos en acuerdos activos</Text>
+          <Text style={styles.headerTitle} numberOfLines={esTelefono ? 2 : 1}>Productos en acuerdos activos</Text>
           {!loading && !error ? (
             <Text style={styles.headerSub}>
               {meta.totalLineas} líneas · {meta.acuerdosActivosConProductos} acuerdos con productos
@@ -403,7 +412,7 @@ export default function AcuerdosProductosActivosScreen() {
         </View>
         <TouchableOpacity
           onPress={() => cargar({ background: itemsRef.current.length > 0 })}
-          style={styles.refreshBtn}
+          style={[styles.refreshBtn, esTelefono && styles.touch44]}
           accessibilityLabel="Actualizar"
         >
           {refreshing ? (
@@ -580,6 +589,75 @@ export default function AcuerdosProductosActivosScreen() {
           </Text>
         </View>
       ) : (
+        modoTarjetas ? (
+        <ScrollView style={styles.scrollOuter} contentContainerStyle={styles.cardListContent}>
+          {grupos.map((g) => (
+            <View key={g.marca} style={styles.grupoTarjetas}>
+              <View style={styles.marcaBand}>
+                <Text style={styles.marcaBandText} numberOfLines={1}>
+                  {g.marca}
+                </Text>
+                <Text style={styles.marcaBandCount}>{g.rows.length} prod.</Text>
+              </View>
+              {g.rows.map((row, idx) => {
+                const tr = calcTiempoRestante(row.FechaFinAcuerdo || '');
+                const pctColor = row.Porcentaje >= 80 ? '#16a34a' : '#ef4444';
+                const totalAport =
+                  (Number(row.Aportacion) || 0) +
+                  (Number(row.Rappel) || 0) +
+                  (Number(row.DescuentoExtra) || 0);
+                const cost = costPriceMap[row.ProductId] || 0;
+                const pmr = cost - totalAport;
+                return (
+                  <View key={`${row.acuerdoPK}-${row.ProductId}-${row.SK || idx}`} style={styles.activoCard}>
+                    <Text style={styles.activoName} numberOfLines={2}>
+                      {row.ProductName || row.ProductId}
+                    </Text>
+                    <Text style={styles.activoId}>{row.ProductId}</Text>
+                    <View style={styles.activoHero}>
+                      <View style={styles.activoHeroRest}>
+                        <Text style={styles.activoHeroLabel}>Restante</Text>
+                        <Text style={[styles.activoHeroValue, { color: colorRestante(row.Restante || 0) }]}>
+                          {textoRestanteDetalle(row)}
+                        </Text>
+                      </View>
+                      <Text style={[styles.activoHeroPct, { color: pctColor }]}>
+                        {row.Porcentaje?.toFixed(1)}%
+                      </Text>
+                    </View>
+                    <Text style={[styles.activoVigencia, tr.vencido && { color: '#ef4444' }]}>{tr.texto}</Text>
+                    <View style={styles.activoMetrics}>
+                      <View style={styles.activoMetric}>
+                        <Text style={styles.activoMetricLabel}>Acord.</Text>
+                        <Text style={styles.activoMetricValue}>{fmtQty(row.Cantidad)}</Text>
+                      </View>
+                      <View style={styles.activoMetric}>
+                        <Text style={styles.activoMetricLabel}>Compr.</Text>
+                        <Text style={styles.activoMetricValue}>{(row.Compradas || 0).toLocaleString('es-ES')}</Text>
+                      </View>
+                      <View style={styles.activoMetric}>
+                        <Text style={styles.activoMetricLabel}>P. compra</Text>
+                        <Text style={styles.activoMetricValue}>{formatMoneda(cost)}</Text>
+                      </View>
+                      <View style={styles.activoMetric}>
+                        <Text style={styles.activoMetricLabel}>PMR</Text>
+                        <Text style={[styles.activoMetricValue, { color: '#0d9488' }]}>{formatMoneda(pmr)}</Text>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.activoComprasBtn}
+                      onPress={() => { setComprasModalRow(row); setComprasModalVisible(true); }}
+                      accessibilityLabel="Ver compras"
+                    >
+                      <MaterialIcons name="local-shipping" size={22} color="#0284c7" />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+        </ScrollView>
+      ) : (
         <ScrollView style={styles.scrollOuter} contentContainerStyle={styles.scrollOuterContent}>
           <ScrollView horizontal showsHorizontalScrollIndicator style={styles.hScroll}>
             <View style={[styles.tableWrap, { minWidth: TABLE_MIN_WIDTH }]}>
@@ -678,6 +756,7 @@ export default function AcuerdosProductosActivosScreen() {
             </View>
           </ScrollView>
         </ScrollView>
+        )
       )}
 
       {comprasModalRow && (
@@ -708,6 +787,7 @@ const styles = StyleSheet.create({
   },
   backBtn: { padding: 8 },
   refreshBtn: { padding: 8 },
+  touch44: { width: MIN_TOUCH, height: MIN_TOUCH, padding: 0, alignItems: 'center', justifyContent: 'center' },
   headerCenter: { flex: 1, minWidth: 0 },
   headerTitle: { fontSize: 17, fontWeight: '700', color: '#0f172a' },
   headerSub: { fontSize: 12, color: '#64748b', marginTop: 2 },
@@ -859,4 +939,34 @@ const styles = StyleSheet.create({
   tr: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   trAlt: { backgroundColor: '#fafafa' },
   td: { fontSize: 10, color: '#334155' },
+  cardListContent: { padding: 12, paddingBottom: 24, gap: 14 },
+  grupoTarjetas: { gap: 8 },
+  activoCard: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+    width: '100%',
+  },
+  activoName: { fontSize: 15, fontWeight: '700', color: '#0f172a' },
+  activoId: { fontSize: 12, color: '#64748b' },
+  activoHero: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
+  activoHeroRest: { flex: 1, minWidth: 0 },
+  activoHeroLabel: { fontSize: 11, fontWeight: '700', color: '#94a3b8', textTransform: 'uppercase' },
+  activoHeroValue: { fontSize: 22, fontWeight: '800' },
+  activoHeroPct: { fontSize: 22, fontWeight: '800' },
+  activoVigencia: { fontSize: 13, color: '#334155', fontWeight: '600' },
+  activoMetrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
+  activoMetric: { minWidth: 72, flexGrow: 1, gap: 2 },
+  activoMetricLabel: { fontSize: 10, fontWeight: '700', color: '#94a3b8', textTransform: 'uppercase' },
+  activoMetricValue: { fontSize: 14, fontWeight: '700', color: '#0f172a' },
+  activoComprasBtn: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'flex-end',
+  },
 });

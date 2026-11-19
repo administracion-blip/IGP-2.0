@@ -9,7 +9,6 @@ import {
   Modal,
   Pressable,
   ActivityIndicator,
-  useWindowDimensions,
   Platform,
   Alert,
 } from 'react-native';
@@ -52,6 +51,8 @@ import { useAcuerdoPago } from '../hooks/useAcuerdoPago';
 import { AcuerdoPagoModal } from '../components/AcuerdoPagoModal';
 import { useAcuerdosForm } from '../hooks/useAcuerdosForm';
 import { AcuerdoFormModal } from '../components/AcuerdoFormModal';
+import { useBreakpoint } from '../hooks/useBreakpoint';
+import { BREAKPOINTS, MIN_TOUCH } from '../constants/layout';
 
 /** Primeros `max` nombres de local visibles; el resto como "+N locales". */
 function resumenLocales(
@@ -123,11 +124,15 @@ function WebDeleteBtn({
   productName,
   onDelete,
   onConfirmDelete,
+  compact = false,
+  size,
 }: {
   productId: string;
   productName: string;
   onDelete: (id: string) => void;
   onConfirmDelete: (title: string, message: string, onConfirm: () => void) => void;
+  compact?: boolean;
+  size?: number;
 }) {
   const ref = useRef<any>(null);
   useEffect(() => {
@@ -150,10 +155,14 @@ function WebDeleteBtn({
       role="button"
       // @ts-ignore
       tabIndex={0}
-      style={{ width: 80, minWidth: 80, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 4, cursor: 'pointer' } as any}
+      style={
+        (compact
+          ? { width: size ?? MIN_TOUCH, minWidth: size ?? MIN_TOUCH, height: size ?? MIN_TOUCH, flexShrink: 0, alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }
+          : { width: 80, minWidth: 80, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 4, cursor: 'pointer' }) as any
+      }
     >
-      <MaterialIcons name="close" size={14} color="#ef4444" />
-      <Text style={{ fontSize: 11, color: '#ef4444', fontWeight: '500' }}>Eliminar</Text>
+      <MaterialIcons name="close" size={compact ? 18 : 14} color="#ef4444" />
+      {compact ? null : <Text style={{ fontSize: 11, color: '#ef4444', fontWeight: '500' }}>Eliminar</Text>}
     </View>
   );
 }
@@ -246,6 +255,14 @@ function formatMoneda(n: number | null | undefined): string {
   return n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 }
 
+/** Acepta coma decimal (teclado español). `0,35` no debe guardarse como 0. */
+function parseNumeroEs(raw: string | undefined): number {
+  const t = String(raw ?? '').trim().replace(/\s/g, '').replace(',', '.');
+  if (!t) return 0;
+  const n = parseFloat(t);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function valorEnLocal(obj: Record<string, unknown>, key: string): unknown {
   return obj[key] ?? obj[key.toLowerCase()] ?? obj[key.charAt(0).toUpperCase() + key.slice(1)];
 }
@@ -253,7 +270,11 @@ function valorEnLocal(obj: Record<string, unknown>, key: string): unknown {
 export default function AcuerdosScreen() {
   const router = useRouter();
   const { localPermitido, hasPermiso } = useAuth();
-  const { width: winWidth } = useWindowDimensions();
+  const { width: winWidth, height: winHeight, isPhone, isTablet, isPortrait } = useBreakpoint();
+  const esTelefono = isPhone || Math.min(winWidth, winHeight) < BREAKPOINTS.phone;
+  const fichaPantallaCompleta = esTelefono || (isTablet && isPortrait);
+  const cabeceraApilada = esTelefono || (isTablet && isPortrait);
+  const modalCompacto = esTelefono || isTablet;
   const { productosIgp, loading: loadingProductos, recargar: recargarProductos, lastFetch: productosLastFetch } = useProductosCache();
   const { confirmDelete, ModalConfirm } = useConfirmDelete();
 
@@ -874,14 +895,12 @@ export default function AcuerdosScreen() {
     return map;
   }, [productosIgp]);
 
-  const isCompact = winWidth < 700;
-
   const imgGridCols = useMemo(() => {
-    if (isCompact) return 1;
-    if (winWidth >= 1024) return 3;
-    if (winWidth >= 768) return 2;
+    if (fichaPantallaCompleta || esTelefono) return 1;
+    if (winWidth >= BREAKPOINTS.tablet) return 3;
+    if (winWidth >= BREAKPOINTS.phone) return 2;
     return 1;
-  }, [winWidth, isCompact]);
+  }, [winWidth, fichaPantallaCompleta, esTelefono]);
 
   const imgCardItemStyle = useMemo((): StyleProp<ViewStyle> => {
     if (imgGridCols === 1) return styles.imgCardItemFull;
@@ -890,12 +909,12 @@ export default function AcuerdosScreen() {
   }, [imgGridCols]);
 
   const docGridCols = useMemo(() => {
-    if (isCompact) return 1;
+    if (fichaPantallaCompleta || esTelefono) return 1;
     if (winWidth >= 1280) return 5;
-    if (winWidth >= 1024) return 4;
-    if (winWidth >= 768) return 3;
+    if (winWidth >= BREAKPOINTS.tablet) return 4;
+    if (winWidth >= BREAKPOINTS.phone) return 3;
     return 2;
-  }, [winWidth, isCompact]);
+  }, [winWidth, fichaPantallaCompleta, esTelefono]);
 
   const docCardItemStyle = useMemo((): StyleProp<ViewStyle> => {
     if (docGridCols === 1) return styles.docCardItemFull;
@@ -1141,49 +1160,60 @@ export default function AcuerdosScreen() {
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <MaterialIcons name="arrow-back" size={22} color="#0ea5e9" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Acuerdos con Marcas</Text>
-        <View style={styles.headerActions}>
+      <View style={[styles.header, cabeceraApilada && styles.headerStack]}>
+        {cabeceraApilada ? (
+          <View style={styles.headerTopRow}>
+            <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, styles.backBtnTouch]} accessibilityLabel="Volver">
+              <MaterialIcons name="arrow-back" size={22} color="#0ea5e9" />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle} numberOfLines={1}>Acuerdos con Marcas</Text>
+          </View>
+        ) : (
+          <>
+            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Volver">
+              <MaterialIcons name="arrow-back" size={22} color="#0ea5e9" />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle} numberOfLines={1}>Acuerdos con Marcas</Text>
+          </>
+        )}
+        <View style={[styles.headerActions, cabeceraApilada ? styles.headerActionsStack : styles.headerActionsWrap]}>
           <TouchableOpacity
-            style={styles.informeBtn}
+            style={[styles.informeBtn, cabeceraApilada && styles.headerAccionFlex]}
             onPress={() => router.push('/acuerdos-informe-compras' as any)}
             accessibilityLabel="Informe compras por acuerdo"
           >
             <MaterialIcons name="assessment" size={18} color="#7c3aed" />
-            <Text style={styles.informeBtnText}>Informe</Text>
+            <Text style={styles.informeBtnText} numberOfLines={1}>Informe</Text>
           </TouchableOpacity>
           {hasPermiso('mayorista.ver') ? (
             <TouchableOpacity
-              style={styles.operacionesBtn}
+              style={[styles.operacionesBtn, cabeceraApilada && styles.headerAccionFlex]}
               onPress={() => router.push('/mayorista' as any)}
               accessibilityLabel="Operaciones de venta mayorista"
             >
               <MaterialIcons name="storefront" size={18} color="#334155" />
-              <Text style={styles.operacionesBtnText}>Operaciones</Text>
+              <Text style={styles.operacionesBtnText} numberOfLines={1}>Operaciones</Text>
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity
-            style={styles.productosActivosBtn}
+            style={[styles.productosActivosBtn, cabeceraApilada && styles.headerAccionFlex]}
             onPress={() => router.push('/acuerdos-productos-activos' as any)}
             accessibilityLabel="Productos en acuerdos activos"
           >
             <MaterialIcons name="view-list" size={18} color="#0f766e" />
-            <Text style={styles.productosActivosBtnText}>Activos</Text>
+            <Text style={styles.productosActivosBtnText} numberOfLines={1}>Activos</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.productosAgoraBtn}
+            style={[styles.productosAgoraBtn, cabeceraApilada && styles.headerAccionFlex]}
             onPress={() => router.push('/productos')}
             accessibilityLabel="Productos Ágora"
           >
             <MaterialIcons name="inventory-2" size={18} color="#0369a1" />
-            <Text style={styles.productosAgoraBtnText}>Ágora</Text>
+            <Text style={styles.productosAgoraBtnText} numberOfLines={1}>Ágora</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.createBtn} onPress={formAcuerdo.abrirCrear}>
+          <TouchableOpacity style={[styles.createBtn, cabeceraApilada && styles.headerAccionFlex]} onPress={formAcuerdo.abrirCrear}>
             <MaterialIcons name="add" size={20} color="#fff" />
-            <Text style={styles.createBtnText}>Nuevo Acuerdo</Text>
+            <Text style={styles.createBtnText} numberOfLines={1}>{cabeceraApilada ? 'Nuevo' : 'Nuevo Acuerdo'}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -1199,7 +1229,7 @@ export default function AcuerdosScreen() {
 
       <View style={styles.splitContainer}>
         {/* Lista de acuerdos */}
-        <View style={[styles.list, seleccionado && !isCompact && { flex: 2 }]}>
+        <View style={[styles.list, seleccionado && !fichaPantallaCompleta && { flex: 2 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6, gap: 6, borderBottomWidth: 1, borderBottomColor: '#e2e8f0' }}>
           <MaterialIcons name="search" size={18} color="#94a3b8" />
           <TextInput
@@ -1307,33 +1337,68 @@ export default function AcuerdosScreen() {
               const tr = calcTiempoRestante(a.FechaFin);
               return (
                 <TouchableOpacity key={a.PK} activeOpacity={0.7} onPress={() => seleccionarAcuerdo(a)} style={[styles.card, isSelected && styles.cardSelected]}>
-                  <View style={styles.cardHeader}>
-                    <View style={styles.cardTitleWrap}>
-                      <Text style={styles.cardTitle} numberOfLines={1}>
-                        {a.Marca || '—'}
-                      </Text>
-                      <View style={styles.cardIdBadge}>
-                        <Text style={styles.cardIdBadgeText}>{a.PK.slice(0, 8)}</Text>
+                  <View style={[styles.cardHeader, esTelefono && styles.cardHeaderPhone]}>
+                    {esTelefono ? (
+                      <View style={styles.cardTitleWrapPhone}>
+                        <View style={styles.cardTitleActionsRow}>
+                          <Text style={[styles.cardTitle, styles.cardTitleFlex]} numberOfLines={2}>
+                            {a.Marca || '—'}
+                          </Text>
+                          <View style={styles.cardActions}>
+                            <TooltipBtn tooltip="Editar" onPress={() => formAcuerdo.abrirEditar(a)} style={styles.cardActionBtnTouch}>
+                              <MaterialIcons name="edit" size={18} color="#64748b" />
+                            </TooltipBtn>
+                            <TooltipBtn
+                              tooltip="Eliminar"
+                              onPress={() => confirmDelete('Confirmar eliminación', `¿Quieres eliminar el acuerdo "${a.Marca || a.Nombre || a.PK}"? Esta acción no se puede deshacer.`, () => eliminar(a.PK))}
+                              style={styles.cardActionBtnTouch}
+                            >
+                              <MaterialIcons name="delete-outline" size={18} color="#ef4444" />
+                            </TooltipBtn>
+                          </View>
+                        </View>
+                        <View style={styles.cardPillsWrap}>
+                          <View style={styles.cardIdBadge}>
+                            <Text style={styles.cardIdBadgeText}>{a.PK.slice(0, 8)}</Text>
+                          </View>
+                          <View style={[styles.badge, { backgroundColor: estadoColor + '18', borderColor: estadoColor }]}>
+                            <Text style={[styles.badgeText, { color: estadoColor }]}>{a.Estado}</Text>
+                          </View>
+                          <View style={[styles.badge, { backgroundColor: efStyle.bg, borderColor: efStyle.border }]}>
+                            <Text style={[styles.badgeText, { color: efStyle.text }]}>{etiquetaEstadoFacturacion(ef)}</Text>
+                          </View>
+                        </View>
                       </View>
-                      <View style={[styles.badge, { backgroundColor: estadoColor + '18', borderColor: estadoColor }]}>
-                        <Text style={[styles.badgeText, { color: estadoColor }]}>{a.Estado}</Text>
-                      </View>
-                      <View style={[styles.badge, { backgroundColor: efStyle.bg, borderColor: efStyle.border }]}>
-                        <Text style={[styles.badgeText, { color: efStyle.text }]}>{etiquetaEstadoFacturacion(ef)}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.cardActions}>
-                      <TooltipBtn tooltip="Editar" onPress={() => formAcuerdo.abrirEditar(a)} style={styles.cardActionBtn}>
-                        <MaterialIcons name="edit" size={18} color="#64748b" />
-                      </TooltipBtn>
-                      <TooltipBtn
-                        tooltip="Eliminar"
-                        onPress={() => confirmDelete('Confirmar eliminación', `¿Quieres eliminar el acuerdo "${a.Marca || a.Nombre || a.PK}"? Esta acción no se puede deshacer.`, () => eliminar(a.PK))}
-                        style={styles.cardActionBtn}
-                      >
-                        <MaterialIcons name="delete-outline" size={18} color="#ef4444" />
-                      </TooltipBtn>
-                    </View>
+                    ) : (
+                      <>
+                        <View style={styles.cardTitleWrap}>
+                          <Text style={styles.cardTitle} numberOfLines={1}>
+                            {a.Marca || '—'}
+                          </Text>
+                          <View style={styles.cardIdBadge}>
+                            <Text style={styles.cardIdBadgeText}>{a.PK.slice(0, 8)}</Text>
+                          </View>
+                          <View style={[styles.badge, { backgroundColor: estadoColor + '18', borderColor: estadoColor }]}>
+                            <Text style={[styles.badgeText, { color: estadoColor }]}>{a.Estado}</Text>
+                          </View>
+                          <View style={[styles.badge, { backgroundColor: efStyle.bg, borderColor: efStyle.border }]}>
+                            <Text style={[styles.badgeText, { color: efStyle.text }]}>{etiquetaEstadoFacturacion(ef)}</Text>
+                          </View>
+                        </View>
+                        <View style={styles.cardActions}>
+                          <TooltipBtn tooltip="Editar" onPress={() => formAcuerdo.abrirEditar(a)} style={styles.cardActionBtn}>
+                            <MaterialIcons name="edit" size={18} color="#64748b" />
+                          </TooltipBtn>
+                          <TooltipBtn
+                            tooltip="Eliminar"
+                            onPress={() => confirmDelete('Confirmar eliminación', `¿Quieres eliminar el acuerdo "${a.Marca || a.Nombre || a.PK}"? Esta acción no se puede deshacer.`, () => eliminar(a.PK))}
+                            style={styles.cardActionBtn}
+                          >
+                            <MaterialIcons name="delete-outline" size={18} color="#ef4444" />
+                          </TooltipBtn>
+                        </View>
+                      </>
+                    )}
                   </View>
                   <View style={styles.cardBodyWithDonut}>
                     {(() => {
@@ -1367,37 +1432,48 @@ export default function AcuerdosScreen() {
 
         {/* Panel lateral: Detalle del acuerdo */}
         {seleccionado && (
-          <View style={[styles.detailPanel, isCompact && styles.detailPanelCompact]}>
-            <ScrollView keyboardShouldPersistTaps="handled">
-              {/* Cabecera */}
+          <View style={fichaPantallaCompleta ? styles.detailPanelFull : styles.detailPanel}>
+              {/* Cabecera fija: la flecha de volver no se va al hacer scroll */}
               <View style={styles.detailPanelHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.detailPanelTitle}>{seleccionado.Marca || 'Sin marca'}</Text>
+                {fichaPantallaCompleta ? (
+                  <TouchableOpacity
+                    onPress={() => setSeleccionado(null)}
+                    style={styles.detailCloseBtn}
+                    accessibilityLabel="Volver al listado"
+                  >
+                    <MaterialIcons name="arrow-back" size={22} color="#64748b" />
+                  </TouchableOpacity>
+                ) : null}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.detailPanelTitle} numberOfLines={fichaPantallaCompleta ? 2 : 1}>{seleccionado.Marca || 'Sin marca'}</Text>
                   {(() => {
                     const tr = calcTiempoRestante(seleccionado.FechaFin);
                     return <Text style={[styles.detailPanelCountdown, tr.vencido && { color: '#ef4444' }]}>{tr.texto}</Text>;
                   })()}
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <TooltipBtn tooltip="Ver historial de notas" onPress={notas.abrir} style={{ padding: 4 }}>
+                  <TooltipBtn tooltip="Ver historial de notas" onPress={notas.abrir} style={fichaPantallaCompleta ? styles.detailCloseBtn : { padding: 4 }}>
                     <MaterialIcons name="note" size={20} color="#6366f1" />
                   </TooltipBtn>
                   {Platform.OS === 'web' && (
-                    <TooltipBtn tooltip="Descargar PDF" onPress={generarPDF} style={{ padding: 4 }}>
+                    <TooltipBtn tooltip="Descargar PDF" onPress={generarPDF} style={fichaPantallaCompleta ? styles.detailCloseBtn : { padding: 4 }}>
                       <MaterialIcons name="picture-as-pdf" size={20} color="#ef4444" />
                     </TooltipBtn>
                   )}
-                  <TouchableOpacity onPress={() => setSeleccionado(null)} style={{ padding: 4 }}>
-                    <MaterialIcons name="close" size={20} color="#64748b" />
-                  </TouchableOpacity>
+                  {fichaPantallaCompleta ? null : (
+                    <TouchableOpacity onPress={() => setSeleccionado(null)} style={{ padding: 4 }} accessibilityLabel="Cerrar">
+                      <MaterialIcons name="close" size={20} color="#64748b" />
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
+            <ScrollView style={styles.detailScroll} keyboardShouldPersistTaps="handled">
 
               {/* Info del acuerdo + Totales */}
               <View style={styles.detailInfoSection}>
-                <View style={styles.detailInfoColumns}>
+                <View style={[styles.detailInfoColumns, fichaPantallaCompleta && styles.detailInfoColumnsStack]}>
                   {/* Columna izquierda: datos del acuerdo */}
-                  <View style={styles.detailInfoLeft}>
+                  <View style={[styles.detailInfoLeft, fichaPantallaCompleta && styles.detailInfoLeftStack]}>
                     <View style={styles.detailInfoRow}>
                       <Text style={styles.detailInfoLabel}>PK</Text>
                       <Text style={styles.detailInfoValue} numberOfLines={1}>{seleccionado.PK}</Text>
@@ -1508,7 +1584,7 @@ export default function AcuerdosScreen() {
                     </View>
                   </View>
                   {/* Columna derecha: donut + totales económicos */}
-                  <View style={styles.detailInfoRight}>
+                  <View style={[styles.detailInfoRight, fichaPantallaCompleta && styles.detailInfoRightStack]}>
                     {totalAcordado > 0 && (
                       <DonutChart
                         porcentaje={Math.round((totalCompradas / totalAcordado) * 1000) / 10}
@@ -1517,7 +1593,7 @@ export default function AcuerdosScreen() {
                         size={100}
                       />
                     )}
-                    <View style={{ flex: 1, gap: 8 }}>
+                    <View style={[{ flex: 1, gap: 8 }, fichaPantallaCompleta && styles.detailTotalesStack]}>
                       <View style={styles.totalCard}>
                         <Text style={styles.totalCardTitle}>Total Acuerdo</Text>
                         <Text style={styles.totalCardValue}>{totalAcuerdo.toLocaleString('es-ES', { minimumFractionDigits: 2 })} €</Text>
@@ -1647,11 +1723,181 @@ export default function AcuerdosScreen() {
                   </View>
                 )}
 
-                {/* Tabla de productos */}
+                {/* Productos */}
                 {loadingDetalles && detalles.length === 0 ? (
                   <ActivityIndicator size="small" color="#0ea5e9" style={{ marginTop: 20 }} />
                 ) : detalles.length === 0 ? (
                   <Text style={styles.detailEmpty}>Sin productos asignados</Text>
+                ) : fichaPantallaCompleta ? (
+                  <View style={styles.prodCardList}>
+                    {detalles.map((d) => {
+                      const pctOk = d.Porcentaje >= 80;
+                      const pctColor = pctOk ? '#16a34a' : '#ef4444';
+                      const totalAport = (d.Aportacion || 0) + (d.Rappel || 0) + (d.DescuentoExtra || 0);
+                      const costPrice = costPriceMap[d.ProductId] || 0;
+                      const pmr = costPrice - totalAport;
+                      const restanteColor = d.Restante > 0 ? '#ef4444' : (d.Restante || 0) < 0 ? '#16a34a' : '#0f172a';
+                      const restanteTexto = d.Restante > 0
+                        ? `-${d.Restante.toLocaleString('es-ES')}`
+                        : (d.Restante || 0) < 0
+                          ? `+${Math.abs(d.Restante || 0).toLocaleString('es-ES')}`
+                          : (d.Restante || 0).toLocaleString('es-ES');
+                      const accionesGrandes = esTelefono || fichaPantallaCompleta;
+                      const accionSize = accionesGrandes ? MIN_TOUCH : 36;
+                      const inputStyle = [styles.cantidadInputCard, accionesGrandes ? styles.cantidadInputTouch : null];
+                      return (
+                        <View key={d.SK} style={styles.prodCard}>
+                          <View style={styles.prodCardHead}>
+                            <View style={styles.prodCardIdentity}>
+                              <Text style={styles.prodCardName} numberOfLines={2}>{d.ProductName || d.ProductId}</Text>
+                              <Text style={styles.prodCardId}>{d.ProductId}</Text>
+                            </View>
+                            <View style={[styles.prodPctPill, pctOk ? styles.prodPctPillOk : styles.prodPctPillLow]}>
+                              <Text style={[styles.prodPctPillText, { color: pctColor }]}>{`${(d.Porcentaje ?? 0).toFixed(1)}%`}</Text>
+                            </View>
+                            <TouchableOpacity
+                              onPress={() => abrirComprasProducto(d.ProductId, d.ProductName || d.ProductId)}
+                              style={{ width: accionSize, height: accionSize, minWidth: accionSize, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}
+                              accessibilityLabel="Ver compras"
+                            >
+                              <MaterialIcons name="visibility" size={accionesGrandes ? 20 : 18} color="#0ea5e9" />
+                            </TouchableOpacity>
+                            {Platform.OS === 'web' ? (
+                              <WebDeleteBtn
+                                productId={d.ProductId}
+                                productName={d.ProductName || d.ProductId}
+                                onDelete={removeProductoDetalle}
+                                onConfirmDelete={confirmDelete}
+                                compact
+                                size={accionSize}
+                              />
+                            ) : (
+                              <Pressable
+                                onPress={() => confirmDelete('Confirmar eliminación', `¿Quieres eliminar el producto "${d.ProductName || d.ProductId}" del acuerdo?`, () => removeProductoDetalle(d.ProductId))}
+                                style={({ pressed }) => [{ width: accionSize, height: accionSize, minWidth: accionSize, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }, pressed ? { opacity: 0.6 } : null]}
+                                accessibilityLabel="Eliminar producto"
+                              >
+                                <MaterialIcons name="close" size={18} color="#ef4444" />
+                              </Pressable>
+                            )}
+                          </View>
+                          <View style={styles.prodBanda}>
+                            <View style={styles.prodMetric}>
+                              <Text style={styles.prodMetricLabel}>Acordado</Text>
+                              <TextInput
+                                style={inputStyle}
+                                value={cantidadEdits[d.ProductId] ?? String(d.Cantidad || 0)}
+                                onChangeText={(v) => setCantidadEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
+                                onBlur={() => {
+                                  if (!seleccionado) return;
+                                  const val = parseNumeroEs(cantidadEdits[d.ProductId]);
+                                  actualizarCantidad(d.ProductId, val);
+                                  setDetallesPorAcuerdo((prev) => {
+                                    const current = prev[seleccionado.PK] || [];
+                                    const updated = current.map((x) => x.ProductId === d.ProductId ? { ...x, Cantidad: val, Restante: val - x.Compradas, Porcentaje: val > 0 ? Math.round((x.Compradas / val) * 1000) / 10 : 0 } : x);
+                                    const newAcordado = updated.reduce((s, x) => s + (x.Cantidad || 0), 0);
+                                    const newCompradas = updated.reduce((s, x) => s + (x.Compradas || 0), 0);
+                                    setTotalAcordado(newAcordado);
+                                    setTotalCompradas(newCompradas);
+                                    setTotalRestante(newAcordado - newCompradas);
+                                    const pct = newAcordado > 0 ? Math.round((newCompradas / newAcordado) * 1000) / 10 : 0;
+                                    setTotalesPorAcuerdo((p) => ({ ...p, [seleccionado.PK]: { totalAcordado: newAcordado, totalCompradas: newCompradas, porcentaje: pct } }));
+                                    return { ...prev, [seleccionado.PK]: updated };
+                                  });
+                                }}
+                                keyboardType="numeric"
+                                selectTextOnFocus
+                              />
+                            </View>
+                            <View style={styles.prodMetric}>
+                              <Text style={styles.prodMetricLabel}>Compradas</Text>
+                              <Text style={[styles.prodMetricValue, { fontWeight: '600' }]}>{(d.Compradas || 0).toLocaleString('es-ES')}</Text>
+                            </View>
+                            <View style={styles.prodMetric}>
+                              <Text style={styles.prodMetricLabel}>Restante</Text>
+                              <Text style={[styles.prodMetricValue, { color: restanteColor, fontWeight: (d.Restante || 0) !== 0 ? '600' : '400' }]}>{restanteTexto}</Text>
+                            </View>
+                          </View>
+                          <View style={styles.prodBanda}>
+                            <View style={styles.prodMetricEuro}>
+                              <Text style={styles.prodMetricLabel}>P. compra</Text>
+                              <Text style={[styles.prodMetricValue, { fontWeight: '700' }]}>{formatMoneda(costPrice)}</Text>
+                            </View>
+                            <View style={styles.prodMetricEuro}>
+                              <Text style={styles.prodMetricLabel}>Aportación</Text>
+                              <TextInput
+                                style={inputStyle}
+                                value={aportacionEdits[d.ProductId] ?? String(d.Aportacion || 0)}
+                                onChangeText={(v) => setAportacionEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
+                                onBlur={() => {
+                                  if (!seleccionado) return;
+                                  const val = parseNumeroEs(aportacionEdits[d.ProductId]);
+                                  actualizarCampoDetalle(d.ProductId, 'Aportacion', val);
+                                  setDetallesPorAcuerdo((prev) => ({ ...prev, [seleccionado.PK]: (prev[seleccionado.PK] || []).map((x) => x.ProductId === d.ProductId ? { ...x, Aportacion: val } : x) }));
+                                }}
+                                keyboardType="numeric"
+                                selectTextOnFocus
+                              />
+                            </View>
+                            <View style={styles.prodMetricEuro}>
+                              <Text style={styles.prodMetricLabel}>Rappel</Text>
+                              <TextInput
+                                style={inputStyle}
+                                value={rappelEdits[d.ProductId] ?? String(d.Rappel || 0)}
+                                onChangeText={(v) => setRappelEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
+                                onBlur={() => {
+                                  if (!seleccionado) return;
+                                  const val = parseNumeroEs(rappelEdits[d.ProductId]);
+                                  actualizarCampoDetalle(d.ProductId, 'Rappel', val);
+                                  setDetallesPorAcuerdo((prev) => ({ ...prev, [seleccionado.PK]: (prev[seleccionado.PK] || []).map((x) => x.ProductId === d.ProductId ? { ...x, Rappel: val } : x) }));
+                                }}
+                                keyboardType="numeric"
+                                selectTextOnFocus
+                              />
+                            </View>
+                            <View style={styles.prodMetricEuro}>
+                              <Text style={styles.prodMetricLabel}>Dto. extra</Text>
+                              <TextInput
+                                style={inputStyle}
+                                value={descuentoEdits[d.ProductId] ?? String(d.DescuentoExtra || 0)}
+                                onChangeText={(v) => setDescuentoEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
+                                onBlur={() => {
+                                  if (!seleccionado) return;
+                                  const val = parseNumeroEs(descuentoEdits[d.ProductId]);
+                                  actualizarCampoDetalle(d.ProductId, 'DescuentoExtra', val);
+                                  setDetallesPorAcuerdo((prev) => ({ ...prev, [seleccionado.PK]: (prev[seleccionado.PK] || []).map((x) => x.ProductId === d.ProductId ? { ...x, DescuentoExtra: val } : x) }));
+                                }}
+                                keyboardType="numeric"
+                                selectTextOnFocus
+                              />
+                            </View>
+                            <View style={styles.prodMetricEuro}>
+                              <Text style={styles.prodMetricLabel}>Total aport.</Text>
+                              <Text style={[styles.prodMetricValue, { fontWeight: '700' }]}>{formatMoneda(totalAport)}</Text>
+                            </View>
+                            <View style={styles.prodMetricEuro}>
+                              <Text style={styles.prodMetricLabel}>PMR</Text>
+                              <Text style={[styles.prodMetricValue, { fontWeight: '700', color: '#0d9488' }]}>{formatMoneda(pmr)}</Text>
+                            </View>
+                          </View>
+                          <View style={styles.prodPrevision}>
+                            <View style={styles.prodPrevisionItem}>
+                              <Text style={styles.prodMetricLabel}>Prev. pago</Text>
+                              <Text style={[styles.prodMetricValue, { fontWeight: '600' }]}>
+                                {formatMoneda((d.Cantidad || 0) * totalAport)}
+                              </Text>
+                            </View>
+                            <View style={styles.prodPrevisionItem}>
+                              <Text style={styles.prodMetricLabel}>Prev. confirmación</Text>
+                              <Text style={[styles.prodMetricValue, { fontWeight: '600', color: '#16a34a' }]}>
+                                {formatMoneda((d.Compradas || 0) * totalAport)}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
                 ) : (
                   <ScrollView horizontal style={styles.detailTableScroll} nestedScrollEnabled>
                     <View style={styles.detailTableWrap}>
@@ -1690,7 +1936,7 @@ export default function AcuerdosScreen() {
                                 onChangeText={(v) => setCantidadEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
                                 onBlur={() => {
                                   if (!seleccionado) return;
-                                  const val = parseFloat(cantidadEdits[d.ProductId] || '0') || 0;
+                                  const val = parseNumeroEs(cantidadEdits[d.ProductId]);
                                   actualizarCantidad(d.ProductId, val);
                                   setDetallesPorAcuerdo((prev) => {
                                     const current = prev[seleccionado.PK] || [];
@@ -1733,7 +1979,7 @@ export default function AcuerdosScreen() {
                                 onChangeText={(v) => setAportacionEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
                                 onBlur={() => {
                                   if (!seleccionado) return;
-                                  const val = parseFloat(aportacionEdits[d.ProductId] || '0') || 0;
+                                  const val = parseNumeroEs(aportacionEdits[d.ProductId]);
                                   actualizarCampoDetalle(d.ProductId, 'Aportacion', val);
                                   setDetallesPorAcuerdo((prev) => ({ ...prev, [seleccionado.PK]: (prev[seleccionado.PK] || []).map((x) => x.ProductId === d.ProductId ? { ...x, Aportacion: val } : x) }));
                                 }}
@@ -1748,7 +1994,7 @@ export default function AcuerdosScreen() {
                                 onChangeText={(v) => setRappelEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
                                 onBlur={() => {
                                   if (!seleccionado) return;
-                                  const val = parseFloat(rappelEdits[d.ProductId] || '0') || 0;
+                                  const val = parseNumeroEs(rappelEdits[d.ProductId]);
                                   actualizarCampoDetalle(d.ProductId, 'Rappel', val);
                                   setDetallesPorAcuerdo((prev) => ({ ...prev, [seleccionado.PK]: (prev[seleccionado.PK] || []).map((x) => x.ProductId === d.ProductId ? { ...x, Rappel: val } : x) }));
                                 }}
@@ -1763,7 +2009,7 @@ export default function AcuerdosScreen() {
                                 onChangeText={(v) => setDescuentoEdits((prev) => ({ ...prev, [d.ProductId]: v }))}
                                 onBlur={() => {
                                   if (!seleccionado) return;
-                                  const val = parseFloat(descuentoEdits[d.ProductId] || '0') || 0;
+                                  const val = parseNumeroEs(descuentoEdits[d.ProductId]);
                                   actualizarCampoDetalle(d.ProductId, 'DescuentoExtra', val);
                                   setDetallesPorAcuerdo((prev) => ({ ...prev, [seleccionado.PK]: (prev[seleccionado.PK] || []).map((x) => x.ProductId === d.ProductId ? { ...x, DescuentoExtra: val } : x) }));
                                 }}
@@ -2053,9 +2299,9 @@ export default function AcuerdosScreen() {
         )}
       </View>
 
-      <AcuerdoPagoModal pago={pago} isCompact={isCompact} />
+      <AcuerdoPagoModal pago={pago} isCompact={modalCompacto} />
 
-      <AcuerdoFormModal formAcuerdo={formAcuerdo} isCompact={isCompact} />
+      <AcuerdoFormModal formAcuerdo={formAcuerdo} isCompact={modalCompacto} />
 
       {comprasModalProduct && (
         <ComprasProveedorModal
@@ -2080,11 +2326,17 @@ export default function AcuerdosScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
-  splitContainer: { flex: 1, flexDirection: 'row' },
+  splitContainer: { flex: 1, flexDirection: 'row', position: 'relative' },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e2e8f0', gap: 12 },
+  headerStack: { flexDirection: 'column', alignItems: 'stretch', gap: 8 },
+  headerTopRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   backBtn: { padding: 4 },
-  headerTitle: { flex: 1, fontSize: 18, fontWeight: '700', color: '#0f172a' },
+  backBtnTouch: { width: MIN_TOUCH, height: MIN_TOUCH, padding: 0, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { flex: 1, minWidth: 0, fontSize: 18, fontWeight: '700', color: '#0f172a' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerActionsWrap: { flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end' },
+  headerActionsStack: { width: '100%', flexWrap: 'wrap', alignItems: 'stretch' },
+  headerAccionFlex: { flexGrow: 1, flexShrink: 0, minHeight: MIN_TOUCH, justifyContent: 'center', paddingHorizontal: 8 },
   productosActivosBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2175,7 +2427,12 @@ const styles = StyleSheet.create({
   card: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', overflow: 'hidden' },
   cardSelected: { borderColor: '#0ea5e9', borderWidth: 2 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  cardHeaderPhone: { alignItems: 'stretch' },
   cardTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  cardTitleWrapPhone: { flex: 1, minWidth: 0, gap: 6 },
+  cardTitleActionsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cardTitleFlex: { flex: 1, minWidth: 0 },
+  cardPillsWrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   cardTitle: { fontSize: 15, fontWeight: '700', color: '#0f172a', flexShrink: 1 },
   cardIdBadge: {
     paddingHorizontal: 7,
@@ -2189,8 +2446,9 @@ const styles = StyleSheet.create({
   cardIdBadgeText: { fontSize: 10, fontWeight: '700', color: '#64748b', fontFamily: Platform.select({ web: 'ui-monospace, monospace', default: 'monospace' }) },
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1 },
   badgeText: { fontSize: 11, fontWeight: '600' },
-  cardActions: { flexDirection: 'row', gap: 4 },
+  cardActions: { flexDirection: 'row', gap: 4, flexShrink: 0 },
   cardActionBtn: { padding: 6 },
+  cardActionBtnTouch: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center', padding: 0 },
   cardBody: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
   cardBodyWithDonut: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 12 },
   cardBodyInfo: { flex: 1, gap: 6 },
@@ -2255,14 +2513,29 @@ const styles = StyleSheet.create({
 
 
   detailPanel: { flex: 3, backgroundColor: '#fff', borderLeftWidth: 1, borderLeftColor: '#e2e8f0' },
-  detailPanelCompact: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 400, zIndex: 50, shadowColor: '#000', shadowOffset: { width: -2, height: 0 }, shadowOpacity: 0.1, shadowRadius: 8, elevation: 8 },
+  detailPanelFull: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    zIndex: 80,
+    backgroundColor: '#fff',
+    flexDirection: 'column',
+  },
+  detailScroll: { flex: 1 },
+  detailCloseBtn: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
   detailPanelHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
   detailPanelTitle: { fontSize: 16, fontWeight: '700', color: '#0f172a' },
   detailPanelCountdown: { fontSize: 12, color: '#64748b', marginTop: 2 },
   detailInfoSection: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
   detailInfoColumns: { flexDirection: 'row', gap: 16 },
+  detailInfoColumnsStack: { flexDirection: 'column', alignItems: 'stretch' },
   detailInfoLeft: { flex: 1, minWidth: 200 },
+  detailInfoLeftStack: { minWidth: 0, width: '100%' },
   detailInfoRight: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  detailInfoRightStack: { flexDirection: 'column', alignItems: 'stretch', width: '100%' },
+  detailTotalesStack: { width: '100%', flexGrow: 0 },
   detailInfoRow: { flexDirection: 'row', marginBottom: 6 },
   detailInfoLabel: { width: 70, fontSize: 11, fontWeight: '600', color: '#94a3b8', textTransform: 'uppercase', paddingTop: 2 },
   detailNotasBlock: {
@@ -2321,6 +2594,25 @@ const styles = StyleSheet.create({
   detailTableRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 2, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   detailTableCell: { fontSize: 10, color: '#334155' },
   cantidadInput: { backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1, fontSize: 11, color: '#334155', textAlign: 'center', width: 70 },
+  cantidadInputCard: { backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4, fontSize: 14, color: '#334155', textAlign: 'center', width: '100%', minHeight: 36 },
+  cantidadInputTouch: { minHeight: MIN_TOUCH },
+  prodCardList: { paddingHorizontal: 14, gap: 10 },
+  prodCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 10, padding: 12, width: '100%', gap: 10 },
+  prodCardHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  prodCardIdentity: { flex: 1, minWidth: 0 },
+  prodCardName: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '700', color: '#0f172a' },
+  prodCardId: { fontSize: 12, color: '#64748b', marginTop: 2 },
+  prodPctPill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, flexShrink: 0 },
+  prodPctPillOk: { backgroundColor: '#dcfce7' },
+  prodPctPillLow: { backgroundColor: '#fee2e2' },
+  prodPctPillText: { fontSize: 12, fontWeight: '700' },
+  prodBanda: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  prodMetric: { flexGrow: 1, flexShrink: 1, minWidth: 72, gap: 4 },
+  prodMetricEuro: { flexGrow: 1, flexShrink: 1, minWidth: 88, gap: 4 },
+  prodMetricLabel: { fontSize: 11, fontWeight: '700', color: '#94a3b8', textTransform: 'uppercase', textAlign: 'center' },
+  prodMetricValue: { fontSize: 16, color: '#0f172a', fontWeight: '600', textAlign: 'center' },
+  prodPrevision: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, backgroundColor: '#f8fafc', borderRadius: 8, padding: 8 },
+  prodPrevisionItem: { flexGrow: 1, flexShrink: 1, minWidth: 130, gap: 4 },
   detailResumen: { marginHorizontal: 14, marginTop: 12, backgroundColor: '#f0f9ff', borderRadius: 8, padding: 10, borderWidth: 1, borderColor: '#bae6fd' },
   detailResumenRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   detailResumenLabel: { fontSize: 12, color: '#0369a1', fontWeight: '500' },

@@ -19,6 +19,7 @@ import { InputFecha } from '../components/InputFecha';
 import { ComprasProveedorModal } from '../components/ComprasProveedorModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+import { BREAKPOINTS, MIN_TOUCH } from '../constants/layout';
 import { FILTROS_ESTADO_ACUERDO, CHIP_ESTADO_ACUERDO_PASTEL, colorEstadoAcuerdo } from '../lib/acuerdosEstado';
 import { apiFetch, errorMessage } from '../utils/api';
 import { formatMoneda } from '../utils/formatMoneda';
@@ -108,7 +109,9 @@ const EXCEL_HEADERS = [
 export default function AcuerdosInformeComprasScreen() {
   const router = useRouter();
   const { hasPermiso } = useAuth();
-  const { shouldStackToolbar } = useBreakpoint();
+  const { width, height, isPhone, isTablet, isPortrait, shouldStackToolbar } = useBreakpoint();
+  const esTelefono = isPhone || Math.min(width, height) < BREAKPOINTS.phone;
+  const detalleApilado = esTelefono || (isTablet && isPortrait);
 
   const mesActual = useMemo(() => rangoPeriodo('mes'), []);
   const [fechaDesde, setFechaDesde] = useState(mesActual.desde);
@@ -417,7 +420,7 @@ export default function AcuerdosInformeComprasScreen() {
                 setFechaDesde(v);
                 setPeriodoActivo(null);
               }}
-              style={styles.fechaInput}
+              style={esTelefono ? [styles.fechaInput, styles.fechaInputTouch] : styles.fechaInput}
             />
           </View>
           <View style={styles.fechaField}>
@@ -428,10 +431,10 @@ export default function AcuerdosInformeComprasScreen() {
                 setFechaHasta(v);
                 setPeriodoActivo(null);
               }}
-              style={styles.fechaInput}
+              style={esTelefono ? [styles.fechaInput, styles.fechaInputTouch] : styles.fechaInput}
             />
           </View>
-          <TouchableOpacity style={styles.btnFiltrar} onPress={cargar} disabled={loading}>
+          <TouchableOpacity style={[styles.btnFiltrar, esTelefono && styles.btnFiltrarTouch]} onPress={cargar} disabled={loading}>
             {loading ? (
               <ActivityIndicator size="small" color="#fff" />
             ) : (
@@ -451,6 +454,7 @@ export default function AcuerdosInformeComprasScreen() {
                 key={p.id}
                 style={[
                   styles.estadoChip,
+                  esTelefono && styles.estadoChipTouch,
                   {
                     backgroundColor: sel ? CHIP_PERIODO_PASTEL.bgSel : CHIP_PERIODO_PASTEL.bg,
                     borderColor: sel ? CHIP_PERIODO_PASTEL.borderSel : CHIP_PERIODO_PASTEL.border,
@@ -477,6 +481,7 @@ export default function AcuerdosInformeComprasScreen() {
                 key={f.id || 'todos'}
                 style={[
                   styles.estadoChip,
+                  esTelefono && styles.estadoChipTouch,
                   { backgroundColor: sel ? pastel.bgSel : pastel.bg, borderColor: sel ? pastel.borderSel : pastel.border },
                 ]}
                 onPress={() => setFiltroEstado(f.id)}
@@ -491,6 +496,7 @@ export default function AcuerdosInformeComprasScreen() {
           <TouchableOpacity
             style={[
               styles.estadoChip,
+              esTelefono && styles.estadoChipTouch,
               {
                 backgroundColor: soloConCompras ? CHIP_SOLO_COMPRAS_PASTEL.bgSel : CHIP_SOLO_COMPRAS_PASTEL.bg,
                 borderColor: soloConCompras ? CHIP_SOLO_COMPRAS_PASTEL.borderSel : CHIP_SOLO_COMPRAS_PASTEL.border,
@@ -594,14 +600,47 @@ export default function AcuerdosInformeComprasScreen() {
 
                 {isOpen ? (
                   <View style={styles.detalleWrap}>
-                    <View style={styles.detalleHead}>
-                      <Text style={[styles.detCol, { flex: 2 }]}>Producto</Text>
-                      <Text style={[styles.detCol, styles.detColNum]}>Compr.</Text>
-                      <Text style={[styles.detCol, styles.detColNum]}>Aport. u.</Text>
-                      <Text style={[styles.detCol, styles.detColNum]}>Generada</Text>
-                      <Text style={[styles.detCol, { width: 36 }]} />
-                    </View>
+                    {detalleApilado ? null : (
+                      <View style={styles.detalleHead}>
+                        <Text style={[styles.detCol, { flex: 2 }]}>Producto</Text>
+                        <Text style={[styles.detCol, styles.detColNum]}>Compr.</Text>
+                        <Text style={[styles.detCol, styles.detColNum]}>Aport. u.</Text>
+                        <Text style={[styles.detCol, styles.detColNum]}>Generada</Text>
+                        <Text style={[styles.detCol, { width: 36 }]} />
+                      </View>
+                    )}
                     {detalle.map((l) => (
+                      detalleApilado ? (
+                        <View key={`${l.acuerdoPK}-${l.ProductId}`} style={styles.detalleCard}>
+                          <View>
+                            <Text style={styles.detProd} numberOfLines={2}>{l.ProductName}</Text>
+                            <Text style={styles.detId}>{l.ProductId}</Text>
+                          </View>
+                          <View style={styles.detalleCardNums}>
+                            <View style={styles.detalleNum}>
+                              <Text style={styles.detNumLabel}>Compr.</Text>
+                              <Text style={styles.detNumVal}>{fmtQty(l.Compradas)}</Text>
+                            </View>
+                            <View style={styles.detalleNum}>
+                              <Text style={styles.detNumLabel}>Aport. u.</Text>
+                              <Text style={styles.detNumVal}>{formatMoneda(l.AportacionUnitaria)}</Text>
+                            </View>
+                            <View style={styles.detalleNum}>
+                              <Text style={styles.detNumLabel}>Generada</Text>
+                              <Text style={[styles.detNumVal, styles.detAport]}>{formatMoneda(l.AportacionGenerada)}</Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.detBtnTouch}
+                              onPress={() =>
+                                setComprasModal({ productId: l.ProductId, productName: l.ProductName })
+                              }
+                              accessibilityLabel="Ver compras"
+                            >
+                              <MaterialIcons name="receipt-long" size={20} color="#0ea5e9" />
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      ) : (
                       <View key={`${l.acuerdoPK}-${l.ProductId}`} style={styles.detalleRow}>
                         <View style={{ flex: 2, minWidth: 0 }}>
                           <Text style={styles.detProd} numberOfLines={1}>{l.ProductName}</Text>
@@ -623,6 +662,7 @@ export default function AcuerdosInformeComprasScreen() {
                           <MaterialIcons name="receipt-long" size={18} color="#0ea5e9" />
                         </TouchableOpacity>
                       </View>
+                      )
                     ))}
                   </View>
                 ) : null}
@@ -740,6 +780,7 @@ const styles = StyleSheet.create({
     color: '#334155',
     minHeight: 40,
   },
+  fechaInputTouch: { minHeight: MIN_TOUCH },
   btnFiltrar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -752,6 +793,7 @@ const styles = StyleSheet.create({
     minHeight: 40,
     alignSelf: 'flex-end',
   },
+  btnFiltrarTouch: { minHeight: MIN_TOUCH },
   btnFiltrarText: { fontSize: 13, fontWeight: '600', color: '#fff' },
 
   chipRowEstado: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
@@ -765,6 +807,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
   },
+  estadoChipTouch: { minHeight: MIN_TOUCH, paddingVertical: 10 },
   estadoChipText: { fontSize: 11, fontWeight: '600' },
   estadoChipTextSel: { fontWeight: '800' },
   estadoChipCount: {
@@ -834,11 +877,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cardTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
-  cardTitle: { fontSize: 14, fontWeight: '700', color: '#0f172a', flexShrink: 1 },
+  cardTitle: { fontSize: 14, fontWeight: '700', color: '#0f172a', flexShrink: 1, minWidth: 0 },
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1 },
   badgeText: { fontSize: 11, fontWeight: '600' },
   dotSem: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
-  cardImporte: { fontSize: 13, fontWeight: '700' },
+  cardImporte: { fontSize: 13, fontWeight: '700', flexShrink: 0 },
   cardBody: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, paddingVertical: 7, gap: 8 },
   cardField: { minWidth: 84, marginRight: 8 },
   cardFieldLabel: { fontSize: 10, fontWeight: '600', color: '#94a3b8', textTransform: 'uppercase', marginBottom: 1 },
@@ -874,4 +917,17 @@ const styles = StyleSheet.create({
   detVal: { fontSize: 12, color: '#334155', fontWeight: '500' },
   detAport: { color: '#16a34a', fontWeight: '700' },
   detBtn: { width: 36, alignItems: 'center', padding: 4 },
+  detalleCard: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    backgroundColor: '#fff',
+  },
+  detalleCardNums: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  detalleNum: { flex: 1, minWidth: 0 },
+  detNumLabel: { fontSize: 10, fontWeight: '700', color: '#94a3b8', textTransform: 'uppercase' },
+  detNumVal: { fontSize: 13, color: '#334155', fontWeight: '600' },
+  detBtnTouch: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
 });
