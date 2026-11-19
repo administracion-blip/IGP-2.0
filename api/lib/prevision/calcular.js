@@ -80,7 +80,13 @@ export async function cargarPlantillaFranjas(plantillaId) {
  *   maxFetch?: number, hoyJornada?: string }} p
  *   `workplaceIds` ya intersecados con el alcance del usuario.
  */
-export async function calcularPrevision({ workplaceIds, peticion, maxFetch = 120, hoyJornada = jornadaNegocioHoyIso() }) {
+export async function calcularPrevision({
+  workplaceIds,
+  peticion,
+  maxFetch = 120,
+  hoyJornada = jornadaNegocioHoyIso(),
+  presupuestoMs = 25000,
+}) {
   const plantilla = await cargarPlantillaFranjas(peticion.plantillaId);
   const avisos = [];
 
@@ -116,7 +122,7 @@ export async function calcularPrevision({ workplaceIds, peticion, maxFetch = 120
       if (d < hoyJornada) pares.push({ workplaceId: l.workplaceId, businessDay: d });
     }
   }
-  const datos = await obtenerVentasHora(pares, { maxFetch, hoyJornada });
+  const datos = await obtenerVentasHora(pares, { maxFetch, hoyJornada, presupuestoMs, concurrencia: 2 });
 
   let pendientes = 0;
   let erroresReal = 0;

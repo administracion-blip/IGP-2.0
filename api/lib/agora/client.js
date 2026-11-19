@@ -89,11 +89,20 @@ export async function exportCloseOutsCombined(businessDay, workplaces = null) {
   return await res.json();
 }
 
-/** Exporta facturas (Invoices) para agregar por TPV y obtener Ventas/Efectivo/Tarjeta por TPV. */
-export async function exportInvoices(businessDay, workplaces = null) {
+/**
+ * Exporta facturas (Invoices) para agregar por TPV y obtener Ventas/Efectivo/Tarjeta por TPV.
+ * `opciones.timeoutMs` y `opciones.reintentos` solo cambian esta llamada; el resto sigue a 120 s y 3 reintentos.
+ */
+export async function exportInvoices(businessDay, workplaces = null, opciones = {}) {
   const baseUrl = (process.env.AGORA_BASE_URL || process.env.AGORA_API_BASE_URL || '').replace(/\/$/, '');
   const token = process.env.AGORA_API_TOKEN || '';
   if (!baseUrl || !token) throw new Error('AGORA_BASE_URL y AGORA_API_TOKEN son obligatorios');
+  const timeoutMs = Number.isFinite(opciones.timeoutMs) && opciones.timeoutMs > 0
+    ? opciones.timeoutMs
+    : DEFAULT_TIMEOUT_MS;
+  const reintentos = Number.isInteger(opciones.reintentos) && opciones.reintentos >= 0
+    ? opciones.reintentos
+    : MAX_RETRIES;
 
   const params = new URLSearchParams();
   params.set('filter', 'Invoices');
@@ -104,16 +113,16 @@ export async function exportInvoices(businessDay, workplaces = null) {
   }
   const url = `${baseUrl}/api/export/?${params.toString()}`;
   let lastError;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= reintentos; attempt++) {
     try {
       if (attempt > 0) {
-        console.log(`[agora] Reintento ${attempt}/${MAX_RETRIES} Invoices business-day=${businessDay}`);
+        console.log(`[agora] Reintento ${attempt}/${reintentos} Invoices business-day=${businessDay}`);
         await new Promise((r) => setTimeout(r, (attempt + 1) * 2000));
       }
       const res = await fetchWithTimeout(url, {
         method: 'GET',
         headers: { 'Api-Token': token },
-      });
+      }, { timeoutMs });
       if (res.status >= 500) throw new Error(`Ágora respondió ${res.status}`);
       if (!res.ok) {
         const text = await res.text();

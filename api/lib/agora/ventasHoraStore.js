@@ -172,24 +172,73 @@ async function guardarEnTabla(workplaceId, businessDay, dato) {
 /** Peticiones a Ágora en curso, compartidas entre llamadas concurrentes. */
 const enVuelo = new Map();
 
-function pedirAAgora(workplaceId, businessDay, persistir) {
-  const clave = claveVentasHora(workplaceId, businessDay);
+function idLocalFactura(inv) {
+  return String(
+    inv?.Workplace?.Id ?? inv?.workplace?.id ?? inv?.WorkplaceId ?? inv?.workplaceId ?? '',
+  ).trim();
+}
+
+function datoDesdeAgregado(agg) {
+  const porHora = {};
+  for (const [h, v] of Object.entries(agg.porHora)) porHora[h] = round2(v);
+  return {
+    porHora,
+    totalDia: round2(agg.totalDia),
+    nFacturas: agg.nFacturas,
+    definitivo: true,
+    actualizadoEn: new Date().toISOString(),
+  };
+}
+
+/** Un intento largo: no se corta a los 2 minutos ni se relanza, para poder guardarlo al terminar. */
+const TIMEOUT_AGORA_EN_CURSO_MS = 180_000;
+const CORTE_PRESUPUESTO = Symbol('corte-presupuesto');
+
+function idsDia(workplaceIds) {
+  return [...new Set(workplaceIds.map((id) => String(id).trim()).filter(Boolean))].sort();
+}
+
+function claveDiaAgora(businessDay, workplaceIds) {
+  return `${businessDay}|${idsDia(workplaceIds).join(',')}`;
+}
+
+/**
+ * Una exportación de Ágora para todos los locales de un día. Con un solo local,
+ * las facturas sin id se le atribuyen (la petición ya iba filtrada). Con varios,
+ * cada factura se queda en su Workplace.Id; un local sin facturas se guarda a cero.
+ */
+function pedirDiaAAgora(businessDay, workplaceIds, persistir, opcionesAgora) {
+  const ids = idsDia(workplaceIds);
+  const clave = claveDiaAgora(businessDay, ids);
   const existente = enVuelo.get(clave);
   if (existente) return existente;
   const promesa = (async () => {
-    const data = await exportInvoices(businessDay, [workplaceId]);
-    const agg = agregarFacturasPorHora(extraerFacturas(data));
-    const porHora = {};
-    for (const [h, v] of Object.entries(agg.porHora)) porHora[h] = round2(v);
-    const dato = {
-      porHora,
-      totalDia: round2(agg.totalDia),
-      nFacturas: agg.nFacturas,
-      definitivo: true,
-      actualizadoEn: new Date().toISOString(),
-    };
-    if (persistir) await guardarEnTabla(workplaceId, businessDay, dato);
-    return { ...dato, origen: 'agora' };
+    const data = await exportInvoices(businessDay, ids, opcionesAgora);
+    const facturas = extraerFacturas(data);
+    const porLocal = new Map(ids.map((id) => [id, []]));
+    if (ids.length === 1) {
+      porLocal.set(ids[0], facturas);
+    } else {
+      let sinId = 0;
+      for (const inv of facturas) {
+        const id = idLocalFactura(inv);
+        if (!id) {
+          sinId += 1;
+          continue;
+        }
+        if (porLocal.has(id)) porLocal.get(id).push(inv);
+      }
+      if (facturas.length > 0 && sinId === facturas.length) {
+        throw new Error('Ágora no indicó el local de las facturas');
+      }
+    }
+    const salida = new Map();
+    for (const id of ids) {
+      const dato = datoDesdeAgregado(agregarFacturasPorHora(porLocal.get(id)));
+      if (persistir) await guardarEnTabla(id, businessDay, dato);
+      salida.set(id, { ...dato, origen: 'agora' });
+    }
+    return salida;
   })().finally(() => {
     if (enVuelo.get(clave) === promesa) enVuelo.delete(clave);
   });
@@ -197,24 +246,15 @@ function pedirAAgora(workplaceId, businessDay, persistir) {
   return promesa;
 }
 
-async function enParalelo(tareas, concurrencia) {
-  let siguiente = 0;
-  const trabajadores = Array.from({ length: Math.max(1, Math.min(concurrencia, tareas.length)) }, async () => {
-    while (siguiente < tareas.length) {
-      const i = siguiente;
-      siguiente += 1;
-      await tareas[i]();
-    }
-  });
-  await Promise.all(trabajadores);
-}
-
 /**
  * Venta por hora para pares (local, jornada).
  *
  * @param {{ workplaceId: string, businessDay: string }[]} pares
- * @param {{ maxFetch?: number, concurrencia?: number, force?: boolean, hoyJornada?: string }} [opciones]
+ * @param {{ maxFetch?: number, concurrencia?: number, force?: boolean, hoyJornada?: string,
+ *   presupuestoMs?: number }} [opciones]
  *   `force`: ignora lo guardado y vuelve a pedir a Ágora los días cerrados.
+ *   `presupuestoMs`: no espera más de ese tiempo. Lo que Ágora no haya devuelto queda pendiente
+ *   y, si la descarga sigue, se guarda al terminar. Un día ya en curso no se vuelve a esperar.
  * @returns {Promise<Map<string, object>>} clave `${wp}|${dia}` →
  *   `{ porHora, totalDia, nFacturas, definitivo, actualizadoEn, origen: 'tabla'|'agora' }`
  *   | `{ noCerrado: true, porHora: {}, totalDia: 0, nFacturas: 0 }` (hoy o futuro)
@@ -226,6 +266,7 @@ export async function obtenerVentasHora(pares, opciones = {}) {
     concurrencia = 4,
     force = false,
     hoyJornada = jornadaNegocioHoyIso(),
+    presupuestoMs,
   } = opciones;
   const resultado = new Map();
 
@@ -267,18 +308,74 @@ export async function obtenerVentasHora(pares, opciones = {}) {
     resultado.set(claveVentasHora(p.workplaceId, p.businessDay), { pendiente: true });
   }
 
-  await enParalelo(
-    aPedir.map((p) => async () => {
-      const clave = claveVentasHora(p.workplaceId, p.businessDay);
+  const grupos = [];
+  const grupoPorDia = new Map();
+  for (const p of aPedir) {
+    let grupo = grupoPorDia.get(p.businessDay);
+    if (!grupo) {
+      grupo = { businessDay: p.businessDay, workplaceIds: [] };
+      grupoPorDia.set(p.businessDay, grupo);
+      grupos.push(grupo);
+    }
+    grupo.workplaceIds.push(p.workplaceId);
+  }
+
+  const limiteTiempo = Number.isFinite(presupuestoMs) && presupuestoMs >= 0
+    ? Date.now() + presupuestoMs
+    : null;
+  const opcionesAgora = limiteTiempo != null
+    ? { timeoutMs: TIMEOUT_AGORA_EN_CURSO_MS, reintentos: 0 }
+    : undefined;
+  let cursor = 0;
+  const trabajadores = Array.from({ length: Math.max(1, Math.min(concurrencia, grupos.length || 1)) }, async () => {
+    while (cursor < grupos.length) {
+      if (limiteTiempo != null && Date.now() >= limiteTiempo) return;
+      const i = cursor;
+      cursor += 1;
+      if (i >= grupos.length) return;
+      const grupo = grupos[i];
+      if (limiteTiempo != null && enVuelo.has(claveDiaAgora(grupo.businessDay, grupo.workplaceIds))) continue;
+      const promesa = pedirDiaAAgora(grupo.businessDay, grupo.workplaceIds, !tablaAusente, opcionesAgora);
+      let desenganchada = false;
+      promesa.catch((err) => {
+        if (desenganchada) {
+          console.warn('[ventas-hora] Ágora falló en segundo plano para', grupo.businessDay, err?.message || err);
+        }
+      });
+      let timer;
+      const restante = limiteTiempo == null ? null : limiteTiempo - Date.now();
+      const corte = restante == null
+        ? null
+        : new Promise((resolve) => {
+          timer = setTimeout(() => resolve(CORTE_PRESUPUESTO), Math.max(0, restante));
+        });
       try {
-        resultado.set(clave, await pedirAAgora(p.workplaceId, p.businessDay, !tablaAusente));
+        const mapa = corte ? await Promise.race([promesa, corte]) : await promesa;
+        if (mapa === CORTE_PRESUPUESTO) {
+          desenganchada = true;
+          continue;
+        }
+        for (const id of grupo.workplaceIds) {
+          resultado.set(claveVentasHora(id, grupo.businessDay), mapa.get(id));
+        }
       } catch (err) {
-        console.warn('[ventas-hora] Ágora falló para', p.workplaceId, p.businessDay, err?.message || err);
-        resultado.set(clave, { error: true });
+        console.warn('[ventas-hora] Ágora falló para', grupo.businessDay, err?.message || err);
+        for (const id of grupo.workplaceIds) {
+          resultado.set(claveVentasHora(id, grupo.businessDay), { error: true });
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-    }),
-    concurrencia,
-  );
+    }
+  });
+  if (grupos.length) await Promise.all(trabajadores);
+
+  for (const grupo of grupos) {
+    for (const id of grupo.workplaceIds) {
+      const clave = claveVentasHora(id, grupo.businessDay);
+      if (!resultado.has(clave)) resultado.set(clave, { pendiente: true });
+    }
+  }
 
   return resultado;
 }

@@ -34,9 +34,16 @@ const fetchReal = globalThis.fetch;
 globalThis.fetch = async (url, opciones) => {
   const u = new URL(String(url));
   if (u.origin !== 'http://agora.falso') return fetchReal(url, opciones);
-  const clave = `${u.searchParams.get('workplaces')}|${u.searchParams.get('business-day')}`;
-  llamadasAgora.push(clave);
-  return new Response(JSON.stringify({ Invoices: FACTURAS[clave] || [] }), {
+  const dia = u.searchParams.get('business-day');
+  const workplaces = String(u.searchParams.get('workplaces') || '').split(',').filter(Boolean);
+  llamadasAgora.push(`${workplaces.join(',')}|${dia}`);
+  const invoices = [];
+  for (const wp of workplaces) {
+    for (const inv of FACTURAS[`${wp}|${dia}`] || []) {
+      invoices.push({ ...inv, Workplace: { Id: wp } });
+    }
+  }
+  return new Response(JSON.stringify({ Invoices: invoices }), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },
   });
@@ -328,6 +335,128 @@ test('Ágora falló en la comparativa → error_agora; sin real si el real fall�
   assert.equal(dia.motivo, 'error_agora');
   assert.equal(dia.totalReal, null);
   assert.equal(dia.celdas[0].real, null);
+});
+
+test('un día y varios locales: una sola llamada a Ágora y cada factura en su local', async () => {
+  const datos = await store.obtenerVentasHora(
+    [
+      { workplaceId: '101', businessDay: '2024-10-02' },
+      { workplaceId: '202', businessDay: '2024-10-02' },
+    ],
+    { hoyJornada: '2026-10-14' },
+  );
+  assert.equal(datos.get('101|2024-10-02').totalDia, 200);
+  assert.equal(datos.get('202|2024-10-02').totalDia, 500);
+  assert.deepEqual(llamadasAgora, ['101,202|2024-10-02']);
+});
+
+test('un solo local: las facturas sin id de local se le atribuyen todas', async () => {
+  const fetchGlobal = globalThis.fetch;
+  globalThis.fetch = async (url, opciones) => {
+    const u = new URL(String(url));
+    if (u.origin !== 'http://agora.falso') return fetchReal(url, opciones);
+    return new Response(JSON.stringify({
+      Invoices: [
+        { Date: '2024-10-02T12:00:00', Totals: { GrossAmount: 40 } },
+        { Date: '2024-10-02T18:00:00', Totals: { GrossAmount: 10 } },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const datos = await store.obtenerVentasHora(
+      [{ workplaceId: '101', businessDay: '2024-10-02' }],
+      { hoyJornada: '2026-10-14' },
+    );
+    assert.equal(datos.get('101|2024-10-02').totalDia, 50);
+  } finally {
+    globalThis.fetch = fetchGlobal;
+  }
+});
+
+test('varios locales y facturas sin id: no se guardan como día a cero', async () => {
+  const aviso = console.warn;
+  console.warn = () => {};
+  const fetchGlobal = globalThis.fetch;
+  globalThis.fetch = async (url, opciones) => {
+    const u = new URL(String(url));
+    if (u.origin !== 'http://agora.falso') return fetchReal(url, opciones);
+    return new Response(JSON.stringify({
+      Invoices: [{ Date: '2024-10-02T12:00:00', Totals: { GrossAmount: 80 } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const datos = await store.obtenerVentasHora(
+      [
+        { workplaceId: '101', businessDay: '2024-10-02' },
+        { workplaceId: '202', businessDay: '2024-10-02' },
+      ],
+      { hoyJornada: '2026-10-14' },
+    );
+    assert.deepEqual(datos.get('101|2024-10-02'), { error: true });
+    assert.deepEqual(datos.get('202|2024-10-02'), { error: true });
+    assert.equal(db.obtener(tables.ventasHora, { PK: '101', SK: '2024-10-02' }), null);
+    assert.equal(db.obtener(tables.ventasHora, { PK: '202', SK: '2024-10-02' }), null);
+  } finally {
+    console.warn = aviso;
+    globalThis.fetch = fetchGlobal;
+  }
+});
+
+test('presupuesto agotado: no empieza más días y los deja pendientes', async () => {
+  llamadasAgora.length = 0;
+  const datos = await store.obtenerVentasHora(
+    [
+      { workplaceId: '101', businessDay: '2024-10-02' },
+      { workplaceId: '101', businessDay: '2025-10-02' },
+    ],
+    { hoyJornada: '2026-10-14', presupuestoMs: 0, concurrencia: 1 },
+  );
+  assert.deepEqual(datos.get('101|2024-10-02'), { pendiente: true });
+  assert.deepEqual(datos.get('101|2025-10-02'), { pendiente: true });
+  assert.deepEqual(llamadasAgora, []);
+});
+
+test('presupuesto: si Ágora tarda, responde pendiente y guarda al terminar', async () => {
+  const fetchGlobal = globalThis.fetch;
+  let soltar;
+  const llegado = new Promise((resolver) => { soltar = resolver; });
+  globalThis.fetch = async (url, opciones) => {
+    const u = new URL(String(url));
+    if (u.origin !== 'http://agora.falso') return fetchReal(url, opciones);
+    await llegado;
+    return new Response(JSON.stringify({
+      Invoices: [{ Date: '2024-10-02T12:00:00', Totals: { GrossAmount: 40 } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const t0 = Date.now();
+    const datos = await store.obtenerVentasHora(
+      [{ workplaceId: '101', businessDay: '2024-10-02' }],
+      { hoyJornada: '2026-10-14', presupuestoMs: 60, concurrencia: 1 },
+    );
+    assert.ok(Date.now() - t0 < 1000);
+    assert.deepEqual(datos.get('101|2024-10-02'), { pendiente: true });
+    assert.equal(db.obtener(tables.ventasHora, { PK: '101', SK: '2024-10-02' }), null);
+
+    const t1 = Date.now();
+    const otra = await store.obtenerVentasHora(
+      [{ workplaceId: '101', businessDay: '2024-10-02' }],
+      { hoyJornada: '2026-10-14', presupuestoMs: 5000, concurrencia: 1 },
+    );
+    assert.ok(Date.now() - t1 < 1000);
+    assert.deepEqual(otra.get('101|2024-10-02'), { pendiente: true });
+
+    soltar();
+    let guardado = null;
+    for (let i = 0; i < 25 && !guardado; i += 1) {
+      await new Promise((resolver) => setTimeout(resolver, 20));
+      guardado = db.obtener(tables.ventasHora, { PK: '101', SK: '2024-10-02' });
+    }
+    assert.equal(guardado?.totalDia, 40);
+  } finally {
+    soltar();
+    globalThis.fetch = fetchGlobal;
+  }
 });
 
 test('maxFetch: lo que excede queda pendiente y se avisa', async () => {

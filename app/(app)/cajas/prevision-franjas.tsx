@@ -194,10 +194,15 @@ export default function PrevisionFranjasScreen() {
     setCalculando(true);
     setError(null);
     try {
-      const r = await calcularPrevision(peticion);
-      setResultado(r);
-      setPeticionUsada(peticion);
-      setLocalActivo((prev) => (prev && r.locales.some((l) => l.workplaceId === prev) ? prev : r.locales[0]?.workplaceId ?? null));
+      let anteriores = Number.POSITIVE_INFINITY;
+      for (let vuelta = 0; vuelta < 8; vuelta += 1) {
+        const r = await calcularPrevision(peticion);
+        setResultado(r);
+        setPeticionUsada(peticion);
+        setLocalActivo((prev) => (prev && r.locales.some((l) => l.workplaceId === prev) ? prev : r.locales[0]?.workplaceId ?? null));
+        if (!(r.pendientes > 0) || r.pendientes >= anteriores) break;
+        anteriores = r.pendientes;
+      }
       guardarFiltros({
         fechaDesde: peticion.fechaDesde,
         fechaHasta: peticion.fechaHasta,
@@ -410,7 +415,9 @@ export default function PrevisionFranjasScreen() {
             <View style={styles.estado}>
               <ActivityIndicator color={colores.acento} />
               <Text style={styles.estadoTexto}>
-                Calculando la previsión… puede tardar si hay que traer histórico de Ágora.
+                {resultado && resultado.pendientes > 0
+                  ? `Trayendo histórico… ${resultado.pendientes === 1 ? 'queda 1 día' : `quedan ${resultado.pendientes} días`}.`
+                  : 'Calculando la previsión…'}
               </Text>
             </View>
           ) : !resultado ? (
