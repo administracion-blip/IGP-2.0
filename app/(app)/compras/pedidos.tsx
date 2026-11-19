@@ -41,7 +41,7 @@ import {
   localDeAlmacen,
 } from '../../lib/pedidosEntreLocales';
 import { apiFetch } from '../../utils/api';
-import { anioEnCurso, urlPedidosPorAnio } from '../../lib/rangoAnioListado';
+import { anioEnCurso, rangoIsoDeAnio, urlPedidosPorAnio } from '../../lib/rangoAnioListado';
 import { SelectorAnioListado } from '../../components/SelectorAnioListado';
 import { BotonPrincipal } from '../../components/ui/BotonPrincipal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -148,6 +148,48 @@ function itemFechaToFormIso(fecha: string | number | undefined): string {
   if (fecha == null || String(fecha).trim() === '') return '';
   const iso = fechaToIso(String(fecha).trim());
   return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : '';
+}
+
+function idPedido(p: Pedido): string {
+  return String(valorEnLocal(p, 'Id') ?? '').trim();
+}
+
+/**
+ * Día por el que GET /api/pedidos mete la fila en el año: el de CompletadoEn
+ * si existe, y si no la Fecha. Null si no se puede saber.
+ */
+function fechaIndicePedido(pedido: Pedido): string | null {
+  const completado = String(valorEnLocal(pedido, 'CompletadoEn') ?? '').trim();
+  if (completado) {
+    const dia = completado.match(/^(\d{4}-\d{2}-\d{2})/);
+    return dia ? dia[1] : null;
+  }
+  return itemFechaToFormIso(valorEnLocal(pedido, 'Fecha')) || null;
+}
+
+/** La fecha cae en el rango que está pidiendo el listado (un año, o el histórico). */
+function fechaDentroDelListado(fecha: string, anioId: string): boolean {
+  const { desde, hasta } = rangoIsoDeAnio(anioId);
+  return fecha >= desde && fecha <= hasta;
+}
+
+/** Mismo criterio que GET /api/pedidos: Fecha descendente y, si no hay Fecha, Id. */
+function ordenarComoServidor(lista: Pedido[]): Pedido[] {
+  const clave = (p: Pedido) => String(valorEnLocal(p, 'Fecha') ?? valorEnLocal(p, 'Id') ?? '');
+  return [...lista].sort((a, b) => clave(b).localeCompare(clave(a)));
+}
+
+/**
+ * Cabecera devuelta por el PUT, conservando los totales de líneas que solo
+ * calcula el listado. Esos tres campos no vienen en la respuesta.
+ */
+function fusionarCabecera(anterior: Pedido, pedido: Pedido): Pedido {
+  return {
+    ...pedido,
+    TotalAlbaran: anterior.TotalAlbaran,
+    LineasTotal: anterior.LineasTotal,
+    LineasPreparadas: anterior.LineasPreparadas,
+  };
 }
 
 /**
@@ -634,10 +676,41 @@ export default function PedidosScreen() {
         setPedidoParaLineas(nuevoPedido);
         setLineas([]);
         setFormLinea({ ProductId: '', ProductoNombre: '', Cantidad: '', PrecioUnitario: '', Iva: '', TotalRappel: '' });
+        if (!data.pedido) {
+          refetch();
+        } else {
+          const fechaNueva = fechaIndicePedido(nuevoPedido);
+          if (!fechaNueva) {
+            refetch();
+          } else if (fechaDentroDelListado(fechaNueva, anioListado)) {
+            setPedidos((prev) => ordenarComoServidor([
+              ...prev.filter((p) => idPedido(p) !== idPedido(nuevoPedido)),
+              { ...nuevoPedido, TotalAlbaran: 0, LineasTotal: 0, LineasPreparadas: 0 },
+            ]));
+          }
+        }
       } else {
         setSelectedRowIndex(null);
+        const pedidoEditado = data.pedido as Pedido | undefined;
+        if (!pedidoEditado) {
+          refetch();
+        } else {
+          const idEditado = idPedido(pedidoEditado);
+          const anterior = pedidos.find((p) => idPedido(p) === idEditado);
+          const localAnterior = String(valorEnLocal(anterior ?? {}, 'LocalId') ?? '').trim();
+          const localNuevo = String(valorEnLocal(pedidoEditado, 'LocalId') ?? '').trim();
+          const fechaEditada = fechaIndicePedido(pedidoEditado);
+          if (!anterior || localAnterior !== localNuevo || !fechaEditada) {
+            refetch();
+          } else if (!fechaDentroDelListado(fechaEditada, anioListado)) {
+            setPedidos((prev) => prev.filter((p) => idPedido(p) !== idEditado));
+          } else {
+            setPedidos((prev) => ordenarComoServidor(
+              prev.map((p) => (idPedido(p) === idEditado ? fusionarCabecera(p, pedidoEditado) : p)),
+            ));
+          }
+        }
       }
-      refetch();
     } catch (e) {
       setErrorForm('No se pudo conectar con el servidor');
     } finally {
@@ -683,7 +756,7 @@ export default function PedidosScreen() {
         setModalLineaFormVisible(false);
         setFormLinea({ ProductId: '', ProductoNombre: '', Cantidad: '', PrecioUnitario: '', Iva: '', TotalRappel: '' });
       }
-      refetch();
+      setPedidos((prev) => prev.filter((p) => idPedido(p) !== borradoId));
       setSelectedRowIndex(null);
       cerrarModalBorrar();
     } catch (e) {
@@ -882,12 +955,29 @@ export default function PedidosScreen() {
       });
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Error al enviar pedido');
+      const pedidoEnviado = data.pedido as Pedido | undefined;
       setPedidoParaLineas((p) => (p ? { ...p, Estado: 'Enviado' } : null));
-      refetch();
+      if (!pedidoEnviado) {
+        refetch();
+      } else {
+        const idEnviado = idPedido(pedidoEnviado) || pedidoId;
+        const localAntes = String(valorEnLocal(pedidoParaLineas, 'LocalId') ?? '').trim();
+        const localAhora = String(valorEnLocal(pedidoEnviado, 'LocalId') ?? '').trim();
+        const fechaEnviada = fechaIndicePedido(pedidoEnviado);
+        if (localAntes !== localAhora || !fechaEnviada) {
+          refetch();
+        } else if (!fechaDentroDelListado(fechaEnviada, anioListado)) {
+          setPedidos((prev) => prev.filter((p) => idPedido(p) !== idEnviado));
+        } else {
+          setPedidos((prev) => ordenarComoServidor(
+            prev.map((p) => (idPedido(p) === idEnviado ? fusionarCabecera(p, pedidoEnviado) : p)),
+          ));
+        }
+      }
     } catch (e) {
       alert((e as Error).message || 'Error al enviar pedido');
     }
-  }, [pedidoParaLineas, refetch]);
+  }, [pedidoParaLineas, refetch, anioListado]);
 
   const estadoPedidoActual = pedidoParaLineas ? String(valorEnLocal(pedidoParaLineas, 'Estado') ?? '') : '';
   const pedidoEnviado = estadoPedidoActual === 'Enviado';
