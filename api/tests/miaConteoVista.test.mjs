@@ -16,7 +16,6 @@ const { invalidarContextoAcceso } = await import('../lib/tasks/acceso.js');
 const { invalidarMaestroLocales } = await import('../lib/alcance.js');
 const { invalidarPermisosRol } = await import('../lib/permisos/cachePermisos.js');
 const {
-  MENSAJE_CANTIDAD_FORMATO,
   MENSAJE_CANTIDAD_NEGATIVA,
   MENSAJE_BORRADO_BLOQUEADO,
   MENSAJE_LINEA_BLOQUEADA,
@@ -124,7 +123,7 @@ test('la lista solo trae conteos de stock máximo, con su estado', async () => {
   assert.deepEqual(detalle.body.sinContar.map((ln) => ln.productId), ['502']);
   assert.equal(detalle.body.editable, true);
   const tonica = detalle.body.lineas.find((ln) => ln.productId === '501');
-  assert.equal(tonica.cantidadCalculada, 6);
+  assert.equal(tonica.cantidadCalculada, 10);
   assert.equal(tonica.maximoCalculado, 10);
 });
 
@@ -154,16 +153,14 @@ test('guarda decimales múltiplos del formato, marca el máximo manual y restaur
   assert.equal(linea('501').maximo, 10);
   assert.equal(linea('503').cantidadPedida, 1.5);
 
-  const noMultiplo = await api('PUT', '/api/mia/conteos/c1/lineas', {
+  const cajas = await api('PUT', '/api/mia/conteos/c1/lineas', {
     lineas: [
       { productId: '501', proveedorId: '42', cantidadManual: true, cantidadPedida: 7, maximoManual: true, maximoFinal: 15.5 },
       { productId: '503', proveedorId: '7', cantidadManual: true, cantidadPedida: 1.5, maximoManual: false },
     ],
   });
-  assert.equal(noMultiplo.status, 400);
-  assert.equal(noMultiplo.body.error, MENSAJE_CANTIDAD_FORMATO);
-  assert.equal(noMultiplo.body.indice, 0);
-  assert.equal(linea('501').cantidadPedida, 12);
+  assert.equal(cajas.status, 200, JSON.stringify(cajas.body));
+  assert.equal(linea('501').cantidadPedida, 7);
   assert.equal(linea('503').cantidadPedida, 1.5);
 
   const negativa = await api('PUT', '/api/mia/conteos/c1/lineas', {
@@ -188,7 +185,7 @@ test('guarda decimales múltiplos del formato, marca el máximo manual y restaur
   assert.equal(linea('501').omitida, false);
   assert.equal(linea('501').cantidadManual, false);
   assert.equal(linea('501').maximoManual, false);
-  assert.equal(linea('501').cantidadPedida, 6);
+  assert.equal(linea('501').cantidadPedida, 10);
   assert.equal(linea('501').maximoFinal, 10);
 });
 

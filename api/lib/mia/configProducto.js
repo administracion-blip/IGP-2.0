@@ -49,11 +49,14 @@ export async function getConfigProducto(warehouseId, productId) {
 
 /**
  * Lista config (+ snapshots de stock) de un almacén.
+ * `projection` recorta el ítem (la vista de stock máximo no necesita el resto).
  * @param {string|number} warehouseId
+ * @param {{ projection?: string }} [opts]
  */
-export async function listConfigByWarehouse(warehouseId) {
+export async function listConfigByWarehouse(warehouseId, opts = {}) {
   const PK = pkWarehouse(warehouseId);
   if (!PK) return [];
+  const projection = typeof opts.projection === 'string' ? opts.projection.trim() : '';
   const items = [];
   let lastKey = null;
   do {
@@ -62,6 +65,7 @@ export async function listConfigByWarehouse(warehouseId) {
         TableName: tableName(),
         KeyConditionExpression: 'PK = :pk',
         ExpressionAttributeValues: { ':pk': PK },
+        ...(projection && { ProjectionExpression: projection }),
         ...(lastKey && { ExclusiveStartKey: lastKey }),
       }),
     );

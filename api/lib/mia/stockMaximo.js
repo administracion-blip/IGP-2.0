@@ -120,19 +120,39 @@ async function leerProducto(productId) {
   return null;
 }
 
+/** Solo lo que pinta la ficha: nombre, familia y unidades. El resto del producto de Ágora no viaja. */
+const PROYECCION_PRODUCTO = 'SK, #nombre, FamilyId, FamilyName, Formatos, SaleFormats, AdditionalSaleFormats, BaseSaleFormatId, FormatoBaseNombre';
+const NOMBRES_PRODUCTO = { '#nombre': 'Name' };
+
 async function leerProductos(ids) {
   /** @type {Map<string, object>} */
   const mapa = new Map();
   const claves = [...new Set(ids.map((id) => normalizeProductId(id)).filter(Boolean))];
-  for (let i = 0; i < claves.length; i += 100) {
-    const Keys = claves.slice(i, i + 100).map((id) => ({ PK: 'GLOBAL', SK: id }));
-    const r = await docClient.send(new BatchGetCommand({
-      RequestItems: { [tables.agoraProducts]: { Keys } },
-    }));
-    for (const it of r.Responses?.[tables.agoraProducts] || []) {
-      const sk = String(it.SK ?? '');
-      if (sk && sk !== 'META' && sk !== '__meta__') mapa.set(sk, it);
+  let pendientes = claves.map((id) => ({ PK: 'GLOBAL', SK: id }));
+  let intentos = 0;
+  while (pendientes.length && intentos < 6) {
+    const siguiente = [];
+    for (let i = 0; i < pendientes.length; i += 100) {
+      const Keys = pendientes.slice(i, i + 100);
+      const r = await docClient.send(new BatchGetCommand({
+        RequestItems: {
+          [tables.agoraProducts]: {
+            Keys,
+            ProjectionExpression: PROYECCION_PRODUCTO,
+            ExpressionAttributeNames: NOMBRES_PRODUCTO,
+          },
+        },
+      }));
+      for (const it of r.Responses?.[tables.agoraProducts] || []) {
+        const sk = String(it.SK ?? '');
+        if (sk && sk !== 'META' && sk !== '__meta__') mapa.set(sk, it);
+      }
+      const otra = r.UnprocessedKeys?.[tables.agoraProducts]?.Keys;
+      if (Array.isArray(otra) && otra.length) siguiente.push(...otra);
     }
+    pendientes = siguiente;
+    intentos += 1;
+    if (pendientes.length) await new Promise((res) => setTimeout(res, 50 * intentos));
   }
   return mapa;
 }
@@ -236,6 +256,7 @@ export async function guardarLineasStockMaximo(warehouseId, lineas) {
   for (const ln of lineas) preparadas.push(await prepararLinea(wid, ln));
   const guardadas = [];
   for (const p of preparadas) guardadas.push(await upsertConfigProducto(p));
+  invalidarCacheVistaStock(wid);
   return guardadas;
 }
 
@@ -280,44 +301,6 @@ function tieneFamilia(fila) {
   return Boolean(fila.familiaId || fila.familiaNombre);
 }
 
-function ultimaDe(mapa, productId) {
-  return mapa.get(productId) || mapa.get(String(Number(productId))) || null;
-}
-
-/**
- * El nombre visible de la unidad sale de la última compra, como en el MIA
- * de consumo. La unidad de esa compra entra en la lista y, si la ficha no
- * tiene unidad, se propone por defecto (no se guarda hasta Guardar).
- * No cambia el formato ni una unidad ya guardada.
- */
-async function etiquetarUnidadUltimaCompra(warehouseId, filas) {
-  if (!filas.length) return filas;
-  let ultimas;
-  try {
-    ultimas = await queryUltimaCompraPorProductos(filas.map((f) => f.productId), { warehouseId });
-  } catch {
-    return filas;
-  }
-  return filas.map((fila) => {
-    const ultima = ultimaDe(ultimas, fila.productId);
-    const nombre = String(ultima?.PurchaseUnitName || '').trim();
-    const id = String(ultima?.PurchaseUnitId || '').trim();
-    if (!nombre) return fila;
-    const unidades = fila.unidades.map((u) => ({ ...u }));
-    if (!id) return { ...fila, unidades, unidadUltima: nombre };
-    const ya = unidades.find((u) => u.id === id);
-    if (ya) ya.nombre = nombre;
-    else unidades.unshift({ id, nombre });
-    const salida = { ...fila, unidades, unidadUltima: nombre, unidadUltimaId: id };
-    if (!fila.purchaseUnitId) {
-      salida.purchaseUnitId = id;
-      salida.purchaseUnitName = nombre;
-      salida.unidadPorDefecto = true;
-    }
-    return salida;
-  });
-}
-
 function compararFilasStock(a, b) {
   const aTiene = tieneFamilia(a);
   const bTiene = tieneFamilia(b);
@@ -329,20 +312,36 @@ function compararFilasStock(a, b) {
   return a.nombre.localeCompare(b.nombre, 'es');
 }
 
-/**
- * @param {string} warehouseId
- * @param {{ familia?: string, familias?: string | string[], sinMaximo?: boolean, q?: string, offset?: number, limit?: number }} [opts]
- */
-export async function listarVistaStockMaximo(warehouseId, opts = {}) {
+const CACHE_VISTA_MS = 20_000;
+const PROYECCION_CONFIG = 'ProductId, SK, maximo, formatoCompra, purchaseUnitId, purchaseUnitName, Quantity';
+
+/** @type {Map<string, { at: number, filas: object[], familias: object[] }>} */
+const cacheVista = new Map();
+/** @type {Map<string, Promise<{ filas: object[], familias: object[] }>>} */
+const cargaVista = new Map();
+/** @type {Map<string, number>} */
+const generacionVista = new Map();
+
+/** Tira la vista cacheada. Sin almacén, tira todas (lo usan los tests al resembrar). */
+export function invalidarCacheVistaStock(warehouseId) {
+  if (warehouseId == null || String(warehouseId).trim() === '') {
+    cacheVista.clear();
+    for (const wid of generacionVista.keys()) generacionVista.set(wid, (generacionVista.get(wid) || 0) + 1);
+    return;
+  }
   const wid = normalizeWarehouseId(warehouseId);
-  if (!wid || wid === '000000') throw fallo('warehouseId es obligatorio');
-  const configs = await listConfigByWarehouse(wid);
+  if (!wid) return;
+  cacheVista.delete(wid);
+  generacionVista.set(wid, (generacionVista.get(wid) || 0) + 1);
+}
+
+async function construirVista(wid) {
+  const configs = await listConfigByWarehouse(wid, { projection: PROYECCION_CONFIG });
   const productos = await leerProductos(configs.map((c) => c.ProductId));
-  let filas = configs.map((cfg) => {
+  const filas = configs.map((cfg) => {
     const id = normalizeProductId(cfg.ProductId);
     return vistaDe(cfg, productos.get(id));
   });
-
   const familiasMapa = new Map();
   for (const f of filas) {
     if (!f.familiaId && !f.familiaNombre) continue;
@@ -350,6 +349,73 @@ export async function listarVistaStockMaximo(warehouseId, opts = {}) {
     if (!familiasMapa.has(id)) familiasMapa.set(id, { id, nombre: f.familiaNombre || id });
   }
   const familias = [...familiasMapa.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  return { filas, familias };
+}
+
+/** Última compra solo de la página visible y solo si la ficha no tiene unidad. */
+async function proponerUnidadUltima(warehouseId, filas) {
+  const sin = filas.filter((f) => !String(f.purchaseUnitId || '').trim());
+  if (!sin.length) return filas;
+  let ultimas = new Map();
+  try {
+    ultimas = await queryUltimaCompraPorProductos(sin.map((f) => f.productId), { warehouseId });
+  } catch {
+    return filas;
+  }
+  return filas.map((f) => {
+    if (String(f.purchaseUnitId || '').trim()) return f;
+    const ultima = ultimas.get(f.productId) || ultimas.get(String(Number(f.productId))) || null;
+    const id = String(ultima?.PurchaseUnitId || '').trim();
+    if (!id) return f;
+    const nombre = String(ultima?.PurchaseUnitName || '').trim() || id;
+    const unidades = f.unidades.some((u) => u.id === id)
+      ? f.unidades
+      : [{ id, nombre }, ...f.unidades];
+    return {
+      ...f,
+      purchaseUnitId: id,
+      purchaseUnitName: nombre,
+      unidadUltima: nombre,
+      unidadPorDefecto: true,
+      unidades,
+    };
+  });
+}
+
+/**
+ * El catálogo del almacén (nombres y familias) se lee una vez y se reutiliza
+ * unos segundos. Así buscar, filtrar o pasar de página no vuelve a Dynamo.
+ */
+async function vistaEnCache(wid) {
+  const ahora = Date.now();
+  const hit = cacheVista.get(wid);
+  if (hit && ahora - hit.at < CACHE_VISTA_MS) return hit;
+  const gen = generacionVista.get(wid) || 0;
+  let pendiente = cargaVista.get(wid);
+  if (!pendiente) {
+    pendiente = construirVista(wid).then((vista) => {
+      if ((generacionVista.get(wid) || 0) === gen) {
+        cacheVista.set(wid, { at: Date.now(), filas: vista.filas, familias: vista.familias });
+      }
+      return vista;
+    }).finally(() => {
+      if (cargaVista.get(wid) === pendiente) cargaVista.delete(wid);
+    });
+    cargaVista.set(wid, pendiente);
+  }
+  return pendiente;
+}
+
+/**
+ * @param {string} warehouseId
+ * @param {{ familia?: string, familias?: string | string[], sinMaximo?: boolean, q?: string, offset?: number, limit?: number }} [opts]
+ */
+export async function listarVistaStockMaximo(warehouseId, opts = {}) {
+  const wid = normalizeWarehouseId(warehouseId);
+  if (!wid || wid === '000000') throw fallo('warehouseId es obligatorio');
+  const vista = await vistaEnCache(wid);
+  let filas = vista.filas;
+  const familias = vista.familias;
 
   const idsFamilia = conjuntoFamilias(opts.familias);
   if (idsFamilia.size > 0) {
@@ -367,6 +433,7 @@ export async function listarVistaStockMaximo(warehouseId, opts = {}) {
       || f.familiaNombre.toLowerCase().includes(q)
       || f.familiaId.toLowerCase().includes(q));
   }
+  filas = filas.slice();
   filas.sort(compararFilasStock);
 
   const total = filas.length;
@@ -374,7 +441,7 @@ export async function listarVistaStockMaximo(warehouseId, opts = {}) {
   let limit = Math.floor(Number(opts.limit) || LIMITE_DEFECTO);
   if (!Number.isFinite(limit) || limit < 1) limit = LIMITE_DEFECTO;
   if (limit > LIMITE_MAXIMO) limit = LIMITE_MAXIMO;
-  const pagina = await etiquetarUnidadUltimaCompra(wid, filas.slice(offset, offset + limit));
+  const pagina = await proponerUnidadUltima(wid, filas.slice(offset, offset + limit));
   return {
     warehouseId: wid,
     total,

@@ -361,6 +361,9 @@ export default function StockMaximoScreen() {
           {' › '}
           <Text style={styles.migaActual}>Stock máximo</Text>
         </Text>
+        <Text style={styles.notaFormato}>
+          El máximo es en la unidad de compra. El formato es cuántas unidades del inventario entran en cada una.
+        </Text>
         <View style={[styles.filtros, isPhone && styles.filtrosPila]}>
           <View style={styles.filtro}>
             <CampoSelector
@@ -466,6 +469,7 @@ const styles = StyleSheet.create({
   filtrosPila: { flexDirection: 'column', alignItems: 'stretch' },
   filtro: { minWidth: 220, flexGrow: 1 },
   etiquetaFamilia: { ...estiloEtiqueta, marginBottom: 6 },
+  notaFormato: { color: SECUNDARIO, fontSize: 13, marginTop: 4 },
   selectorFamilia: { width: '100%' },
   triggerFamilia: {
     width: '100%',

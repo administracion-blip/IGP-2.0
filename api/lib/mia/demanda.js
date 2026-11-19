@@ -178,6 +178,28 @@ export function semaforoStock(stock, minimo, maximo) {
 }
 
 /**
+ * Cantidad a pedir, en unidad de compra.
+ * `formato` es cuántas unidades del inventario entran en una unidad de compra.
+ * El máximo está en unidades de compra y el stock en unidades de inventario.
+ * Sin formato, o con formato 1, no hay conversión: se restan en la misma unidad.
+ * @param {number} maximoFinal
+ * @param {number} stockReal
+ * @param {number|null|undefined} formato
+ */
+export function cantidadEnUnidadCompra(maximoFinal, stockReal, formato) {
+  const EPS = 1e-9;
+  const maximo = Number(maximoFinal);
+  const stock = Number(stockReal);
+  if (!Number.isFinite(maximo) || !Number.isFinite(stock)) return 0;
+  const pack = Number(formato);
+  const convierte = Number.isFinite(pack) && pack > 0 && Math.abs(pack - 1) > EPS;
+  if (!convierte) return redondearCantidadCompra(Math.max(0, maximo - stock), null);
+  const faltan = maximo * pack - stock;
+  if (!Number.isFinite(faltan) || faltan <= EPS) return 0;
+  return Math.ceil(faltan / pack - EPS);
+}
+
+/**
  * Redondeo al alza a múltiplos de unidad de compra; si no hay formato, ceil entero.
  * @param {number} qty
  * @param {number|null|undefined} formatoCompra

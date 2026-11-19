@@ -180,11 +180,11 @@ test('un rango que cruza dos meses suma los días comparables de cada local', as
   db.sembrar(tables.salesCloseOuts, cierre('102', fechaComparacion('2026-02-02'), 2));
   db.sembrar(tables.salesCloseOuts, cierre('101', '2025-06-15', 9999));
   db.sembrar(tables.salesCloseOuts, cierre('101', fechaComparacion(festivo), 9999));
-  config('000101', '501', { maximo: 10, formatoCompra: 6 });
+  config('000101', '501', { maximo: 10, formatoCompra: 6, purchaseUnitId: '11' });
   config('000101', '503', { maximo: 0 });
   config('000101', '504', { maximo: 20 });
   config('000101', '505', { maximo: 100 });
-  config('000101', '506', { maximo: 10, formatoCompra: 6 });
+  config('000101', '506', { maximo: 10, formatoCompra: 6, purchaseUnitId: '11' });
 
   await crearConteoStock({
     informeId: 'cruce',
@@ -217,7 +217,7 @@ test('un rango que cruza dos meses suma los días comparables de cada local', as
 
   const porId = Object.fromEntries(r.body.lineas.map((ln) => [ln.productId, ln]));
   assert.equal(porId['501'].maximoFinal, 15);
-  assert.equal(porId['501'].cantidadPedida, 12);
+  assert.equal(porId['501'].cantidadPedida, 15);
   assert.equal(porId['502'].cantidadPedida, 0);
   assert.equal(porId['502'].maximoFinal, null);
   assert.equal(porId['502'].aviso, AVISO_SIN_MAXIMO);
@@ -237,7 +237,7 @@ test('un rango que cruza dos meses suma los días comparables de cada local', as
 test('recalcular en Generado deja el multiplicador nuevo; Pedido o Confirmado lo impide', async () => {
   montar();
   await guardarTramos(null, [{ desde: 0, hasta: null, multiplicador: 1.5 }]);
-  config('000101', '501', { maximo: 10, formatoCompra: 6 });
+  config('000101', '501', { maximo: 10, formatoCompra: 6, purchaseUnitId: '11' });
   await crearConteoStock({
     informeId: 're',
     warehouseId: '101',
@@ -270,7 +270,7 @@ test('simular no escribe y un almacén sin local deja la previsión a 0', async 
   montar();
   await guardarTramos(null, [{ desde: 0, hasta: null, multiplicador: 1.5 }]);
   await guardarTramos('101', [{ desde: 0, hasta: null, multiplicador: 9 }]);
-  config('000101', '501', { maximo: 10, formatoCompra: 6 });
+  config('000101', '501', { maximo: 10, formatoCompra: 6, purchaseUnitId: '11' });
   config('000303', '501', { maximo: 10 });
   await crearConteoStock({
     informeId: 'sim',

@@ -67,9 +67,14 @@ type Props = {
   puedeEditarProveedor: (proveedorId: string) => boolean;
   puedeAprobar: boolean;
   puedeConfirmar: boolean;
-  /** El conteo todavía no se ha calculado: Aprobar y Confirmar no se pueden pulsar. */
+  /** Sin calcular o con líneas sin guardar: Aprobar y Confirmar no se pueden pulsar. */
   aprobarBloqueado?: boolean;
+  /** Motivos por proveedor cuando el envío no salió. Una frase por línea. */
+  fallosProveedor?: Record<string, string[]>;
+  /** Aprobar todos en curso: bloquea el resto de envíos. */
   aprobando: boolean;
+  /** Proveedores cuyo envío individual sigue en marcha. */
+  enviandoIds?: string[];
   enTarjetas: boolean;
   onCambio: (clave: string, campo: 'cantidad' | 'maximo', valor: string) => void;
   onElegir: (clave: string, campo: 'proveedor' | 'unidad', id: string, nombre: string) => void;
@@ -134,7 +139,9 @@ export function ConteoEditor({
   puedeAprobar,
   puedeConfirmar,
   aprobarBloqueado = false,
+  fallosProveedor = {},
   aprobando,
+  enviandoIds = [],
   enTarjetas,
   onCambio,
   onElegir,
@@ -332,26 +339,68 @@ export function ConteoEditor({
     });
     total += subtotal;
     const atascado = estaAtascado(pedido, ahora);
-    const estadoTexto = `${ESTADO[pedido?.estado || 'generado'] || pedido?.estado}${atascado ? ' · atascado' : ''}`;
+    const enviandoEste = enviandoIds.includes(proveedorId);
+    const estadoTexto = enviandoEste
+      ? 'Enviando'
+      : `${ESTADO[pedido?.estado || 'generado'] || pedido?.estado}${atascado ? ' · atascado' : ''}`;
     const nombreProveedor = pedido?.proveedorNombre || filas[0]?.proveedorNombre || proveedorId;
-    const enlace = (texto: string, onPress: () => void, bloqueado = false) => (
-      <Pressable
-        key={texto}
-        style={[styles.enlace, { minHeight: enTarjetas ? MIN_TOUCH : toque }]}
-        disabled={aprobando || comprobando || bloqueado}
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: aprobando || comprobando || bloqueado }}
-      >
-        <Text style={[styles.enlaceTexto, bloqueado && styles.enlaceOff]}>{texto}</Text>
-      </Pressable>
-    );
-    const enlaces: ReactNode[] = [enlace(enTarjetas ? 'Descargar PDF' : 'PDF', () => onDescargar(proveedorId))];
-    if (puedeAprobar && atascado) enlaces.push(enlace('Comprobar en Ágora', () => onComprobar(proveedorId)));
+    const altoBoton = enTarjetas ? MIN_TOUCH : toque;
+    const botonGrupo = (
+      texto: string,
+      onPress: () => void,
+      variante: 'pdf' | 'aprobar' | 'confirmar' | 'comprobar',
+      apagado = false,
+    ) => {
+      return (
+        <Pressable
+          key={texto}
+          style={[
+            styles.botonGrupo,
+            { minHeight: altoBoton },
+            variante === 'aprobar' && styles.botonGrupoAprobar,
+            variante === 'confirmar' && styles.botonGrupoConfirmar,
+            variante === 'comprobar' && styles.botonGrupoComprobar,
+            apagado && styles.botonGrupoOff,
+          ]}
+          disabled={apagado}
+          onPress={onPress}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: apagado }}
+        >
+          <Text
+            style={[
+              styles.botonGrupoTexto,
+              variante === 'aprobar' && styles.botonGrupoTextoClaro,
+              variante === 'confirmar' && styles.botonGrupoTextoPeligro,
+              variante === 'comprobar' && styles.botonGrupoTextoAviso,
+              apagado && styles.botonGrupoTextoOff,
+            ]}
+            numberOfLines={1}
+          >
+            {texto}
+          </Text>
+        </Pressable>
+      );
+    };
+    const enlaces: ReactNode[] = [botonGrupo(enTarjetas ? 'Descargar PDF' : 'PDF', () => onDescargar(proveedorId), 'pdf')];
+    if (puedeAprobar && atascado) enlaces.push(botonGrupo('Comprobar en Ágora', () => onComprobar(proveedorId), 'comprobar', comprobando || enviandoEste));
     if (puedeAprobar && (pedido?.estado || 'generado') === 'generado') {
-      enlaces.push(enlace('Aprobar', () => onAprobar(proveedorId, false), aprobarBloqueado));
-      if (puedeConfirmar) enlaces.push(enlace('Confirmar', () => onAprobar(proveedorId, true), aprobarBloqueado));
+      if (enviandoEste) {
+        enlaces.push(botonGrupo('Enviando…', () => {}, 'aprobar', true));
+      } else {
+        const envioBloqueado = aprobarBloqueado || aprobando;
+        enlaces.push(botonGrupo('Aprobar', () => onAprobar(proveedorId, false), 'aprobar', envioBloqueado));
+        if (puedeConfirmar) enlaces.push(botonGrupo('Confirmar', () => onAprobar(proveedorId, true), 'confirmar', envioBloqueado));
+      }
     }
+    const fallos = fallosProveedor[proveedorId] || [];
+    const avisoFallo = fallos.length ? (
+      <View style={styles.falloProveedor}>
+        {fallos.map((linea, i) => (
+          <Text key={`${proveedorId}-${i}`} style={styles.falloProveedorTexto}>{linea}</Text>
+        ))}
+      </View>
+    ) : null;
 
     if (enTarjetas) {
       return (
@@ -359,9 +408,10 @@ export function ConteoEditor({
           <View style={styles.grupoCabecera}>
             <Text style={styles.grupoNombre}>{nombreProveedor}</Text>
             <Text style={styles.pastilla}>{estadoTexto}</Text>
-            <Text style={styles.grupoTotal}>{formatoUnidades(subtotal)} uds</Text>
-            {enlaces}
+            <View style={styles.enlaces}>{enlaces}</View>
+            <Text style={styles.grupoTotal}>{formatoUnidades(subtotal)} ud. compra</Text>
           </View>
+          {avisoFallo}
           {celdas}
         </View>
       );
@@ -371,13 +421,15 @@ export function ConteoEditor({
       <View key={proveedorId} style={{ position: 'relative', zIndex: numGrupos - gi }}>
         <View style={styles.filaGrupo}>
           <View style={[styles.celdaProducto, styles.grupoIdentidad]}>
-            <Text style={styles.grupoNombre} numberOfLines={1}>{nombreProveedor}</Text>
+            <Text style={[styles.grupoNombre, styles.grupoNombreTabla]} numberOfLines={1}>{nombreProveedor}</Text>
             <Text style={styles.pastilla}>{estadoTexto}</Text>
+            <View style={styles.enlaces}>{enlaces}</View>
           </View>
           <View style={{ width: ANCHO_HASTA_PEDIR + SPACING.sm * 3 }} />
           <Text style={[styles.celdaNum, styles.negrita, { width: ANCHO.pedir }]}>{formatoUnidades(subtotal)}</Text>
-          <View style={[styles.celdaAcciones, styles.enlaces, { width: ANCHO.acciones }]}>{enlaces}</View>
+          <View style={{ width: ANCHO.acciones }} />
         </View>
+        {avisoFallo}
         {celdas}
       </View>
     );
@@ -387,7 +439,7 @@ export function ConteoEditor({
     return (
       <View style={styles.lista}>
         {bloques}
-        <Text style={styles.total}>Total general {formatoUnidades(total)} uds</Text>
+        <Text style={styles.total}>Total general {formatoUnidades(total)} ud. compra</Text>
       </View>
     );
   }
@@ -599,7 +651,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#f1f5f9',
   },
-  grupoIdentidad: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  grupoIdentidad: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: SPACING.sm },
   filaBloque: { position: 'relative', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   fila: {
     flexDirection: 'row',
@@ -620,7 +672,34 @@ const styles = StyleSheet.create({
   celdaNum: { color: TEXTO, fontSize: 13, textAlign: 'right' },
   celdaInput: { alignItems: 'flex-end' },
   celdaAcciones: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: SPACING.sm },
-  enlaces: { flexWrap: 'wrap', columnGap: SPACING.sm },
+  enlaces: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.xs, flexShrink: 0 },
+  botonGrupo: {
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: BORDE,
+    backgroundColor: '#fff',
+    flexShrink: 0,
+  },
+  botonGrupoAprobar: { backgroundColor: ROSA_BORDE, borderColor: ROSA_BORDE },
+  botonGrupoConfirmar: { backgroundColor: '#fff', borderColor: '#dc2626' },
+  botonGrupoComprobar: { backgroundColor: '#fffbeb', borderColor: '#d97706' },
+  botonGrupoOff: { backgroundColor: '#f8fafc', borderColor: BORDE },
+  botonGrupoTexto: { color: SECUNDARIO, fontWeight: '700', fontSize: 12 },
+  botonGrupoTextoClaro: { color: '#fff' },
+  botonGrupoTextoPeligro: { color: '#b91c1c' },
+  botonGrupoTextoAviso: { color: '#b45309' },
+  botonGrupoTextoOff: { color: '#94a3b8' },
+  falloProveedor: {
+    gap: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#fef2f2',
+    borderBottomWidth: 1,
+    borderBottomColor: '#fecaca',
+  },
+  falloProveedorTexto: { color: ROJO, fontSize: 12 },
   negrita: { color: TEXTO, fontWeight: '700' },
   textoGris: { color: SECUNDARIO },
   nombreFila: { color: TEXTO, fontSize: 13 },
@@ -644,9 +723,6 @@ const styles = StyleSheet.create({
   inputDestacado: { borderColor: ROSA_BORDE, borderWidth: 2 },
   unidadManual: { color: '#a16207' },
   icono: { alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
-  enlace: { justifyContent: 'center' },
-  enlaceTexto: { color: ROSA, fontWeight: '700', fontSize: 12 },
-  enlaceOff: { color: '#94a3b8' },
   pastilla: {
     color: SECUNDARIO,
     backgroundColor: BORDE,
@@ -663,6 +739,7 @@ const styles = StyleSheet.create({
   grupo: { gap: SPACING.sm },
   grupoCabecera: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexWrap: 'wrap' },
   grupoNombre: { color: TEXTO, fontWeight: '700', flexShrink: 1 },
+  grupoNombreTabla: { minWidth: 0 },
   grupoTotal: { color: TEXTO, fontWeight: '700' },
   tarjeta: {
     gap: SPACING.sm,

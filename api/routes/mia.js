@@ -50,10 +50,10 @@ import { filtrarLecturaPorLocal, permiteLecturaLocal } from '../lib/alcanceLectu
 import { permiteAlmacen, permiteLecturaAlmacen } from '../lib/alcanceAlmacenes.js';
 import { comprobarArchivo, multerPerfil } from '../lib/seguridad/subidas.js';
 import { aprobarPedidoProveedor, comprobarPedidoProveedor } from '../lib/mia/aprobarConteo.js';
-import { borrarConteoStock, crearConteoStock, guardarLineasConteo, leerConteo, listarConteos } from '../lib/mia/conteoStock.js';
+import { añadirProductoConteo, borrarConteoStock, crearConteoStock, guardarLineasConteo, leerConteo, listarConteos } from '../lib/mia/conteoStock.js';
 import { calcularConteo, listarLocalesGrupoParipe, simularConteo, sumarPrevisionLocales } from '../lib/mia/calculoStock.js';
 import { borrarTramosPropios, elegirTramo, guardarTramos, listarTramos, vistaTramos } from '../lib/mia/tramos.js';
-import { guardarLineasStockMaximo, listarVistaStockMaximo, sanearConfigStock } from '../lib/mia/stockMaximo.js';
+import { guardarLineasStockMaximo, invalidarCacheVistaStock, listarVistaStockMaximo, sanearConfigStock } from '../lib/mia/stockMaximo.js';
 import {
   MAX_EXCEL_CONTEO_BYTES,
   MENSAJE_NO_XLSX,
@@ -201,6 +201,16 @@ router.get('/mia/conteos/:id', requirePermission('mia.ver'), async (req, res) =>
     return res.json(await leerConteo(req.params.id));
   } catch (err) {
     return responderError(res, err, { mensaje: 'No se pudo cargar el conteo' });
+  }
+});
+
+router.post('/mia/conteos/:id/lineas', requirePermission('mia.calcular'), async (req, res) => {
+  if (!(await permiteInforme(req, req.params.id))) return sinAcceso(res);
+  try {
+    const vista = await añadirProductoConteo(req.params.id, req.body || {});
+    return res.status(201).json(vista);
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'No se pudo añadir el producto' });
   }
 });
 
@@ -402,6 +412,7 @@ router.put('/mia/config', requirePermission('mia.configurar'), async (req, res) 
   try {
     const saneado = await sanearConfigStock(body);
     const item = await upsertConfigProducto(saneado);
+    invalidarCacheVistaStock(wid);
     res.json({ ok: true, item });
   } catch (err) {
     return responderError(res, err, { mensaje: 'No se pudo guardar' });

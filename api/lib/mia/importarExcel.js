@@ -190,6 +190,7 @@ export function completarProveedorYUnidad({ config, ultima, producto, linea }) {
 
   let purchaseUnitId = String(linea?.purchaseUnitId || '').trim();
   let unit = String(linea?.unit || linea?.purchaseUnitName || '').trim();
+  let unidadOrigen = manualUnidad && purchaseUnitId ? 'manual' : '';
   if (!manualUnidad) {
     const cfgId = String(config?.purchaseUnitId ?? '').trim();
     const cfgNombre = String(config?.purchaseUnitName || '').trim();
@@ -198,9 +199,11 @@ export function completarProveedorYUnidad({ config, ultima, producto, linea }) {
     if (cfgId) {
       purchaseUnitId = cfgId;
       unit = cfgNombre || cfgId;
+      unidadOrigen = 'ficha';
     } else if (ultId) {
       purchaseUnitId = ultId;
       unit = ultNombre || ultId;
+      unidadOrigen = 'ultima';
     } else {
       const baseId = String(producto?.BaseSaleFormatId ?? '').trim();
       const baseNombre = String(producto?.FormatoBaseNombre || '').trim();
@@ -208,6 +211,7 @@ export function completarProveedorYUnidad({ config, ultima, producto, linea }) {
       if (idOk || baseNombre) {
         purchaseUnitId = idOk ? baseId : purchaseUnitId;
         unit = baseNombre || baseId;
+        unidadOrigen = 'base';
       }
     }
   }
@@ -217,6 +221,7 @@ export function completarProveedorYUnidad({ config, ultima, producto, linea }) {
     proveedorNombre,
     purchaseUnitId,
     unit,
+    unidadOrigen,
     proveedorManual: manualProv,
     unidadManual: manualUnidad,
   };

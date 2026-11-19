@@ -10,12 +10,13 @@
 import { randomUUID } from 'crypto';
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { docClient, tables } from '../db.js';
-import { redondearCantidadCompra } from './demanda.js';
+import { cantidadEnUnidadCompra } from './demanda.js';
 import { listInformeLineas, listInformesByWarehouse } from './informes.js';
 import { normalizeProductId, normalizeWarehouseId, pkInforme, skInformeLinea } from './keys.js';
 import { listProveedoresParaAjustes } from './proveedoresConfig.js';
 import { unidadesAgora } from './stockMaximo.js';
 import { listConfigByWarehouse } from './configProducto.js';
+import { aplicarProveedorYUnidad } from './importarExcel.js';
 import { elegirTramo, listarTramos } from './tramos.js';
 
 export const TIPO_CONTEO = 'stock_maximo';
@@ -25,9 +26,13 @@ export const MENSAJE_LINEA_BLOQUEADA = 'No se puede editar: este proveedor ya no
 export const MENSAJE_BORRADO_BLOQUEADO = 'No se puede borrar: hay un pedido de proveedor que ya no está en Generado';
 export const MENSAJE_CANTIDAD_NEGATIVA = 'La cantidad no puede ser negativa';
 export const MENSAJE_CANTIDAD = 'La cantidad tiene que ser un número ≥ 0';
-export const MENSAJE_CANTIDAD_FORMATO = 'La cantidad tiene que ser un múltiplo del formato de compra';
 export const MENSAJE_MAXIMO_FINAL_NEGATIVO = 'El máximo final no puede ser negativo';
 export const MENSAJE_MAXIMO_FINAL = 'El máximo final tiene que ser un número ≥ 0';
+export const MENSAJE_STOCK_REAL = 'Escribe el stock real. Un 0 cuenta como falta.';
+export const MENSAJE_STOCK_REAL_NEGATIVO = 'El stock real no puede ser negativo';
+export const MENSAJE_STOCK_REAL_NUMERO = 'El stock real tiene que ser un número ≥ 0';
+export const MENSAJE_PRODUCTO_AGORA = 'Ese producto no está en Ágora';
+export const MENSAJE_PRODUCTO_YA = 'Ese producto ya está en el conteo';
 
 const SIGUIENTE = {
   generado: new Set(['enviando', 'pedido', 'confirmado']),
@@ -325,20 +330,6 @@ function euros(n) {
   return Math.round(Number(n) * 100) / 100;
 }
 
-/** true si qty es múltiplo exacto del formato (0 también vale). */
-export function esMultiploDeFormato(qty, formato) {
-  const pack = Number(formato);
-  const q = Number(qty);
-  if (!Number.isFinite(pack) || pack <= 0 || !Number.isFinite(q)) return false;
-  const texto = String(pack);
-  const coma = texto.indexOf('.');
-  const decimales = coma < 0 ? 0 : Math.min(6, texto.length - coma - 1);
-  const escala = 10 ** decimales;
-  const unidades = Math.round(q * escala);
-  const paso = Math.round(pack * escala);
-  return paso > 0 && unidades % paso === 0;
-}
-
 /**
  * Cantidad y máximo final como los dejaría calcular, sin las marcas manuales.
  * Sin máximo o sin multiplicador, la cantidad calculada es 0.
@@ -355,8 +346,7 @@ export function valorCalculado(linea, multiplicador) {
   if (linea?.stockReal == null || linea?.stockReal === '') {
     return { maximoFinal, cantidadPedida: 0 };
   }
-  const falta = Math.max(0, maximoFinal - Number(linea.stockReal));
-  return { maximoFinal, cantidadPedida: redondearCantidadCompra(falta, pack) };
+  return { maximoFinal, cantidadPedida: cantidadEnUnidadCompra(maximoFinal, Number(linea.stockReal), pack) };
 }
 
 function textoNumero(raw) {
@@ -366,16 +356,11 @@ function textoNumero(raw) {
 /**
  * @returns {number}
  */
-export function interpretarCantidad(raw, formato, indice) {
+export function interpretarCantidad(raw, _formato, indice) {
   const t = textoNumero(raw);
   if (t.startsWith('-')) mal(MENSAJE_CANTIDAD_NEGATIVA, indice);
   if (!/^\d+(\.\d+)?$/.test(t)) mal(MENSAJE_CANTIDAD, indice);
-  const n = Number(t);
-  const pack = Number(formato);
-  if (Number.isFinite(pack) && pack > 0 && !esMultiploDeFormato(n, pack)) {
-    mal(MENSAJE_CANTIDAD_FORMATO, indice);
-  }
-  return n;
+  return Number(t);
 }
 
 function interpretarMaximoFinal(raw, indice) {
@@ -479,6 +464,12 @@ async function motivosRecalculo(meta, lineas, pedidos) {
   if (!pedidos.every((p) => p.estado === 'generado')) return [];
   if (!meta.calculadoEn) return ['sin_calcular'];
   const motivos = [];
+  const hayLineaNueva = lineas.some((ln) => {
+    const contado = ln.stockReal != null && ln.stockReal !== '';
+    const sinCantidad = ln.cantidadPedida == null || ln.cantidadPedida === '';
+    return contado && sinCantidad && ln.cantidadManual !== true;
+  });
+  if (hayLineaNueva) motivos.push('linea_nueva');
   try {
     const configs = await listConfigByWarehouse(meta.WarehouseId || meta.warehouseId);
     const porProducto = new Map(configs.map((c) => [normalizeProductId(c.ProductId), c]));
@@ -692,6 +683,118 @@ export async function guardarLineasConteo(informeId, ajustes) {
       }));
     }
   }
+  await reconciliarPedidos(id, await listInformeLineas(id));
+  return leerConteo(id);
+}
+
+function stockRealDeAlta(raw) {
+  if (raw == null || String(raw).trim() === '') throw fallo(MENSAJE_STOCK_REAL);
+  const t = String(raw).trim().replace(',', '.');
+  if (t.startsWith('-')) throw fallo(MENSAJE_STOCK_REAL_NEGATIVO);
+  if (!/^\d+(\.\d+)?$/.test(t)) throw fallo(MENSAJE_STOCK_REAL_NUMERO);
+  return Number(t);
+}
+
+async function fichaParaAlta(productId) {
+  const id = normalizeProductId(productId);
+  if (!id) return null;
+  const candidatos = [id];
+  if (/^\d+$/.test(id)) {
+    const corto = id.replace(/^0+/, '') || '0';
+    if (!candidatos.includes(corto)) candidatos.push(corto);
+  }
+  for (const sk of candidatos) {
+    const r = await docClient.send(new GetCommand({
+      TableName: tables.agoraProducts,
+      Key: { PK: 'GLOBAL', SK: sk },
+    }));
+    if (r.Item && r.Item.SK !== 'META' && r.Item.SK !== '__meta__') return r.Item;
+  }
+  return null;
+}
+
+/**
+ * Añade un producto que no venía en el Excel. El 0 es una falta.
+ * Proveedor y unidad salen como en la importación. Si el conteo ya estaba
+ * calculado, la cantidad pedida queda vacía hasta el siguiente Calcular.
+ */
+function mismoProducto(a, b) {
+  const x = normalizeProductId(a);
+  const y = normalizeProductId(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (/^\d+$/.test(x) && /^\d+$/.test(y)) {
+    return (x.replace(/^0+/, '') || '0') === (y.replace(/^0+/, '') || '0');
+  }
+  return false;
+}
+
+export async function añadirProductoConteo(informeId, input) {
+  const id = String(informeId || '').trim();
+  const meta = await leerMeta(id);
+  if (!meta || meta.tipo !== TIPO_CONTEO) throw fallo('Conteo no encontrado', 404);
+  const stockReal = stockRealDeAlta(input?.stockReal);
+  const pedidoId = normalizeProductId(input?.productId);
+  if (!pedidoId) throw fallo(MENSAJE_PRODUCTO_AGORA);
+  const lineas = await listInformeLineas(id);
+  if (lineas.some((ln) => mismoProducto(ln.productId, pedidoId))) {
+    throw fallo(MENSAJE_PRODUCTO_YA, 409);
+  }
+  const ficha = await fichaParaAlta(pedidoId);
+  if (!ficha) throw fallo(MENSAJE_PRODUCTO_AGORA);
+  const productId = normalizeProductId(ficha.Id ?? ficha.SK ?? pedidoId);
+  if (lineas.some((ln) => mismoProducto(ln.productId, productId))) {
+    throw fallo(MENSAJE_PRODUCTO_YA, 409);
+  }
+  const warehouseId = meta.WarehouseId || meta.warehouseId;
+  const [rellena] = await aplicarProveedorYUnidad([{
+    productId,
+    nombre: String(ficha.Name || ficha.Nombre || productId).trim(),
+    stockReal,
+    _producto: ficha,
+  }], warehouseId);
+  const proveedorId = String(rellena.proveedorId || 'SIN_PROVEEDOR');
+  const pedidos = await listarPedidosProveedor(id);
+  const pedido = pedidos.find((p) => p.proveedorId === proveedorId);
+  if (pedido && pedido.estado !== 'generado') throw fallo(MENSAJE_LINEA_BLOQUEADA, 409);
+
+  let configs = [];
+  try {
+    configs = await listConfigByWarehouse(warehouseId);
+  } catch {
+    configs = [];
+  }
+  const config = configs.find((c) => normalizeProductId(c.ProductId) === productId);
+  const maximo = config?.maximo == null || config.maximo === '' ? null : Number(config.maximo);
+  const formato = config?.formatoCompra == null || config.formatoCompra === '' ? null : Number(config.formatoCompra);
+  const PK = pkInforme(id);
+  await docClient.send(new PutCommand({
+    TableName: tables.miaInformeLineas,
+    Item: {
+      PK,
+      SK: skInformeLinea(proveedorId, productId),
+      informeId: id,
+      productId,
+      nombre: rellena.nombre || String(ficha.Name || productId),
+      proveedorId,
+      proveedorNombre: String(rellena.proveedorNombre || '').trim(),
+      stockReal,
+      maximo: Number.isFinite(maximo) ? maximo : null,
+      maximoFinal: null,
+      maximoManual: false,
+      cantidadManual: false,
+      cantidadPedida: null,
+      formatoCompra: Number.isFinite(formato) && formato > 0 ? formato : null,
+      purchaseUnitId: rellena.purchaseUnitId || '',
+      unit: String(rellena.unit || '').trim(),
+      proveedorManual: false,
+      unidadManual: false,
+      costeUnitario: rellena.costeUnitario == null ? null : Number(rellena.costeUnitario),
+      discountRate: Number(rellena.discountRate) > 0 ? Number(rellena.discountRate) : 0,
+      cashDiscountUnitario: Number(rellena.cashDiscountUnitario) > 0 ? Number(rellena.cashDiscountUnitario) : 0,
+      costeLinea: null,
+    },
+  }));
   await reconciliarPedidos(id, await listInformeLineas(id));
   return leerConteo(id);
 }

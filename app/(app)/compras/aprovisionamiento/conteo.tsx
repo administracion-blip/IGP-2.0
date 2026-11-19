@@ -9,16 +9,19 @@ import {
   Animated,
   Easing,
   Platform,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useProductosCache } from '../../../contexts/ProductosCache';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useConfirmar } from '../../../hooks/useConfirmar';
 import { apiFetch } from '../../../utils/api';
@@ -36,6 +39,7 @@ import {
   type PedidoProveedor,
 } from '../../../components/mia/ConteoEditor';
 import { descargarPdfPedido, descargarZipPedidos, type PedidoPdf } from '../../../lib/miaPedidoPdf';
+import { StockMaximoFlotante } from '../../../components/mia/StockMaximoFlotante';
 import { MIN_TOUCH, SPACING } from '../../../constants/layout';
 
 type Almacen = { id: string; nombre: string };
@@ -75,6 +79,27 @@ type Conteo = {
   lineas: LineaConteo[];
 };
 
+type FichaEnvio = {
+  proveedorId: string;
+  nombre: string;
+  lineas: number;
+  dinero: string;
+};
+
+type ConfirmacionEnvio = {
+  titulo: string;
+  detalle: string;
+  fichas: FichaEnvio[];
+  confirmarLabel: string;
+  peligro: boolean;
+};
+
+type MarcaEnvio = {
+  estado: 'pedido' | 'confirmado';
+  serie: string | null;
+  number: number | null;
+};
+
 type ConsultaLinea = {
   productId: string;
   proveedorId?: string;
@@ -89,6 +114,7 @@ function textoMotivo(motivo: string) {
   if (motivo === 'sin_calcular') return 'sin calcular';
   if (motivo === 'tramos') return 'tramos cambiados';
   if (motivo === 'consulta') return 'rango o locales cambiados';
+  if (motivo === 'linea_nueva') return 'un producto añadido sin calcular';
   if (motivo.startsWith('fichas:')) {
     const n = Number(motivo.slice(7)) || 0;
     return `${n} ficha${n === 1 ? '' : 's'} de stock máximo cambiada${n === 1 ? '' : 's'}`;
@@ -134,23 +160,11 @@ function canon(texto: string) {
   return Number.isFinite(n) ? String(n) : t;
 }
 
-function esMultiplo(qty: number, formato: number) {
-  const texto = String(formato);
-  const coma = texto.indexOf('.');
-  const decimales = coma < 0 ? 0 : Math.min(6, texto.length - coma - 1);
-  const escala = 10 ** decimales;
-  const paso = Math.round(formato * escala);
-  return paso > 0 && Math.round(qty * escala) % paso === 0;
-}
-
-function errorCantidad(texto: string, formato: number | null) {
+function errorCantidad(texto: string) {
   const t = canon(texto);
   if (!texto.trim()) return 'La cantidad tiene que ser un número ≥ 0';
   if (texto.trim().startsWith('-')) return 'La cantidad no puede ser negativa';
   if (!/^\d+(\.\d+)?$/.test(t)) return 'La cantidad tiene que ser un número ≥ 0';
-  if (formato != null && formato > 0 && !esMultiplo(Number(t), formato)) {
-    return 'La cantidad tiene que ser un múltiplo del formato de compra';
-  }
   return '';
 }
 
@@ -246,8 +260,10 @@ export default function ConteoScreen() {
   const altoBoton = isPhone || isTablet ? MIN_TOUCH : 36;
   const alto = altoControl(modoPrevision(width));
   const { confirmar, ConfirmarView } = useConfirmar();
+  const { productos, lastFetch: productosLastFetch, recargar: recargarProductos, loading: cargandoProductos } = useProductosCache();
   const puedeVer = hasPermiso('mia.ver');
   const puedeCalcular = hasPermiso('mia.calcular');
+  const puedeConfigurar = hasPermiso('mia.configurar');
   const puedeAprobar = hasPermiso('mia.aprobar');
   const puedeConfirmar = hasPermiso('mia.confirmar_agora');
 
@@ -269,6 +285,7 @@ export default function ConteoScreen() {
   const borrando = borrandoId != null;
   const [importando, setImportando] = useState(false);
   const [aprobando, setAprobando] = useState(false);
+  const [enviandoIds, setEnviandoIds] = useState<string[]>([]);
   const [descargando, setDescargando] = useState(false);
   const [comprobando, setComprobando] = useState(false);
   const [error, setError] = useState('');
@@ -276,16 +293,32 @@ export default function ConteoScreen() {
   const [consulta, setConsulta] = useState<Consulta | null>(null);
   const [consultando, setConsultando] = useState(false);
   const [avisoPrevisionAbierto, setAvisoPrevisionAbierto] = useState(false);
+  const [altaAbierta, setAltaAbierta] = useState(false);
+  const [altaBusqueda, setAltaBusqueda] = useState('');
+  const [altaProducto, setAltaProducto] = useState<{ id: string; nombre: string } | null>(null);
+  const [altaStock, setAltaStock] = useState('');
+  const [altaError, setAltaError] = useState('');
+  const [guardandoAlta, setGuardandoAlta] = useState(false);
+  const [stockAbierto, setStockAbierto] = useState(false);
+  const [fallosProveedor, setFallosProveedor] = useState<Record<string, string[]>>({});
+  const [envio, setEnvio] = useState<ConfirmacionEnvio | null>(null);
+  const envioResolver = useRef<((ok: boolean) => void) | null>(null);
   const salirLibre = useRef(false);
   const omitidos = useRef(new Set<string>());
   const modoNuevo = useRef(false);
   const [filtroEstado, setFiltroEstado] = useState('todos');
   const sucioRef = useRef(false);
   const peticion = useRef(0);
+  const refresco = useRef(0);
+  const informeActual = useRef('');
+  const enviandoRef = useRef(new Map<string, Set<string>>());
+  const marcasEnvio = useRef<Record<string, MarcaEnvio>>({});
   const consultaToken = useRef(0);
 
   const sucio = Object.keys(borradores).length;
   sucioRef.current = sucio > 0;
+  informeActual.current = informeId;
+  const hayEnvio = enviandoIds.length > 0;
 
   useEffect(() => {
     if (!puedeVer) return;
@@ -374,7 +407,8 @@ export default function ConteoScreen() {
         setConteo(null);
         return;
       }
-      setConteo(data);
+      const pedidos = fusionarPedidos(id, Array.isArray(data.pedidos) ? data.pedidos : []);
+      setConteo({ ...data, pedidos, editable: pedidos.every((pedido) => pedido.estado === 'generado') });
       setBorradores({});
       setSemanasDesde(String(data.rangoDesde || data.semanasDesde || '').slice(0, 10));
       setSemanasHasta(String(data.rangoHasta || data.semanasHasta || '').slice(0, 10));
@@ -384,6 +418,50 @@ export default function ConteoScreen() {
       if (token === peticion.current) setCargando(false);
     }
   }, []);
+
+  const fusionarPedidos = useCallback((informeDelEnvio: string, servidor: PedidoProveedor[]) => {
+    return servidor.map((pedido) => {
+      const clave = `${informeDelEnvio}#${pedido.proveedorId}`;
+      const marca = marcasEnvio.current[clave];
+      if (!marca) return pedido;
+      if (pedido.estado === 'pedido' || pedido.estado === 'confirmado') {
+        delete marcasEnvio.current[clave];
+        return pedido;
+      }
+      return { ...pedido, estado: marca.estado, serie: marca.serie, number: marca.number };
+    });
+  }, []);
+
+  const aplicarEnvioLocal = useCallback((informeDelEnvio: string, proveedorId: string, marca: MarcaEnvio) => {
+    marcasEnvio.current[`${informeDelEnvio}#${proveedorId}`] = marca;
+    setConteo((prev) => {
+      if (!prev || prev.informeId !== informeDelEnvio) return prev;
+      const pedidos = prev.pedidos.map((pedido) => (
+        pedido.proveedorId === proveedorId
+          ? { ...pedido, estado: marca.estado, serie: marca.serie, number: marca.number }
+          : pedido
+      ));
+      return { ...prev, pedidos, editable: pedidos.every((pedido) => pedido.estado === 'generado') };
+    });
+  }, []);
+
+  const refrescarConteoEnFondo = useCallback(async (id: string) => {
+    const token = ++refresco.current;
+    try {
+      const r = await apiFetch(`/api/mia/conteos/${encodeURIComponent(id)}`);
+      const data = await r.json();
+      if (token !== refresco.current || informeActual.current !== id || !r.ok) return;
+      setConteo((prev) => {
+        if (!prev || prev.informeId !== id) return prev;
+        const pedidos = fusionarPedidos(id, Array.isArray(data.pedidos) ? data.pedidos : prev.pedidos);
+        const editable = pedidos.every((pedido: PedidoProveedor) => pedido.estado === 'generado');
+        if (sucioRef.current) return { ...prev, pedidos, editable };
+        return { ...data, pedidos, editable };
+      });
+    } catch {
+      // La tabla sigue con el estado local. El siguiente refresco lo corrige.
+    }
+  }, [fusionarPedidos]);
 
   useEffect(() => {
     if (!puedeVer || !warehouseId) return;
@@ -397,6 +475,8 @@ export default function ConteoScreen() {
   useEffect(() => {
     if (!informeId) return;
     setConsulta(null);
+    setFallosProveedor({});
+    setEnviandoIds([...(enviandoRef.current.get(informeId) || [])]);
     void cargarConteo(informeId);
   }, [informeId, cargarConteo]);
 
@@ -614,7 +694,7 @@ export default function ConteoScreen() {
     for (const [clave, b] of Object.entries(borradores)) {
       const linea = conteo.lineas.find((ln) => claveLinea(ln) === clave);
       if (!linea || b.omitida) continue;
-      const msg = errorCantidad(b.cantidad, linea.formatoCompra) || errorMaximo(b.maximo);
+      const msg = errorCantidad(b.cantidad) || errorMaximo(b.maximo);
       if (msg) out[clave] = msg;
     }
     return out;
@@ -673,6 +753,7 @@ export default function ConteoScreen() {
       }
       setConteo(data);
       setBorradores({});
+      setFallosProveedor({});
       setAviso(`Guardadas ${claves.length} líneas`);
       void cargarLista(warehouseId);
     } catch {
@@ -715,6 +796,97 @@ export default function ConteoScreen() {
       setBorrandoId(null);
     }
   }, [conteo, borrando, confirmar, cargarLista, warehouseId]);
+
+  const abrirStock = useCallback(async () => {
+    const ok = await confirmarSiSucio('Si guardas el stock máximo, al cerrar se recarga el conteo y se pierden las líneas sin guardar.');
+    if (!ok) return;
+    setStockAbierto(true);
+  }, [confirmarSiSucio]);
+
+  const cerrarStock = useCallback((huboCambios: boolean) => {
+    setStockAbierto(false);
+    if (!huboCambios || !conteo) return;
+    setAviso('Stock máximo guardado. Pulsa Calcular para actualizar el pedido.');
+    void cargarConteo(conteo.informeId);
+  }, [conteo, cargarConteo]);
+
+  const abrirAlta = useCallback(async () => {
+    const ok = await confirmarSiSucio('Si añades un producto se pierden las líneas sin guardar.');
+    if (!ok) return;
+    setAltaBusqueda('');
+    setAltaProducto(null);
+    setAltaStock('');
+    setAltaError('');
+    setAltaAbierta(true);
+    if (!productosLastFetch) void recargarProductos();
+  }, [confirmarSiSucio, productosLastFetch, recargarProductos]);
+
+  const opcionesAlta = useMemo(() => {
+    const q = altaBusqueda.trim().toLowerCase();
+    if (q.length < 1) return [];
+    const ya = new Set((conteo?.lineas || []).map((ln) => String(ln.productId || '').trim()));
+    const out: { id: string; nombre: string }[] = [];
+    for (const p of productos) {
+      const id = String(p.Id ?? p.id ?? '').trim();
+      const nombre = String(p.Name ?? p.Nombre ?? p.name ?? '').trim();
+      if (!id || ya.has(id)) continue;
+      if (!id.toLowerCase().includes(q) && !nombre.toLowerCase().includes(q)) continue;
+      out.push({ id, nombre: nombre || id });
+      if (out.length >= 20) break;
+    }
+    return out;
+  }, [altaBusqueda, productos, conteo]);
+
+  const yaEnConteo = useMemo(() => {
+    const q = altaBusqueda.trim().toLowerCase();
+    if (!q || opcionesAlta.length > 0) return false;
+    return (conteo?.lineas || []).some((ln) => {
+      const id = String(ln.productId || '').toLowerCase();
+      const nombre = String(ln.nombre || '').toLowerCase();
+      return id.includes(q) || nombre.includes(q);
+    });
+  }, [altaBusqueda, opcionesAlta.length, conteo]);
+
+  const guardarAlta = useCallback(async () => {
+    if (!conteo || !altaProducto || guardandoAlta) return;
+    const t = altaStock.trim().replace(',', '.');
+    if (t === '') {
+      setAltaError('Escribe el stock real. Un 0 cuenta como falta.');
+      return;
+    }
+    if (t.startsWith('-')) {
+      setAltaError('El stock real no puede ser negativo');
+      return;
+    }
+    if (!/^\d+(\.\d+)?$/.test(t)) {
+      setAltaError('El stock real tiene que ser un número ≥ 0');
+      return;
+    }
+    setGuardandoAlta(true);
+    setAltaError('');
+    try {
+      const r = await apiFetch(`/api/mia/conteos/${encodeURIComponent(conteo.informeId)}/lineas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: altaProducto.id, stockReal: t }),
+      });
+      const data = await r.json().catch(() => ({} as { error?: string }));
+      if (!r.ok) {
+        setAltaError(data.error || 'No se pudo añadir el producto');
+        return;
+      }
+      setConteo(data as Conteo);
+      setBorradores({});
+      setErrores({});
+      setAltaAbierta(false);
+      setAviso(`${altaProducto.nombre} añadido. Pulsa Calcular para pedir la cantidad.`);
+      void cargarLista(warehouseId);
+    } catch {
+      setAltaError('No se pudo añadir el producto');
+    } finally {
+      setGuardandoAlta(false);
+    }
+  }, [conteo, altaProducto, altaStock, guardandoAlta, cargarLista, warehouseId]);
 
   const importar = useCallback(async () => {
     if (!warehouseId) return;
@@ -795,6 +967,7 @@ export default function ConteoScreen() {
         return;
       }
       setAviso('Previsión calculada');
+      setFallosProveedor({});
       await cargarConteo(conteo.informeId);
       void cargarLista(warehouseId);
     } catch {
@@ -808,7 +981,11 @@ export default function ConteoScreen() {
 
   const fichaProveedor = useCallback((proveedorId: string) => {
     const pedido = conteo?.pedidos.find((p) => p.proveedorId === proveedorId);
-    const lineas = (conteo?.lineas || []).filter((ln) => ln.proveedorId === proveedorId && !ln.omitida);
+    const lineas = (conteo?.lineas || []).filter((ln) => {
+      if (ln.proveedorId !== proveedorId || ln.omitida) return false;
+      const qty = Number(ln.cantidadPedida);
+      return Number.isFinite(qty) && qty > 0;
+    });
     let importe = 0;
     let sinPrecio = false;
     for (const ln of lineas) {
@@ -822,7 +999,7 @@ export default function ConteoScreen() {
       proveedorId,
       nombre: pedido?.proveedorNombre || lineas[0]?.proveedorNombre || proveedorId,
       lineas: lineas.length,
-      texto: `${pedido?.proveedorNombre || proveedorId}: ${lineas.length} línea${lineas.length === 1 ? '' : 's'} · ${dinero}`,
+      dinero,
     };
   }, [conteo]);
 
@@ -838,13 +1015,32 @@ export default function ConteoScreen() {
     );
     const data = await r.json();
     if (!r.ok) {
-      const detalle = Array.isArray(data.lineas)
-        ? data.lineas.map((ln: { nombre?: string; error?: string }) => `${ln.nombre}: ${ln.error}`).join('. ')
-        : '';
-      return { ok: false, error: detalle || data.error || 'No se pudo enviar' };
+      const lineas = Array.isArray(data.lineas)
+        ? data.lineas.map((ln: { nombre?: string; error?: string }) => `${ln.nombre || 'Línea'}: ${ln.error || 'no se puede pedir'}`)
+        : [];
+      return { ok: false as const, error: data.error || 'No se pudo enviar', lineas };
     }
-    return { ok: true, error: '' };
+    const number = Number(data.number);
+    return {
+      ok: true as const,
+      error: '',
+      lineas: [] as string[],
+      estado: data.estado === 'confirmado' ? 'confirmado' as const : 'pedido' as const,
+      serie: data.serie == null ? null : String(data.serie),
+      number: Number.isFinite(number) ? number : null,
+    };
   }, [conteo]);
+
+  const pedirEnvio = useCallback((siguiente: ConfirmacionEnvio) => new Promise<boolean>((resolve) => {
+    envioResolver.current = resolve;
+    setEnvio(siguiente);
+  }), []);
+
+  const cerrarEnvio = useCallback((ok: boolean) => {
+    envioResolver.current?.(ok);
+    envioResolver.current = null;
+    setEnvio(null);
+  }, []);
 
   const aprobarUno = useCallback(async (proveedorId: string, confirmed: boolean) => {
     if (!conteo) return;
@@ -856,30 +1052,76 @@ export default function ConteoScreen() {
       setError('Guarda los cambios antes de aprobar.');
       return;
     }
+    const ocupados = enviandoRef.current.get(conteo.informeId);
+    if (ocupados?.has(proveedorId)) return;
     const ficha = fichaProveedor(proveedorId);
-    const modo = confirmed ? 'Confirmed' : 'borrador';
-    const ok = await confirmar(
-      confirmed ? 'Confirmar en Ágora' : 'Aprobar pedido',
-      `${ficha.texto}\nSe envía como ${modo}.`,
-      { confirmarLabel: confirmed ? 'Confirmar' : 'Aprobar', variant: 'danger' },
-    );
+    if (ficha.lineas === 0) {
+      setError(`${ficha.nombre}: no hay líneas con cantidad. Las de pedir a 0 no se envían.`);
+      return;
+    }
+    const modo = confirmed ? 'confirmado' : 'borrador';
+    const ok = await pedirEnvio({
+      titulo: confirmed ? 'Confirmar en Ágora' : 'Aprobar pedido',
+      detalle: confirmed
+        ? 'Se envía confirmado a Ágora. Las líneas con pedir a 0 no salen.'
+        : 'Se envía como borrador. Las líneas con pedir a 0 no salen.',
+      fichas: [ficha],
+      confirmarLabel: confirmed ? 'Confirmar' : 'Aprobar',
+      peligro: confirmed,
+    });
     if (!ok) return;
-    setAprobando(true);
-    setError('');
-    setAviso('');
+    if (sucioRef.current) {
+      setError('Guarda los cambios antes de aprobar.');
+      return;
+    }
+    const informeIdEnvio = conteo.informeId;
+    const ocupadosEnvio = enviandoRef.current.get(informeIdEnvio) || new Set<string>();
+    ocupadosEnvio.add(proveedorId);
+    enviandoRef.current.set(informeIdEnvio, ocupadosEnvio);
+    setEnviandoIds([...ocupadosEnvio]);
     try {
       const resultado = await enviarProveedor(proveedorId, confirmed);
-      if (!resultado.ok) setError(`${ficha.nombre}: ${resultado.error}`);
-      else setAviso(`${ficha.nombre} enviado como ${modo}`);
-      await cargarConteo(conteo.informeId);
-      void cargarLista(warehouseId);
+      const sigueAqui = informeActual.current === informeIdEnvio;
+      if (!resultado.ok) {
+        if (sigueAqui) {
+          setFallosProveedor((prev) => ({
+            ...prev,
+            [proveedorId]: resultado.lineas.length ? resultado.lineas : [resultado.error],
+          }));
+          setError(`${ficha.nombre}: no se envió. El detalle está bajo el proveedor.`);
+        }
+      } else {
+        aplicarEnvioLocal(informeIdEnvio, proveedorId, {
+          estado: resultado.estado,
+          serie: resultado.serie,
+          number: resultado.number,
+        });
+        if (sigueAqui) {
+          setFallosProveedor((prev) => {
+            if (!prev[proveedorId]) return prev;
+            const siguiente = { ...prev };
+            delete siguiente[proveedorId];
+            return siguiente;
+          });
+          setError('');
+          setAviso(`${ficha.nombre} enviado como ${modo}`);
+        }
+      }
+    } catch {
+      if (informeActual.current === informeIdEnvio) {
+        setError(`${ficha.nombre}: no se pudo completar el envío. Revisa el proveedor.`);
+      }
     } finally {
-      setAprobando(false);
+      const ocupadosFin = enviandoRef.current.get(informeIdEnvio);
+      ocupadosFin?.delete(proveedorId);
+      if (informeActual.current === informeIdEnvio) setEnviandoIds([...(ocupadosFin || [])]);
+      void refrescarConteoEnFondo(informeIdEnvio);
+      void cargarLista(warehouseId);
     }
-  }, [conteo, fichaProveedor, confirmar, enviarProveedor, cargarConteo, cargarLista, warehouseId]);
+  }, [conteo, fichaProveedor, pedirEnvio, enviarProveedor, aplicarEnvioLocal, refrescarConteoEnFondo, cargarLista, warehouseId]);
 
   const aprobarTodos = useCallback(async () => {
-    if (!conteo) return;
+    if (!conteo || (enviandoRef.current.get(conteo.informeId)?.size || 0) > 0) return;
     if (!conteo.calculadoEn) {
       setError('Calcula el conteo antes de aprobarlo.');
       return;
@@ -890,34 +1132,50 @@ export default function ConteoScreen() {
     }
     const pendientes = conteo.pedidos.filter((p) => p.estado === 'generado');
     if (!pendientes.length) return;
-    const fichas = pendientes.map((p) => fichaProveedor(p.proveedorId));
-    const ok = await confirmar(
-      'Aprobar todos',
-      `Se envían como borrador, uno a uno:\n${fichas.map((f) => f.texto).join('\n')}`,
-      { confirmarLabel: 'Aprobar todos', variant: 'danger' },
-    );
+    const fichas = pendientes.map((p) => fichaProveedor(p.proveedorId)).filter((f) => f.lineas > 0);
+    if (!fichas.length) {
+      setError('No hay líneas con cantidad. Las de pedir a 0 no se envían.');
+      return;
+    }
+    const ok = await pedirEnvio({
+      titulo: fichas.length === 1 ? 'Aprobar 1 pedido' : `Aprobar ${fichas.length} pedidos`,
+      detalle: 'Se envían como borrador, uno por proveedor. Las líneas con pedir a 0 no salen.',
+      fichas,
+      confirmarLabel: 'Aprobar todos',
+      peligro: false,
+    });
     if (!ok) return;
     setAprobando(true);
     setError('');
     setAviso('');
     const enviados: string[] = [];
-    const fallidos: string[] = [];
+    const fallidos: Record<string, string[]> = {};
     try {
       for (const ficha of fichas) {
         const resultado = await enviarProveedor(ficha.proveedorId, false);
         if (resultado.ok) enviados.push(ficha.nombre);
-        else fallidos.push(`${ficha.nombre}: ${resultado.error}`);
+        else fallidos[ficha.proveedorId] = resultado.lineas.length ? resultado.lineas : [resultado.error];
       }
-      const partes = [];
-      if (enviados.length) partes.push(`Enviados: ${enviados.join(', ')}`);
-      if (fallidos.length) partes.push(`Fallaron: ${fallidos.join(' · ')}`);
-      setAviso(partes.join('. ') || 'No se envió ningún pedido');
+      setFallosProveedor(fallidos);
+      const nFallos = Object.keys(fallidos).length;
       await cargarConteo(conteo.informeId);
       void cargarLista(warehouseId);
+      if (enviados.length) {
+        setAviso(enviados.length === 1 ? 'Enviado 1 pedido' : `Enviados ${enviados.length} pedidos`);
+      }
+      if (nFallos) {
+        setError(nFallos === 1
+          ? '1 pedido no se envió. El detalle está bajo el proveedor.'
+          : `${nFallos} pedidos no se enviaron. El detalle está bajo cada proveedor.`);
+      }
+    } catch {
+      setFallosProveedor(fallidos);
+      await cargarConteo(conteo.informeId);
+      setError('El envío se cortó. El conteo se ha recargado: mira el estado de cada proveedor.');
     } finally {
       setAprobando(false);
     }
-  }, [conteo, fichaProveedor, confirmar, enviarProveedor, cargarConteo, cargarLista, warehouseId]);
+  }, [conteo, fichaProveedor, pedirEnvio, enviarProveedor, cargarConteo, cargarLista, warehouseId]);
 
   const almacenNombre = almacenes.find((a) => a.id === warehouseId)?.nombre || warehouseId;
   const fechaPdf = useMemo(() => diaMadrid(conteo?.creadoEn || null), [conteo?.creadoEn]);
@@ -1000,8 +1258,9 @@ export default function ConteoScreen() {
 
   const puedeEditarProveedor = useCallback((id: string) => {
     if (!puedeCalcular || !conteo) return false;
+    if (enviandoIds.includes(id)) return false;
     return conteo.pedidos.find((p) => p.proveedorId === id)?.estado === 'generado';
-  }, [puedeCalcular, conteo]);
+  }, [puedeCalcular, conteo, enviandoIds]);
 
   const enConsulta = consulta?.informeId === conteo?.informeId;
   const lineasVista = useMemo(() => {
@@ -1278,7 +1537,7 @@ export default function ConteoScreen() {
                   alto={Math.max(altoBoton, MIN_TOUCH)}
                   parpadeo={!guardando}
                   onPress={() => { void calcular(); }}
-                  disabled={!conteo.editable || guardando || borrando || aprobando || !localesListos || localesSel.length === 0}
+                  disabled={!conteo.editable || guardando || borrando || aprobando || hayEnvio || !localesListos || localesSel.length === 0}
                   cargando={guardando}
                 />
               </View>
@@ -1287,7 +1546,7 @@ export default function ConteoScreen() {
             <View style={[styles.barra, isPhone && styles.barraPila]}>
               <Text style={styles.contador}>
                 {sucio === 0 ? 'Sin cambios pendientes' : `${sucio} cambio${sucio === 1 ? '' : 's'} sin guardar`}
-                {` · ${conteo.lineasContadas} contadas · Total ${formatoUnidades(totalUnidades)} uds`}
+                {` · ${conteo.lineasContadas} contadas · Total ${formatoUnidades(totalUnidades)} ud. compra`}
                 {puedeCalcular && necesitaCalcular && !sinCalcular ? (
                   <Text style={styles.necesitaCalcular}>
                     {` · Pulsa Calcular: ${motivosCalculo.map(textoMotivo).join(', ')}`}
@@ -1295,13 +1554,33 @@ export default function ConteoScreen() {
                 ) : null}
               </Text>
               <View style={styles.acciones}>
+                {puedeCalcular && hayGenerados ? (
+                  <Boton
+                    titulo="Añadir producto"
+                    icono="add"
+                    variante="contorno"
+                    alto={altoBoton}
+                    onPress={() => { void abrirAlta(); }}
+                    disabled={guardando || borrando || guardandoAlta}
+                  />
+                ) : null}
+                {puedeConfigurar ? (
+                  <Boton
+                    titulo="Stock máximo"
+                    icono="tune"
+                    variante="contorno"
+                    alto={altoBoton}
+                    onPress={() => { void abrirStock(); }}
+                    disabled={guardando || borrando}
+                  />
+                ) : null}
                 {puedeCalcular && !sinCalcular ? (
                   <Boton
                     titulo="Calcular"
                     alto={altoBoton}
                     parpadeo={necesitaCalcular && !guardando}
                     onPress={() => { void calcular(); }}
-                    disabled={!conteo.editable || guardando || borrando || aprobando || !localesListos || localesSel.length === 0}
+                    disabled={!conteo.editable || guardando || borrando || aprobando || hayEnvio || !localesListos || localesSel.length === 0}
                     cargando={guardando}
                   />
                 ) : null}
@@ -1328,7 +1607,7 @@ export default function ConteoScreen() {
                     titulo="Aprobar todos"
                     alto={altoBoton}
                     onPress={() => { void aprobarTodos(); }}
-                    disabled={aprobando || comprobando || sucio > 0 || sinCalcular}
+                    disabled={aprobando || hayEnvio || comprobando || sucio > 0 || sinCalcular}
                     cargando={aprobando}
                   />
                 ) : null}
@@ -1339,7 +1618,7 @@ export default function ConteoScreen() {
                     variante="peligro"
                     alto={altoBoton}
                     onPress={() => { void borrarConteo(conteo.informeId); }}
-                    disabled={borrando || guardando || aprobando}
+                    disabled={borrando || guardando || aprobando || hayEnvio}
                   />
                 ) : null}
                 {!puedeCalcular && !puedeAprobar ? <Text style={styles.nota}>Solo lectura</Text> : null}
@@ -1364,8 +1643,10 @@ export default function ConteoScreen() {
                 puedeEditarProveedor={puedeEditarProveedor}
                 puedeAprobar={puedeAprobar}
                 puedeConfirmar={puedeConfirmar}
-                aprobarBloqueado={sinCalcular}
+                aprobarBloqueado={sinCalcular || sucio > 0}
+                fallosProveedor={fallosProveedor}
                 aprobando={aprobando}
+                enviandoIds={enviandoIds}
                 enTarjetas={isPhone}
                 onCambio={onCambio}
                 onElegir={onElegir}
@@ -1384,12 +1665,128 @@ export default function ConteoScreen() {
           </Text>
         ) : null}
       </ScrollView>
+      <Modal visible={altaAbierta} transparent animationType="fade" onRequestClose={() => { if (!guardandoAlta) setAltaAbierta(false); }}>
+        <View style={styles.altaFondo}>
+          <Pressable
+            style={styles.altaFondoToque}
+            onPress={() => { if (!guardandoAlta) setAltaAbierta(false); }}
+            accessibilityLabel="Cerrar"
+          />
+          <View style={[styles.altaCaja, isPhone && styles.altaCajaMovil]}>
+            <Text style={styles.altaTitulo}>Añadir producto</Text>
+            <Text style={styles.nota}>
+              Elige un artículo de Ágora y escribe el stock real. Un 0 cuenta como falta y, al calcular, pide hasta el stock máximo. El proveedor y la unidad salen de la ficha de este almacén.
+            </Text>
+            {altaProducto ? (
+              <View style={styles.altaElegido}>
+                <Text style={styles.altaElegidoTexto} numberOfLines={2}>{altaProducto.nombre}</Text>
+                <Text style={styles.nota}>{altaProducto.id}</Text>
+                <Pressable onPress={() => setAltaProducto(null)} accessibilityRole="button" accessibilityLabel="Cambiar producto">
+                  <Text style={styles.altaCambiar}>Cambiar</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <TextInput
+                  value={altaBusqueda}
+                  onChangeText={setAltaBusqueda}
+                  placeholder="Buscar por nombre o id"
+                  placeholderTextColor="#94a3b8"
+                  style={[styles.altaInput, { minHeight: altoBoton }]}
+                  autoFocus
+                />
+                {cargandoProductos ? <ActivityIndicator color="#ec4899" /> : null}
+                {yaEnConteo ? <Text style={styles.errorPeq}>Ese producto ya está en el conteo.</Text> : null}
+                <ScrollView style={styles.altaLista} keyboardShouldPersistTaps="handled">
+                  {opcionesAlta.map((op) => (
+                    <Pressable
+                      key={op.id}
+                      style={[styles.altaOpcion, { minHeight: MIN_TOUCH }]}
+                      onPress={() => { setAltaProducto(op); setAltaError(''); }}
+                    >
+                      <Text style={styles.altaOpcionNombre} numberOfLines={1}>{op.nombre}</Text>
+                      <Text style={styles.nota}>{op.id}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+            <Text style={styles.etiqueta}>Stock real</Text>
+            <TextInput
+              value={altaStock}
+              onChangeText={setAltaStock}
+              placeholder="0"
+              placeholderTextColor="#94a3b8"
+              keyboardType="decimal-pad"
+              style={[styles.altaInput, { minHeight: altoBoton }]}
+            />
+            {altaError ? <Text style={styles.error}>{altaError}</Text> : null}
+            <View style={styles.altaAcciones}>
+              <Boton
+                titulo="Cancelar"
+                variante="contorno"
+                alto={altoBoton}
+                onPress={() => setAltaAbierta(false)}
+                disabled={guardandoAlta}
+              />
+              <Boton
+                titulo={guardandoAlta ? 'Guardando…' : 'Añadir'}
+                alto={altoBoton}
+                onPress={() => { void guardarAlta(); }}
+                disabled={!altaProducto || guardandoAlta}
+                cargando={guardandoAlta}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
+      <StockMaximoFlotante
+        visible={stockAbierto}
+        warehouseId={warehouseId}
+        onCerrar={cerrarStock}
+      />
+      {envio ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => cerrarEnvio(false)}>
+          <Pressable style={styles.envioFondo} onPress={() => cerrarEnvio(false)}>
+            <Pressable style={styles.envioCaja} onPress={(e) => e.stopPropagation()}>
+              <Text style={styles.envioTitulo}>{envio.titulo}</Text>
+              <Text style={styles.envioDetalle}>{envio.detalle}</Text>
+              <ScrollView style={styles.envioLista}>
+                {envio.fichas.map((ficha) => (
+                  <View key={ficha.proveedorId} style={[styles.envioFila, isPhone && styles.envioFilaPila]}>
+                    <Text style={styles.envioNombre} numberOfLines={1}>{ficha.nombre}</Text>
+                    <Text style={styles.envioMeta}>
+                      {ficha.lineas} línea{ficha.lineas === 1 ? '' : 's'} · {ficha.dinero}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+              <View style={styles.envioAcciones}>
+                <Pressable
+                  style={styles.envioCancelar}
+                  onPress={() => cerrarEnvio(false)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.envioCancelarTexto}>Cancelar</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.envioAceptar, envio.peligro && styles.envioAceptarPeligro]}
+                  onPress={() => cerrarEnvio(true)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.envioAceptarTexto}>{envio.confirmarLabel}</Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
       {ConfirmarView}
     </View>
   );
 }
 
-type IconoBoton = 'file-upload' | 'download' | 'delete-outline' | 'add';
+type IconoBoton = 'file-upload' | 'download' | 'delete-outline' | 'add' | 'tune';
 
 function Boton({
   titulo,
@@ -1600,4 +1997,92 @@ const styles = StyleSheet.create({
   botonOff: { opacity: 0.45 },
   botonPulsado: { opacity: 0.8 },
   botonTexto: { fontSize: 13, fontWeight: '700' },
+  altaFondo: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.md,
+  },
+  altaFondoToque: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  altaCaja: {
+    width: '100%',
+    maxWidth: 480,
+    maxHeight: '90%',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: SPACING.md,
+    gap: SPACING.sm,
+    zIndex: 1,
+  },
+  altaCajaMovil: { maxWidth: 560 },
+  altaTitulo: { color: TEXTO, fontSize: 18, fontWeight: '700' },
+  altaInput: {
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    fontSize: 14,
+    color: TEXTO,
+    backgroundColor: '#fff',
+  },
+  altaLista: { maxHeight: 220 },
+  altaOpcion: { justifyContent: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  altaOpcionNombre: { color: TEXTO, fontSize: 14, fontWeight: '600' },
+  altaElegido: { gap: 2 },
+  altaElegidoTexto: { color: TEXTO, fontSize: 15, fontWeight: '700' },
+  altaCambiar: { color: ROSA, fontSize: 13, fontWeight: '700', minHeight: MIN_TOUCH, textAlignVertical: 'center' },
+  altaAcciones: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: SPACING.sm },
+  envioFondo: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACING.md,
+  },
+  envioCaja: {
+    width: '100%',
+    maxWidth: 480,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: SPACING.md,
+    gap: SPACING.sm,
+  },
+  envioTitulo: { color: TEXTO, fontSize: 18, fontWeight: '700' },
+  envioDetalle: { color: SECUNDARIO, fontSize: 14 },
+  envioLista: { maxHeight: 240 },
+  envioFila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    minHeight: MIN_TOUCH,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  envioFilaPila: { flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', paddingVertical: 6 },
+  envioNombre: { color: TEXTO, fontSize: 14, fontWeight: '700', flexShrink: 1 },
+  envioMeta: { color: SECUNDARIO, fontSize: 13, flexShrink: 0 },
+  envioAcciones: { flexDirection: 'row', justifyContent: 'flex-end', gap: SPACING.sm, marginTop: SPACING.xs },
+  envioCancelar: {
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  envioCancelarTexto: { color: SECUNDARIO, fontWeight: '700', fontSize: 14 },
+  envioAceptar: {
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: ROSA,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  envioAceptarPeligro: { backgroundColor: '#dc2626' },
+  envioAceptarTexto: { color: '#fff', fontWeight: '700', fontSize: 14 },
 });

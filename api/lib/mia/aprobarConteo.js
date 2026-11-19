@@ -83,23 +83,26 @@ function euros(n) {
 
 function validarLineas(lineas, proveedorId) {
   const supplierId = parseSupplierIdAgora(proveedorId);
-  const candidatas = lineas.filter((ln) => ln.omitida !== true);
+  const candidatas = [];
   const fallos = [];
-  for (const ln of candidatas) {
+  for (const ln of lineas) {
+    if (ln.omitida === true) continue;
+    const qty = Number(ln.cantidadPedida);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
     const motivos = [];
     if (!supplierId) motivos.push('el proveedor no es un proveedor de Ágora');
     const unidadId = Number(ln.purchaseUnitId);
     const unidadNombre = String(ln.unit || ln.purchaseUnitName || '').trim();
     if (!Number.isInteger(unidadId) || unidadId <= 0 || !unidadNombre) motivos.push('no tiene unidad de compra');
-    const qty = Number(ln.cantidadPedida);
-    if (!Number.isFinite(qty) || qty <= 0) motivos.push('la cantidad tiene que ser mayor que 0');
     if (motivos.length) {
       fallos.push({
         productId: ln.productId,
         nombre: ln.nombre || ln.productId,
         error: motivos.join('; '),
       });
+      continue;
     }
+    candidatas.push(ln);
   }
   return { supplierId, candidatas, fallos };
 }

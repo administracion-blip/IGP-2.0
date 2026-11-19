@@ -21,6 +21,7 @@ const {
   MENSAJE_UNIDAD,
   MENSAJE_UNIDAD_LIBRE,
   unidadesAgora,
+  invalidarCacheVistaStock,
 } = await import('../lib/mia/stockMaximo.js');
 const { default: miaRouter } = await import('../routes/mia.js');
 
@@ -53,6 +54,7 @@ after(() => {
 });
 
 function montar() {
+  invalidarCacheVistaStock();
   db = crearDynamoMemoria();
   db.crearTabla(tables.usuarios, { hashKey: 'id_usuario' });
   db.crearTabla(tables.locales, { hashKey: 'id_Locales' });
@@ -157,7 +159,7 @@ test('el desplegable muestra el nombre del formato y el id se conserva', () => {
   assert.deepEqual(sinNombre, [{ id: '87', nombre: '87' }]);
 });
 
-test('la unidad muestra el nombre de la última compra y no toca el formato', async () => {
+test('la unidad guardada no se pisa; si falta, se propone la de la última compra', async () => {
   montar();
   db.crearTabla(tables.comprasProveedor, {
     hashKey: 'PK',
@@ -177,9 +179,26 @@ test('la unidad muestra el nombre de la última compra y no toca el formato', as
     PurchaseUnitName: 'caja de 24 bot',
   });
   const tonica = (await api('GET', '/api/mia/stock-maximo?warehouseId=101&q=501')).body.items[0];
-  assert.equal(tonica.unidadUltima, 'caja de 24 bot');
-  assert.equal(tonica.unidades.find((u) => u.id === '11').nombre, 'caja de 24 bot');
+  assert.equal(tonica.unidadPorDefecto, undefined);
+  assert.equal(tonica.purchaseUnitName, 'Botella');
+  assert.equal(tonica.unidades.find((u) => u.id === '11').nombre, 'Caja');
   assert.equal(tonica.formatoCompra, 6);
+
+  db.sembrar(tables.comprasProveedor, {
+    PK: 'ALB#2',
+    SK: '502',
+    ProductId: '502',
+    AlbaranFecha: '2026-04-01',
+    WarehouseId: '101',
+    Confirmed: true,
+    PurchaseUnitId: '21',
+    PurchaseUnitName: 'Caja de agua',
+  });
+  const agua = (await api('GET', '/api/mia/stock-maximo?warehouseId=101&q=502')).body.items[0];
+  assert.equal(agua.purchaseUnitId, '21');
+  assert.equal(agua.purchaseUnitName, 'Caja de agua');
+  assert.equal(agua.unidadPorDefecto, true);
+  assert.equal(agua.unidadUltima, 'Caja de agua');
 });
 
 test('guarda decimales y la unidad de Ágora; rechaza negativo y texto libre', async () => {

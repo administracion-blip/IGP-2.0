@@ -26,13 +26,14 @@ import {
 } from '../agora/objetivoMensual.js';
 import { listConfigByWarehouse } from './configProducto.js';
 import { guardarCalculoConteo, TIPO_CONTEO } from './conteoStock.js';
-import { redondearCantidadCompra } from './demanda.js';
+import { cantidadEnUnidadCompra } from './demanda.js';
 import { aplicarProveedorYUnidad } from './importarExcel.js';
 import { getInformeMeta, listInformeLineas } from './informes.js';
 import { elegirTramo, listarTramos } from './tramos.js';
 
 export const AVISO_SIN_MAXIMO = 'Sin máximo configurado';
 export const AVISO_SIN_CONTAR = 'Sin contar; no se pide';
+export const AVISO_SIN_UNIDAD = 'Elige la unidad de compra en stock máximo';
 export const MENSAJE_SIN_SEDE = 'No hay locales de sede Grupo Paripe';
 export const MENSAJE_SIN_SELECCION = 'Elige al menos un local de sede Grupo Paripe';
 export const AVISO_IMPORTE_PRUEBA = 'Importe de prueba; no sustituye a la previsión del rango';
@@ -210,6 +211,8 @@ function formatoDe(config) {
 
 /**
  * Máximo final y cantidad de una línea. Sin máximo no pide.
+ * El máximo está en unidad de compra. El stock del conteo, en unidades de inventario.
+ * El formato dice cuántas de esas unidades entran en una unidad de compra.
  * @param {object} linea
  * @param {object|undefined} config
  * @param {number} multiplicador
@@ -244,13 +247,25 @@ export function calcularLineaStock(linea, config, multiplicador) {
   if (linea?.cantidadManual === true && Number.isFinite(Number(linea.cantidadPedida))) {
     return { ...base, maximo, maximoFinal, cantidadPedida: Number(linea.cantidadPedida) };
   }
-  const falta = Math.max(0, maximoFinal - Number(linea.stockReal));
   return {
     ...base,
     maximo,
     maximoFinal,
-    cantidadPedida: redondearCantidadCompra(falta, formatoCompra),
+    cantidadPedida: cantidadEnUnidadCompra(maximoFinal, Number(linea.stockReal), formatoCompra),
   };
+}
+
+/**
+ * Si el formato convierte a cajas y la unidad resuelta es la de venta,
+ * no se pide: esas cajas llegarían a Ágora como latas.
+ * La unidad de la ficha o la de la última compra sí valen.
+ */
+export function cerrarPedidoSinUnidadCompra(linea) {
+  const formato = Number(linea?.formatoCompra);
+  if (!Number.isFinite(formato) || formato <= 1) return linea;
+  const origen = linea?.unidadOrigen;
+  if (origen === 'ficha' || origen === 'ultima' || origen === 'manual') return linea;
+  return { ...linea, cantidadPedida: 0, cantidadManual: false, aviso: AVISO_SIN_UNIDAD };
 }
 
 function vistaLinea(ln) {
@@ -297,7 +312,7 @@ async function prepararCalculo(informeId, { previsionImporte, localIds, semanasD
   const porProducto = new Map(configs.map((c) => [String(c.ProductId), c]));
   const originales = await listInformeLineas(id);
   const calculadas = originales.map((ln) => calcularLineaStock(ln, porProducto.get(String(ln.productId)), tramo.multiplicador));
-  const lineas = await aplicarProveedorYUnidad(calculadas, warehouseId);
+  const lineas = (await aplicarProveedorYUnidad(calculadas, warehouseId)).map(cerrarPedidoSinUnidadCompra);
   const lineasSinMaximo = lineas.filter((ln) => ln.sinMaximo).length;
   const aviso = [prevision.aviso, lineasSinMaximo ? `${lineasSinMaximo} producto(s) sin máximo configurado` : '']
     .filter(Boolean)

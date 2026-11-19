@@ -32,6 +32,7 @@ const {
   MENSAJE_LINEAS,
   MENSAJE_RECIENTE,
   MENSAJE_SIN_CALCULAR,
+  MENSAJE_SIN_LINEAS,
   aprobarPedidoProveedor,
   comprobarPedidoProveedor,
   elegirImpuestoCompra,
@@ -213,7 +214,9 @@ test('una línea sin unidad o sin cantidad no envía y Ágora caído devuelve el
   await assert.rejects(
     () => aprobarPedidoProveedor('c-qty', '42', { importar, cargarMaestros: maestros() }),
     (err) => {
-      assert.match(err.lineas[0].error, /cantidad/);
+      assert.equal(err.status, 400);
+      assert.equal(err.message, MENSAJE_SIN_LINEAS);
+      assert.equal(err.lineas, undefined);
       return true;
     },
   );
@@ -258,6 +261,26 @@ test('una línea sin unidad o sin cantidad no envía y Ágora caído devuelve el
   assert.equal(atascado.estado, 'generado');
   assert.equal(atascado.number ?? null, null);
   assert.equal(atascado.enviandoDesde ?? null, null);
+});
+
+test('las líneas con pedir a 0 no se envían y no frenan al resto del proveedor', async () => {
+  montar();
+  await conteoBase([
+    LINEA_OK,
+    { ...LINEA_OK, productId: '502', nombre: 'Agua', cantidadPedida: 0, purchaseUnitId: '', unit: '' },
+  ]);
+  let lineas = null;
+  const resultado = await aprobarPedidoProveedor('c1', '42', {
+    importar: async (payload) => {
+      lineas = payload.Lines;
+      return { status: 200 };
+    },
+    cargarMaestros: maestros(),
+  });
+  assert.equal(resultado.lineas, 1);
+  assert.equal(lineas.length, 1);
+  assert.equal(lineas[0].ProductId, 501);
+  assert.equal(hijo().estado, 'pedido');
 });
 
 test('Confirmed pasa el hijo a Confirmado y sin permiso la ruta no envía', async () => {
