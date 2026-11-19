@@ -21,6 +21,7 @@ import { SelectorDesplegable } from '../../components/SelectorDesplegable';
 import { useAuth } from '../../contexts/AuthContext';
 import { puedeVerArqueoCaja } from '../../lib/permisosModulos';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { MIN_TOUCH } from '../../constants/layout';
 import {
   colors,
   fontFamily,
@@ -280,7 +281,8 @@ export default function ArqueoCajaScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ workplaceId?: string; posId?: string; posName?: string; businessDay?: string }>();
   const { hasPermiso, user, localPermitido } = useAuth();
-  const { shouldStackToolbar, width: windowWidth, height: windowHeight } = useBreakpoint();
+  const { shouldStackToolbar, shouldStackPanels, isPhone, width: windowWidth, height: windowHeight } = useBreakpoint();
+  const conteoEnColumna = isPhone || shouldStackPanels;
 
   const [locales, setLocales] = useState<LocalItem[]>([]);
   const [saleCenters, setSaleCenters] = useState<{ Id?: number; Nombre?: string; Local?: string; Activo?: boolean }[]>([]);
@@ -997,19 +999,30 @@ export default function ArqueoCajaScreen() {
         </View>
 
         <Modal visible={conteoEfectivoOpen} transparent animationType="fade" onRequestClose={() => setConteoEfectivoOpen(false)}>
-          <Pressable style={styles.modalBackdropConteo} onPress={() => setConteoEfectivoOpen(false)}>
-            <Pressable style={[styles.modalSheet, styles.modalSheetConteo]} onPress={(e) => e.stopPropagation()}>
+          <Pressable
+            style={[styles.modalBackdropConteo, conteoEnColumna && styles.modalBackdropConteoPantalla, isPhone && styles.modalBackdropConteoTelefono]}
+            onPress={() => setConteoEfectivoOpen(false)}
+          >
+            <Pressable
+              style={[
+                styles.modalSheet,
+                styles.modalSheetConteo,
+                conteoEnColumna && styles.modalSheetConteoPantalla,
+                isPhone && styles.modalSheetConteoTelefono,
+              ]}
+              onPress={(e) => e.stopPropagation()}
+            >
               <Text style={styles.modalTitle}>Conteo de efectivo</Text>
               <Text style={styles.conteoIntro}>
                 Indica cuántas piezas de cada denominación. El total se aplicará al campo «Efectivo real».
               </Text>
               <ScrollView
-                style={styles.conteoScroll}
+                style={conteoEnColumna ? styles.conteoScrollPantalla : styles.conteoScroll}
                 contentContainerStyle={styles.conteoScrollContent}
                 keyboardShouldPersistTaps="handled"
                 nestedScrollEnabled
               >
-                <View style={styles.conteoTwoCols}>
+                <View style={[styles.conteoTwoCols, conteoEnColumna && styles.conteoTwoColsPila]}>
                   <View style={styles.conteoCol}>
                     <View style={[styles.conteoColHeader, styles.conteoColHeaderBilletes]}>
                       <View style={styles.conteoColIconCircle}>
@@ -1029,7 +1042,7 @@ export default function ArqueoCajaScreen() {
                           <Text style={styles.conteoDenomLabel} numberOfLines={1}>
                             {den.label}
                           </Text>
-                          <View style={styles.conteoQtySubGroup}>
+                          <View style={[styles.conteoQtySubGroup, conteoEnColumna && styles.conteoQtySubGroupPila]}>
                             <TextInput
                               style={styles.conteoQtyInput}
                               value={raw}
@@ -1072,7 +1085,7 @@ export default function ArqueoCajaScreen() {
                           <Text style={styles.conteoDenomLabel} numberOfLines={1}>
                             {den.label}
                           </Text>
-                          <View style={styles.conteoQtySubGroup}>
+                          <View style={[styles.conteoQtySubGroup, conteoEnColumna && styles.conteoQtySubGroupPila]}>
                             <TextInput
                               style={styles.conteoQtyInput}
                               value={raw}
@@ -1104,13 +1117,13 @@ export default function ArqueoCajaScreen() {
               </View>
               <View style={styles.conteoActions}>
                 <TouchableOpacity style={styles.conteoBtnSecondary} onPress={limpiarConteoEfectivo}>
-                  <Text style={styles.conteoBtnSecondaryText}>Poner a cero</Text>
+                  <Text style={styles.conteoBtnSecondaryText} numberOfLines={1}>Poner a cero</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.conteoBtnSecondary} onPress={() => setConteoEfectivoOpen(false)}>
-                  <Text style={styles.conteoBtnSecondaryText}>Cancelar</Text>
+                  <Text style={styles.conteoBtnSecondaryText} numberOfLines={1}>Cancelar</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.conteoBtnPrimary} onPress={aplicarConteoEfectivo}>
-                  <Text style={styles.conteoBtnPrimaryText}>Aplicar</Text>
+                  <Text style={styles.conteoBtnPrimaryText} numberOfLines={1}>Aplicar</Text>
                 </TouchableOpacity>
               </View>
             </Pressable>
@@ -2124,8 +2137,13 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web' ? { zIndex: 9999 } as object : {}),
   },
   modalSheetConteo: { maxWidth: 640, paddingHorizontal: 20, paddingVertical: 18 },
+  modalBackdropConteoPantalla: { paddingHorizontal: 12, paddingVertical: 16 },
+  modalBackdropConteoTelefono: { paddingHorizontal: 0, paddingVertical: 0 },
+  modalSheetConteoPantalla: { maxWidth: '100%', width: '100%', maxHeight: '94%', height: '94%' },
+  modalSheetConteoTelefono: { maxHeight: '100%', height: '100%', borderRadius: 0 },
   conteoIntro: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textMuted, marginBottom: 10, lineHeight: 18 },
-  conteoScroll: { maxHeight: 320 },
+  conteoScroll: { maxHeight: 420 },
+  conteoScrollPantalla: { flex: 1, minHeight: 0 },
   /** Aire entre el contenido y la barra de scroll (columna monedas / borde derecho). */
   conteoScrollContent: { paddingRight: 14 },
   /** Cantidad + subtotal juntos, sin hueco flexible entre medias. */
@@ -2135,10 +2153,14 @@ const styles = StyleSheet.create({
     gap: 6,
     flexShrink: 0,
   },
+  conteoQtySubGroupPila: { marginLeft: 'auto' },
   conteoTwoCols: {
     flexDirection: 'row',
     gap: 18,
     alignItems: 'flex-start',
+  },
+  conteoTwoColsPila: {
+    flexDirection: 'column',
   },
   conteoCol: {
     flex: 1,
@@ -2183,22 +2205,23 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   conteoQtyInput: {
-    width: 48,
+    width: 64,
+    minHeight: MIN_TOUCH,
     borderWidth: 1,
     borderColor: colors.borderStrong,
     borderRadius: radius.sm,
     paddingHorizontal: 4,
-    paddingVertical: 5,
-    fontFamily: fontFamily.regular, fontSize: fontSizes[13],
+    paddingVertical: 8,
+    fontFamily: fontFamily.regular, fontSize: fontSizes[16],
     color: colors.textPrimary,
     backgroundColor: colors.surface,
     textAlign: 'center',
   },
   conteoSub: {
-    width: 76,
+    width: 96,
     flexShrink: 0,
     fontVariant: ['tabular-nums'],
-    fontFamily: fontFamily.regular, fontSize: fontSizes.badge,
+    fontFamily: fontFamily.regular, fontSize: fontSizes[13],
     color: colors.textMuted,
     textAlign: 'right',
   },
@@ -2215,27 +2238,36 @@ const styles = StyleSheet.create({
   conteoTotalVal: { fontVariant: ['tabular-nums'], fontSize: fontSizes[16], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.accent },
   conteoActions: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: SPACING.sm,
     marginTop: 14,
-    justifyContent: 'flex-end',
+    alignItems: 'stretch',
   },
   conteoBtnSecondary: {
+    flex: 1,
+    minWidth: 0,
     paddingVertical: 10,
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: 6,
     borderRadius: RADIO_MEDIO,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bg,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  conteoBtnSecondaryText: { fontSize: fontSizes[13], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textMuted },
+  conteoBtnSecondaryText: { fontSize: fontSizes[13], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textMuted, textAlign: 'center' },
   conteoBtnPrimary: {
+    flex: 1,
+    minWidth: 0,
     paddingVertical: 10,
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: 6,
     borderRadius: RADIO_MEDIO,
     backgroundColor: colors.accent,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  conteoBtnPrimaryText: { fontSize: fontSizes[14], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.surface },
+  conteoBtnPrimaryText: { fontSize: fontSizes[14], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.surface, textAlign: 'center' },
   movNota: { fontFamily: fontFamily.regular, fontSize: typography.etiqueta.fontSize, color: colors.textMuted, fontStyle: 'italic', marginTop: 6 },
   tpvEstadoRow: {
     flexDirection: 'row',
