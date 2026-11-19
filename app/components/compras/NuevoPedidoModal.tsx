@@ -25,7 +25,7 @@ import { SelectorDesplegable } from '../SelectorDesplegable';
 import { useAuth } from '../../contexts/AuthContext';
 import { useProductosCache } from '../../contexts/ProductosCache';
 import { BadgeFormato, useMapaFormatosBase } from './BadgeFormato';
-import { EtiquetaZona, ordenarLineasPorZona, useMapaZonas } from './EtiquetaZona';
+import { EtiquetaZona, useMapaZonas } from './EtiquetaZona';
 import { apiFetch } from '../../utils/api';
 import { valorEnLocal } from '../../utils/valorEnLocal';
 import { formatMoneda } from '../../utils/formatMoneda';
@@ -89,7 +89,14 @@ export default function NuevoPedidoModal({ visible, onClose, onCreado }: Props) 
 
   const [pedidoCreado, setPedidoCreado] = useState<Registro | null>(null);
   const [lineas, setLineas] = useState<Registro[]>([]);
-  const lineasPorZona = useMemo(() => ordenarLineasPorZona(lineas, zonas), [lineas, zonas]);
+  // Lo último añadido queda arriba. El orden de recogida por zona no aplica en este panel.
+  const lineasRecientes = useMemo(() => {
+    const indice = (linea: Registro) => {
+      const n = Number(linea.LineaIndex);
+      return Number.isFinite(n) ? n : -1;
+    };
+    return [...lineas].sort((a, b) => indice(b) - indice(a));
+  }, [lineas]);
   const [loadingLineas, setLoadingLineas] = useState(false);
   const [eligiendoProductos, setEligiendoProductos] = useState(false);
   const [busquedaProducto, setBusquedaProducto] = useState('');
@@ -417,8 +424,8 @@ export default function NuevoPedidoModal({ visible, onClose, onCreado }: Props) 
           if (!res.ok || data.error) throw new Error(data.error || 'Error al añadir el producto');
           const linea = (data.linea ?? {}) as Registro;
           lineasRef.current = [
-            ...lineasRef.current.filter((l) => String(valorEnLocal(l, 'ProductId') ?? '').trim() !== productId),
             linea,
+            ...lineasRef.current.filter((l) => String(valorEnLocal(l, 'ProductId') ?? '').trim() !== productId),
           ];
         } else if (cant > 0 && existente && Number(existente.Cantidad ?? 0) !== cant) {
           const lineaIndex = String(existente.LineaIndex ?? '').trim();
@@ -781,7 +788,7 @@ export default function NuevoPedidoModal({ visible, onClose, onCreado }: Props) 
         <Text style={styles.lineasVacio}>Aún no hay productos en este pedido.</Text>
       ) : (
         <ScrollView style={styles.lineasScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator>
-          {lineasPorZona.map((l) => {
+          {lineasRecientes.map((l) => {
             const key = String(l.LineaIndex ?? '');
             const borrando = borrandoLinea === key;
             const cant = cantidadesLinea[key] ?? String(l.Cantidad ?? 0);
