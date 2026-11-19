@@ -11,6 +11,7 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useHubNavGrid } from '../hooks/useHubNavGrid';
+import { useBreakpoint } from '../hooks/useBreakpoint';
 import { MIN_TOUCH } from '../constants/layout';
 import { tasksUi } from '../constants/tasksUiTokens';
 import { apiFetch } from '../utils/api';
@@ -56,6 +57,7 @@ export function ObjetivoMensualCard({
   onLocalesLoaded,
 }: Props) {
   const { compact } = useHubNavGrid();
+  const { isPhone } = useBreakpoint();
   const [data, setData] = useState<ObjetivoMensualCardData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -99,7 +101,7 @@ export function ObjetivoMensualCard({
 
   if (loading) {
     return (
-      <View style={[styles.card, compact && styles.cardCompact, { width }, style]}>
+      <View style={[styles.card, isPhone && styles.cardTelefono, compact && styles.cardCompact, { width }, style]}>
         <View style={[styles.iconWrap, compact && styles.iconWrapCompact, { backgroundColor: tasksUi.color.acentoSuave }]}>
           <ActivityIndicator size="small" color={tasksUi.color.acento} />
         </View>
@@ -124,8 +126,8 @@ export function ObjetivoMensualCard({
   const barColor = tienePct ? colorConsecucion(pct) : '#cbd5e1';
   const accent = accentForPct(pct, loc.sinDatos);
 
-  const prev = () => onLocalIndexChange(idx <= 0 ? locales.length - 1 : idx - 1);
-  const next = () => onLocalIndexChange(idx >= locales.length - 1 ? 0 : idx + 1);
+  const irPrev = () => onLocalIndexChange(idx <= 0 ? locales.length - 1 : idx - 1);
+  const irNext = () => onLocalIndexChange(idx >= locales.length - 1 ? 0 : idx + 1);
 
   const objetivoHoy = loc.objetivoHoy ?? null;
   const extraPorDia = loc.extraPorDia ?? 0;
@@ -133,94 +135,121 @@ export function ObjetivoMensualCard({
   const alDia = extraPorDia <= 0;
   const mostrarLineaInfo = objetivoHoy != null || diasRestantes > 0;
 
+  const flecha = (lado: 'prev' | 'next') =>
+    multi ? (
+      <TouchableOpacity
+        style={[styles.navBtn, isPhone && styles.navBtnTelefono, compact && styles.navBtnCompact]}
+        onPress={lado === 'prev' ? irPrev : irNext}
+        accessibilityLabel={lado === 'prev' ? 'Local anterior' : 'Local siguiente'}
+        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+      >
+        <MaterialIcons
+          name={lado === 'prev' ? 'chevron-left' : 'chevron-right'}
+          size={compact ? 22 : 24}
+          color="#64748b"
+        />
+      </TouchableOpacity>
+    ) : null;
+
+  const icono = (
+    <View style={[styles.iconWrap, compact && styles.iconWrapCompact, { backgroundColor: accent.bg }]}>
+      <MaterialIcons name="flag" size={compact ? 22 : 26} color={accent.fg} />
+    </View>
+  );
+
+  const titulo = (
+    <View style={[styles.titleRow, isPhone && styles.titleRowTelefono]}>
+      <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>
+        {loc.nombre}
+      </Text>
+      {multi ? (
+        <View style={styles.posBadge}>
+          <Text style={styles.posBadgeText}>
+            {idx + 1}/{locales.length}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const periodo = (
+    <Text style={[styles.desc, compact && styles.descCompact]} numberOfLines={1}>
+      {labelPeriodoMensual(data.mes)}
+    </Text>
+  );
+
+  const progreso = (
+    <View style={styles.progressRow}>
+      <View style={styles.trackWrap}>
+        <View style={styles.track}>
+          <View style={[styles.mark100, { left: `${(100 / 120) * 100}%` }]} />
+          <View style={[styles.fill, { width: `${barWidth}%`, backgroundColor: barColor }]} />
+        </View>
+      </View>
+      <Text
+        style={[styles.pctText, compact && styles.pctTextCompact, tienePct && { color: barColor }]}
+        accessibilityLabel={tienePct ? `Consecución ${formatPctConsecucion(pct)}` : 'Sin datos de consecución'}
+      >
+        {tienePct ? formatPctConsecucion(pct) : 'Sin datos'}
+      </Text>
+    </View>
+  );
+
+  const info = mostrarLineaInfo ? (
+    <View style={styles.infoRow}>
+      {objetivoHoy != null ? (
+        <Text style={styles.infoObjetivo} numberOfLines={1}>
+          Objetivo hoy{' '}
+          <Text style={styles.infoObjetivoValor}>{formatMoneda(objetivoHoy)}</Text>
+        </Text>
+      ) : null}
+
+      {!alDia ? (
+        <View style={styles.chipDesvio}>
+          <Text style={styles.chipDesvioText}>+{formatMoneda(extraPorDia)}/día</Text>
+        </View>
+      ) : tienePct ? (
+        <View style={styles.chipAlDia}>
+          <MaterialIcons name="check" size={12} color="#059669" />
+          <Text style={styles.chipAlDiaText}>Al día</Text>
+        </View>
+      ) : null}
+
+      {diasRestantes > 0 ? (
+        <Text style={styles.infoDias} numberOfLines={1}>
+          {diasRestantes} {diasRestantes === 1 ? 'día rest.' : 'días rest.'}
+        </Text>
+      ) : null}
+    </View>
+  ) : null;
+
+  if (isPhone) {
+    return (
+      <View style={[styles.card, styles.cardTelefono, { width }, style]}>
+        <View style={styles.telefonoCabeza}>
+          {flecha('prev')}
+          {icono}
+          {titulo}
+          {flecha('next')}
+        </View>
+        {periodo}
+        {progreso}
+        {info}
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.card, compact && styles.cardCompact, { width }, style]}>
-      {multi ? (
-        <TouchableOpacity
-          style={[styles.navBtn, compact && styles.navBtnCompact]}
-          onPress={prev}
-          accessibilityLabel="Local anterior"
-          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-        >
-          <MaterialIcons name="chevron-left" size={compact ? 22 : 24} color="#64748b" />
-        </TouchableOpacity>
-      ) : null}
-
-      <View style={[styles.iconWrap, compact && styles.iconWrapCompact, { backgroundColor: accent.bg }]}>
-        <MaterialIcons name="flag" size={compact ? 22 : 26} color={accent.fg} />
-      </View>
-
+      {flecha('prev')}
+      {icono}
       <View style={styles.body}>
-        <View style={styles.titleRow}>
-          <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>
-            {loc.nombre}
-          </Text>
-          {multi ? (
-            <View style={styles.posBadge}>
-              <Text style={styles.posBadgeText}>
-                {idx + 1}/{locales.length}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-        <Text style={[styles.desc, compact && styles.descCompact]} numberOfLines={1}>
-          {labelPeriodoMensual(data.mes)}
-        </Text>
-
-        <View style={styles.progressRow}>
-          <View style={styles.trackWrap}>
-            <View style={styles.track}>
-              <View style={[styles.mark100, { left: `${(100 / 120) * 100}%` }]} />
-              <View style={[styles.fill, { width: `${barWidth}%`, backgroundColor: barColor }]} />
-            </View>
-          </View>
-          <Text
-            style={[styles.pctText, compact && styles.pctTextCompact, tienePct && { color: barColor }]}
-            accessibilityLabel={tienePct ? `Consecución ${formatPctConsecucion(pct)}` : 'Sin datos de consecución'}
-          >
-            {tienePct ? formatPctConsecucion(pct) : 'Sin datos'}
-          </Text>
-        </View>
-
-        {mostrarLineaInfo ? (
-          <View style={styles.infoRow}>
-            {objetivoHoy != null ? (
-              <Text style={styles.infoObjetivo} numberOfLines={1}>
-                Objetivo hoy{' '}
-                <Text style={styles.infoObjetivoValor}>{formatMoneda(objetivoHoy)}</Text>
-              </Text>
-            ) : null}
-
-            {!alDia ? (
-              <View style={styles.chipDesvio}>
-                <Text style={styles.chipDesvioText}>+{formatMoneda(extraPorDia)}/día</Text>
-              </View>
-            ) : tienePct ? (
-              <View style={styles.chipAlDia}>
-                <MaterialIcons name="check" size={12} color="#059669" />
-                <Text style={styles.chipAlDiaText}>Al día</Text>
-              </View>
-            ) : null}
-
-            {diasRestantes > 0 ? (
-              <Text style={styles.infoDias} numberOfLines={1}>
-                {diasRestantes} {diasRestantes === 1 ? 'día rest.' : 'días rest.'}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
+        {titulo}
+        {periodo}
+        {progreso}
+        {info}
       </View>
-
-      {multi ? (
-        <TouchableOpacity
-          style={[styles.navBtn, compact && styles.navBtnCompact]}
-          onPress={next}
-          accessibilityLabel="Local siguiente"
-          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-        >
-          <MaterialIcons name="chevron-right" size={compact ? 22 : 24} color="#64748b" />
-        </TouchableOpacity>
-      ) : null}
+      {flecha('next')}
     </View>
   );
 }
@@ -244,6 +273,16 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: tasksUi.radius.contenedor,
   },
+  cardTelefono: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 10,
+  },
+  telefonoCabeza: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   navBtn: {
     width: 32,
     height: 32,
@@ -258,6 +297,14 @@ const styles = StyleSheet.create({
   navBtnCompact: {
     width: 28,
     height: 28,
+  },
+  navBtnTelefono: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+  },
+  titleRowTelefono: {
+    flex: 1,
+    minWidth: 0,
   },
   iconWrap: {
     width: 48,
