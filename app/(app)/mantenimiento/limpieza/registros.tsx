@@ -24,6 +24,7 @@ import {
 import { useLocalesPermitidos, valorEnLocal } from '../../../contexts/LocalesContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { BREAKPOINTS, MIN_TOUCH } from '../../../constants/layout';
 import { SelectorDesplegable } from '../../../components/SelectorDesplegable';
 import { InputFecha } from '../../../components/InputFecha';
 import { estiloCampoFechaCompacto } from '../../../components/RangoFechas';
@@ -105,7 +106,10 @@ export default function RegistrosLimpiezaScreen() {
   const router = useRouter();
   const { locales, loading: loadingLocales } = useLocalesPermitidos();
   const { hasPermiso } = useAuth();
-  const { isPhone } = useBreakpoint();
+  const { width, height, isPhone, isTablet, isPortrait, isCompact } = useBreakpoint();
+  /** Un móvil en horizontal supera 768 px de ancho. El lado corto sigue siendo de teléfono. */
+  const esTelefono = isPhone || Math.min(width, height) < BREAKPOINTS.phone;
+  const dosColumnas = !esTelefono && !(isTablet && isPortrait);
   const puedeCompletar = hasPermiso('limpieza.completar');
   const puedeBorrar = hasPermiso('limpieza.borrar');
 
@@ -378,7 +382,7 @@ export default function RegistrosLimpiezaScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+        <TouchableOpacity onPress={() => router.back()} style={[styles.backBtn, isCompact && styles.backBtnTouch]} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <MaterialIcons name="arrow-back" size={22} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.title}>Checklist de limpieza</Text>
@@ -388,9 +392,9 @@ export default function RegistrosLimpiezaScreen() {
         <View style={styles.center}><ActivityIndicator size="small" color={colors.accent} /></View>
       ) : (
         <>
-          <View style={[styles.filtros, isPhone && styles.filtrosStacked]}>
+          <View style={[styles.filtros, esTelefono && styles.filtrosStacked]}>
             <SelectorDesplegable
-              style={isPhone ? undefined : { flex: 1 }}
+              style={esTelefono ? undefined : { flex: 1 }}
               placeholder="Local"
               icono="store"
               tituloLista="Local"
@@ -398,22 +402,22 @@ export default function RegistrosLimpiezaScreen() {
               opciones={localesOpciones}
               onSeleccionar={(id) => { salirMultiSelect(); setLocalId(id); }}
             />
-            <View style={styles.modoToggle}>
+            <View style={[styles.modoToggle, esTelefono && styles.modoToggleFull]}>
               <TouchableOpacity
-                style={[styles.modoBtn, modoVista === 'agenda' && styles.modoBtnActive]}
+                style={[styles.modoBtn, esTelefono && styles.modoBtnGrow, isCompact && styles.modoBtnTouch, modoVista === 'agenda' && styles.modoBtnActive]}
                 onPress={() => { salirMultiSelect(); setModoVista('agenda'); }}
               >
                 <Text style={[styles.modoBtnText, modoVista === 'agenda' && styles.modoBtnTextActive]}>Agenda</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modoBtn, modoVista === 'dia' && styles.modoBtnActive]}
+                style={[styles.modoBtn, esTelefono && styles.modoBtnGrow, isCompact && styles.modoBtnTouch, modoVista === 'dia' && styles.modoBtnActive]}
                 onPress={() => { salirMultiSelect(); setModoVista('dia'); }}
               >
                 <Text style={[styles.modoBtnText, modoVista === 'dia' && styles.modoBtnTextActive]}>Por día</Text>
               </TouchableOpacity>
             </View>
             {modoVista === 'dia' ? (
-              <View style={isPhone ? undefined : styles.fechaWrap}>
+              <View style={esTelefono ? undefined : styles.fechaWrap}>
                 <InputFecha compact valueIso={fecha} onChangeIso={(f) => { salirMultiSelect(); setFecha(f); }} style={estiloCampoFechaCompacto} />
               </View>
             ) : null}
@@ -436,10 +440,10 @@ export default function RegistrosLimpiezaScreen() {
           ) : (
           <>
           {puedeBorrar && registros.length > 0 && !loading ? (
-            <View style={styles.toolbar}>
+            <View style={[styles.toolbar, esTelefono && multiSelectMode && styles.toolbarIgual]}>
               {multiSelectMode ? (
                 <>
-                  <TouchableOpacity style={styles.toolbarBtn} onPress={toggleSeleccionTodas} activeOpacity={0.7}>
+                  <TouchableOpacity style={[styles.toolbarBtn, esTelefono && styles.toolbarBtnIgual, isCompact && styles.toolbarBtnTouch]} onPress={toggleSeleccionTodas} activeOpacity={0.7}>
                     <MaterialIcons
                       name={selectedKeys.size === registros.length && registros.length > 0 ? 'check-box' : 'check-box-outline-blank'}
                       size={20}
@@ -447,12 +451,12 @@ export default function RegistrosLimpiezaScreen() {
                     />
                     <Text style={styles.toolbarBtnText}>Todas</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.toolbarBtn} onPress={salirMultiSelect} activeOpacity={0.7}>
+                  <TouchableOpacity style={[styles.toolbarBtn, esTelefono && styles.toolbarBtnIgual, isCompact && styles.toolbarBtnTouch]} onPress={salirMultiSelect} activeOpacity={0.7}>
                     <MaterialIcons name="close" size={18} color={colors.textMuted} />
                     <Text style={styles.toolbarBtnText}>Cancelar</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={[styles.deleteBtn, (selectedKeys.size === 0 || borrando) && styles.deleteBtnDisabled]}
+                    style={[styles.deleteBtn, esTelefono && styles.deleteBtnIgual, isCompact && styles.toolbarBtnTouch, (selectedKeys.size === 0 || borrando) && styles.deleteBtnDisabled]}
                     onPress={abrirModalBorrar}
                     disabled={selectedKeys.size === 0 || borrando}
                     activeOpacity={0.7}
@@ -464,7 +468,7 @@ export default function RegistrosLimpiezaScreen() {
                   </TouchableOpacity>
                 </>
               ) : (
-                <TouchableOpacity style={styles.toolbarBtn} onPress={() => setMultiSelectMode(true)} activeOpacity={0.7}>
+                <TouchableOpacity style={[styles.toolbarBtn, isCompact && styles.toolbarBtnTouch]} onPress={() => setMultiSelectMode(true)} activeOpacity={0.7}>
                   <MaterialIcons name="checklist" size={18} color={colors.accent} />
                   <Text style={[styles.toolbarBtnText, { color: colors.accent }]}>Seleccionar</Text>
                 </TouchableOpacity>
@@ -477,9 +481,9 @@ export default function RegistrosLimpiezaScreen() {
           {loading ? (
             <View style={styles.center}><ActivityIndicator size="large" color={colors.accent} /></View>
           ) : (
-            <ScrollView contentContainerStyle={styles.list}>
+            <ScrollView contentContainerStyle={dosColumnas ? styles.listDos : styles.list}>
               {registros.length > 0 ? (
-                <Text style={styles.resumen}>{pendientes} pendiente{pendientes !== 1 ? 's' : ''} · {registros.length} en total</Text>
+                <Text style={[styles.resumen, dosColumnas && styles.resumenFull]}>{pendientes} pendiente{pendientes !== 1 ? 's' : ''} · {registros.length} en total</Text>
               ) : null}
               {registros.length === 0 ? (
                 <Text style={styles.vacio}>No hay limpiezas para esta fecha. Genera los registros desde Programación.</Text>
@@ -492,7 +496,7 @@ export default function RegistrosLimpiezaScreen() {
                 return (
                   <TouchableOpacity
                     key={r.id_registro}
-                    style={[styles.card, isSelected && styles.cardSelected]}
+                    style={[styles.card, dosColumnas && styles.cardHalf, isSelected && styles.cardSelected]}
                     onPress={() => pulsarRegistro(r)}
                     onLongPress={() => activarMultiSelect(r)}
                     activeOpacity={0.8}
@@ -505,7 +509,7 @@ export default function RegistrosLimpiezaScreen() {
                         style={{ marginRight: 4 }}
                       />
                     ) : null}
-                    <View style={{ flex: 1 }}>
+                    <View style={styles.cardCuerpo}>
                       <Text style={styles.cardTitle}>
                         {r.objeto_nombre ?? tipo?.nombre ?? r.tipo_objeto_id}
                         {r.tarea_nombre ? ` — ${r.tarea_nombre}` : ''}
@@ -514,13 +518,20 @@ export default function RegistrosLimpiezaScreen() {
                         {r.ubicacion ? `${r.ubicacion} · ` : ''}
                         {arrastrada ? `Programada ${fechaCorta(r.fecha_programada)}` : (r.realizado_por_nombre ? `Por ${r.realizado_por_nombre}` : 'Sin realizar')}
                       </Text>
+                      {esTelefono ? (
+                        <View style={[styles.badge, styles.badgeBajo, { backgroundColor: est.bg }]}>
+                          <Text style={[styles.badgeText, { color: est.color }]}>{est.label}</Text>
+                        </View>
+                      ) : null}
                     </View>
                     {tipo?.requiere_vaciado_previo ? (
                       <MaterialIcons name="ac-unit" size={18} color={colors.accentPressed} style={{ marginRight: 6 }} />
                     ) : null}
-                    <View style={[styles.badge, { backgroundColor: est.bg }]}>
-                      <Text style={[styles.badgeText, { color: est.color }]}>{est.label}</Text>
-                    </View>
+                    {!esTelefono ? (
+                      <View style={[styles.badge, { backgroundColor: est.bg }]}>
+                        <Text style={[styles.badgeText, { color: est.color }]}>{est.label}</Text>
+                      </View>
+                    ) : null}
                     {!multiSelectMode ? (
                       <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
                     ) : null}
@@ -536,8 +547,8 @@ export default function RegistrosLimpiezaScreen() {
 
       {/* Detalle / completar */}
       <Modal visible={!!selected} transparent animationType="slide" onRequestClose={cerrarDetalle}>
-        <View style={[styles.overlay, !isPhone && styles.overlayCentered]}>
-          <View style={[styles.modalCard, !isPhone && styles.modalCardCentered]}>
+        <View style={[styles.overlay, !esTelefono && styles.overlayCentered]}>
+          <View style={[styles.modalCard, !esTelefono && styles.modalCardCentered]}>
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalTitle} numberOfLines={1}>
@@ -676,22 +687,30 @@ const RADIO_MEDIO = 8;
 const RADIO_TARJETA = 14;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 10 },
+  container: { flex: 1, padding: 10, backgroundColor: colors.bg },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: SPACING.md },
   backBtn: { padding: SPACING.xs },
+  backBtnTouch: { width: MIN_TOUCH, height: MIN_TOUCH, padding: 0, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, fontSize: fontSizes[18], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.textPrimary },
   filtros: { flexDirection: 'row', gap: SPACING.sm, marginBottom: SPACING.md, alignItems: 'center', flexWrap: 'wrap' },
   filtrosStacked: { flexDirection: 'column', alignItems: 'stretch', gap: SPACING.sm },
   modoToggle: { flexDirection: 'row', borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden' },
+  modoToggleFull: { alignSelf: 'stretch' },
   modoBtn: { paddingVertical: SPACING.sm, paddingHorizontal: SPACING.md, backgroundColor: colors.bg },
+  modoBtnGrow: { flex: 1, alignItems: 'center' },
+  modoBtnTouch: { minHeight: MIN_TOUCH, justifyContent: 'center' },
   modoBtnActive: { backgroundColor: colors.accentMuted },
   modoBtnText: { fontSize: fontSizes[13], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textMuted },
   modoBtnTextActive: { color: statusColors.info.text },
   fechaWrap: { width: 130 },
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginBottom: 10, flexWrap: 'wrap' },
+  toolbarIgual: { flexWrap: 'nowrap' },
   toolbarBtn: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, paddingVertical: 6, paddingHorizontal: SPACING.sm },
+  toolbarBtnIgual: { flex: 1, justifyContent: 'center' },
+  toolbarBtnTouch: { minHeight: MIN_TOUCH },
   toolbarBtnText: { fontSize: fontSizes[13], color: colors.textMuted, fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight },
   deleteBtn: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, marginLeft: 'auto', paddingVertical: 6, paddingHorizontal: 10, borderRadius: RADIO_MEDIO, borderWidth: 1, borderColor: '#fecaca', backgroundColor: statusColors.danger.bg },
+  deleteBtnIgual: { flex: 1, marginLeft: 0, justifyContent: 'center' },
   deleteBtnDisabled: { borderColor: colors.border, backgroundColor: colors.bg },
   deleteBtnText: { fontSize: fontSizes[13], fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight, color: colors.danger },
   deleteBtnTextDisabled: { color: colors.textMuted },
@@ -699,13 +718,24 @@ const styles = StyleSheet.create({
   errorText: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.danger, marginBottom: SPACING.sm },
   errorTextModal: { fontFamily: fontFamily.regular, fontSize: fontSizes[13], color: colors.danger, marginTop: SPACING.md },
   resumen: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textMuted, marginBottom: SPACING.xs },
+  resumenFull: { width: '100%' },
   list: { gap: SPACING.sm, paddingBottom: 20 },
+  listDos: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: SPACING.sm,
+    paddingBottom: 20,
+  },
   vacio: { fontFamily: fontFamily.regular, fontSize: fontSizes[13], color: colors.textMuted, padding: SPACING.lg, lineHeight: 19 },
   card: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 14, minHeight: 60 },
+  cardHalf: { width: '48%', maxWidth: '48%' },
+  cardCuerpo: { flex: 1, minWidth: 0 },
   cardSelected: { borderColor: colors.accent, backgroundColor: colors.accentMuted },
   cardTitle: { fontSize: fontSizes[16], fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, color: colors.textPrimary },
   cardMeta: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textMuted, marginTop: 2 },
   badge: { paddingVertical: SPACING.xs, paddingHorizontal: 10, borderRadius: radius.pill },
+  badgeBajo: { alignSelf: 'flex-start', marginTop: 6 },
   badgeText: { fontSize: typography.etiqueta.fontSize, fontFamily: fontFamily.bold, fontWeight: typography.titulo.fontWeight },
   // Más oscuro que colors.overlay.
   overlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },

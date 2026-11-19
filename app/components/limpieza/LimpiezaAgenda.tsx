@@ -14,6 +14,8 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { apiFetch } from '../../utils/api';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { BREAKPOINTS, MIN_TOUCH } from '../../constants/layout';
 
 export type RegistroAgenda = {
   id_registro: string;
@@ -99,6 +101,10 @@ export function LimpiezaAgenda({
   onBorrarRegistro,
   refreshToken = 0,
 }: Props) {
+  const { width, height, isPhone, isCompact } = useBreakpoint();
+  /** Un móvil en horizontal supera 768 px de ancho y el hook lo trata como tablet. El lado corto sigue siendo de teléfono. */
+  const esTelefono = isPhone || Math.min(width, height) < BREAKPOINTS.phone;
+  const dosColumnas = !esTelefono;
   const [chipInterno, setChipInterno] = useState<ChipAgenda>('proximas');
   const chip = chipControlado ?? chipInterno;
   const setChip = (c: ChipAgenda) => {
@@ -230,9 +236,9 @@ export function LimpiezaAgenda({
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.chipsRow}>
+      <View style={[styles.chipsRow, esTelefono && styles.chipsRowPhone]}>
         <TouchableOpacity
-          style={[styles.chip, chip === 'proximas' && styles.chipActive]}
+          style={[styles.chip, esTelefono && styles.chipPhone, isCompact && styles.chipTouch, chip === 'proximas' && styles.chipActive]}
           onPress={() => setChip('proximas')}
           activeOpacity={0.75}
         >
@@ -243,7 +249,7 @@ export function LimpiezaAgenda({
           </View>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.chip, chip === 'realizadas' && styles.chipActive]}
+          style={[styles.chip, esTelefono && styles.chipPhone, isCompact && styles.chipTouch, chip === 'realizadas' && styles.chipActive]}
           onPress={() => setChip('realizadas')}
           activeOpacity={0.75}
         >
@@ -256,14 +262,14 @@ export function LimpiezaAgenda({
       </View>
 
       <View style={styles.navRow}>
-        <TouchableOpacity onPress={() => navegarMes(-1)} style={styles.navBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+        <TouchableOpacity onPress={() => navegarMes(-1)} style={[styles.navBtn, isCompact && styles.navBtnTouch]} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <MaterialIcons name="chevron-left" size={26} color="#334155" />
         </TouchableOpacity>
         <TouchableOpacity onPress={irHoy} style={styles.navTitleBtn} activeOpacity={0.7}>
           <Text style={styles.navTitle}>{MESES[mes]} {anio}</Text>
           <Text style={styles.navSub}>Ventana {VENTANA_DIAS} días · toca para ir al mes actual</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => navegarMes(1)} style={styles.navBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+        <TouchableOpacity onPress={() => navegarMes(1)} style={[styles.navBtn, isCompact && styles.navBtnTouch]} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <MaterialIcons name="chevron-right" size={26} color="#334155" />
         </TouchableOpacity>
       </View>
@@ -273,9 +279,9 @@ export function LimpiezaAgenda({
       {loading ? (
         <View style={styles.center}><ActivityIndicator size="large" color="#0ea5e9" /></View>
       ) : (
-        <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={dosColumnas ? styles.listDos : styles.list} keyboardShouldPersistTaps="handled">
           {listado.length === 0 ? (
-            <Text style={styles.vacio}>
+            <Text style={[styles.vacio, dosColumnas && styles.vacioFull]}>
               {chip === 'proximas'
                 ? 'No hay limpiezas próximas ni atrasadas en este periodo.'
                 : 'No hay limpiezas realizadas en este periodo.'}
@@ -289,7 +295,7 @@ export function LimpiezaAgenda({
             return (
               <TouchableOpacity
                 key={r.id_registro}
-                style={[styles.card, atrasada && styles.cardAtrasada]}
+                style={[styles.card, dosColumnas && styles.cardHalf, atrasada && styles.cardAtrasada]}
                 onPress={() => onPressRegistro?.(r)}
                 activeOpacity={onPressRegistro ? 0.8 : 1}
                 disabled={!onPressRegistro}
@@ -297,7 +303,7 @@ export function LimpiezaAgenda({
                 {atrasada ? (
                   <MaterialIcons name="warning-amber" size={20} color="#b91c1c" style={{ marginRight: 4 }} />
                 ) : null}
-                <View style={{ flex: 1 }}>
+                <View style={styles.cardCuerpo}>
                   <Text style={styles.cardTitle}>
                     {titulo}{r.tarea_nombre ? ` — ${r.tarea_nombre}` : ''}
                   </Text>
@@ -311,16 +317,25 @@ export function LimpiezaAgenda({
                         : `Programada ${fechaCorta(r.fecha_programada)}`)}
                     {chip === 'realizadas' && r.realizado_por_nombre ? ` · ${r.realizado_por_nombre}` : ''}
                   </Text>
+                  {esTelefono ? (
+                    <View style={[styles.badge, styles.badgeBajo, { backgroundColor: est.bg }]}>
+                      <Text style={[styles.badgeText, { color: est.color }]}>
+                        {atrasada ? 'Retrasada' : est.label}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
-                <View style={[styles.badge, { backgroundColor: est.bg }]}>
-                  <Text style={[styles.badgeText, { color: est.color }]}>
-                    {atrasada ? 'Retrasada' : est.label}
-                  </Text>
-                </View>
+                {!esTelefono ? (
+                  <View style={[styles.badge, { backgroundColor: est.bg }]}>
+                    <Text style={[styles.badgeText, { color: est.color }]}>
+                      {atrasada ? 'Retrasada' : est.label}
+                    </Text>
+                  </View>
+                ) : null}
                 {onBorrarRegistro ? (
                   <TouchableOpacity
                     onPress={() => onBorrarRegistro(r)}
-                    style={styles.iconBtn}
+                    style={[styles.iconBtn, isCompact && styles.iconBtnTouch]}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   >
                     <MaterialIcons name="delete-outline" size={20} color="#dc2626" />
@@ -340,6 +355,7 @@ export function LimpiezaAgenda({
 const styles = StyleSheet.create({
   wrap: { flex: 1, minHeight: 0 },
   chipsRow: { flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' },
+  chipsRowPhone: { flexWrap: 'nowrap' },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -351,6 +367,8 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
     backgroundColor: '#f8fafc',
   },
+  chipPhone: { flex: 1, justifyContent: 'center' },
+  chipTouch: { minHeight: MIN_TOUCH },
   chipActive: { borderColor: '#7dd3fc', backgroundColor: '#e0f2fe' },
   chipText: { fontSize: 13, fontWeight: '600', color: '#64748b' },
   chipTextActive: { color: '#0369a1' },
@@ -368,13 +386,22 @@ const styles = StyleSheet.create({
   chipCountTextActive: { color: '#fff' },
   navRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   navBtn: { padding: 4 },
-  navTitleBtn: { alignItems: 'center', flex: 1 },
-  navTitle: { fontSize: 16, fontWeight: '700', color: '#334155' },
-  navSub: { fontSize: 10, color: '#94a3b8', marginTop: 2 },
+  navBtnTouch: { width: MIN_TOUCH, height: MIN_TOUCH, padding: 0, alignItems: 'center', justifyContent: 'center' },
+  navTitleBtn: { alignItems: 'center', flex: 1, minWidth: 0 },
+  navTitle: { fontSize: 16, fontWeight: '700', color: '#334155', textAlign: 'center', alignSelf: 'stretch', width: '100%' },
+  navSub: { fontSize: 12, color: '#94a3b8', marginTop: 2, textAlign: 'center', alignSelf: 'stretch', width: '100%' },
   errorText: { fontSize: 12, color: '#dc2626', marginBottom: 8 },
   center: { paddingVertical: 40, alignItems: 'center' },
   list: { gap: 8, paddingBottom: 24 },
+  listDos: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 8,
+    paddingBottom: 24,
+  },
   vacio: { fontSize: 13, color: '#94a3b8', paddingVertical: 16, textAlign: 'center', lineHeight: 19 },
+  vacioFull: { width: '100%' },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -386,10 +413,14 @@ const styles = StyleSheet.create({
     padding: 12,
     minHeight: 56,
   },
+  cardHalf: { width: '48%', maxWidth: '48%' },
+  cardCuerpo: { flex: 1, minWidth: 0 },
   cardAtrasada: { borderColor: '#fca5a5', backgroundColor: '#fef2f2' },
   cardTitle: { fontSize: 14, fontWeight: '600', color: '#334155' },
   cardMeta: { fontSize: 12, color: '#64748b', marginTop: 2 },
   badge: { paddingVertical: 4, paddingHorizontal: 8, borderRadius: 999 },
-  badgeText: { fontSize: 10, fontWeight: '700' },
+  badgeBajo: { alignSelf: 'flex-start', marginTop: 6 },
+  badgeText: { fontSize: 12, fontWeight: '700' },
   iconBtn: { padding: 4 },
+  iconBtnTouch: { width: MIN_TOUCH, height: MIN_TOUCH, padding: 0, alignItems: 'center', justifyContent: 'center' },
 });
