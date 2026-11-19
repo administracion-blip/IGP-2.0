@@ -287,18 +287,50 @@ async function reservarEdicionLineas(pedidoId, accion) {
  * operación —la línea ya está escrita— pero sí se registra: deja al generador
  * con un testigo desactualizado.
  */
+function totalesDeLineas(lineas) {
+  let total = 0;
+  let preparadas = 0;
+  for (const linea of lineas) {
+    total += Number(linea.TotalLinea ?? 0);
+    if (linea.Preparada) preparadas += 1;
+  }
+  return { total, num: lineas.length, preparadas };
+}
+
 async function confirmarEdicionLineas(pedidoId) {
+  let rev;
   try {
-    await docClient.send(new UpdateCommand({
+    const sellado = await docClient.send(new UpdateCommand({
       TableName: tables.pedidos,
       Key: { Id: pedidoId },
       UpdateExpression: 'ADD lineas_rev :uno',
       ConditionExpression: 'attribute_exists(Id)',
       ExpressionAttributeValues: { ':uno': 1 },
+      ReturnValues: 'UPDATED_NEW',
     }));
+    rev = sellado.Attributes?.lineas_rev;
   } catch (err) {
     if (err?.name === 'ConditionalCheckFailedException') return;
     console.error('[pedidos] No se pudo sellar el contador de líneas de', pedidoId, err.message || err);
+    return;
+  }
+  if (rev == null) return;
+  try {
+    // Lectura consistente: si no, el sello puede grabar la línea de antes con el
+    // lineas_rev de ahora, y el listado repetiría ese total hasta la siguiente edición.
+    const { total, num, preparadas } = totalesDeLineas(
+      await lineasDePedido(pedidoId, { consistente: true }),
+    );
+    await docClient.send(new UpdateCommand({
+      TableName: tables.pedidos,
+      Key: { Id: pedidoId },
+      UpdateExpression: 'SET LineasSuma = :suma, LineasNum = :num, LineasNumPreparadas = :prep, LineasTotalesRev = :rev',
+      ConditionExpression: 'lineas_rev = :rev',
+      ExpressionAttributeValues: { ':suma': total, ':num': num, ':prep': preparadas, ':rev': rev },
+    }));
+  } catch (err) {
+    if (err?.name === 'ConditionalCheckFailedException') return;
+    console.error('[pedidos] No se pudieron guardar los totales de líneas de', pedidoId, err.message || err);
   }
 }
 
@@ -449,7 +481,7 @@ async function listarPedidosPorLocales(locales, desde, hasta) {
   return listas.flat();
 }
 
-async function lineasDePedido(pedidoId) {
+async function lineasDePedido(pedidoId, opciones = {}) {
   const items = [];
   let lastKey = null;
   do {
@@ -457,6 +489,7 @@ async function lineasDePedido(pedidoId) {
       TableName: tables.pedidosLineas,
       KeyConditionExpression: 'PedidoId = :pid',
       ExpressionAttributeValues: { ':pid': pedidoId },
+      ...(opciones.consistente && { ConsistentRead: true }),
       ...(lastKey && { ExclusiveStartKey: lastKey }),
     }));
     items.push(...(q.Items || []));
@@ -465,20 +498,28 @@ async function lineasDePedido(pedidoId) {
   return items;
 }
 
+/** Totales guardados en la cabecera con el mismo lineas_rev que tiene ahora. */
+function totalesGuardadosCoinciden(p) {
+  const revGuardado = Number(p.LineasTotalesRev);
+  const rev = Number(p.lineas_rev);
+  if (!Number.isFinite(revGuardado) || !Number.isFinite(rev) || revGuardado !== rev) return false;
+  return [p.LineasSuma, p.LineasNum, p.LineasNumPreparadas].every((v) => v != null && Number.isFinite(Number(v)));
+}
+
 /** Totales de las líneas de los pedidos ya filtrados. No lee el resto de la tabla. */
 async function rellenarTotalesLineas(pedidos) {
   for (let i = 0; i < pedidos.length; i += 8) {
     await Promise.all(pedidos.slice(i, i + 8).map(async (p) => {
-      const pid = String(p.Id ?? '');
-      const lineas = pid ? await lineasDePedido(pid) : [];
-      let total = 0;
-      let preparadas = 0;
-      for (const linea of lineas) {
-        total += Number(linea.TotalLinea ?? 0);
-        if (linea.Preparada) preparadas += 1;
+      if (totalesGuardadosCoinciden(p)) {
+        p.TotalAlbaran = Number(p.LineasSuma);
+        p.LineasTotal = Number(p.LineasNum);
+        p.LineasPreparadas = Number(p.LineasNumPreparadas);
+        return;
       }
+      const pid = String(p.Id ?? '');
+      const { total, num, preparadas } = totalesDeLineas(pid ? await lineasDePedido(pid) : []);
       p.TotalAlbaran = total;
-      p.LineasTotal = lineas.length;
+      p.LineasTotal = num;
       p.LineasPreparadas = preparadas;
     }));
   }

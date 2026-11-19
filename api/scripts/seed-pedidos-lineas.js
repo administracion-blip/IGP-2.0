@@ -8,13 +8,14 @@ import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, '..', '.env.local') });
 dotenv.config({ path: join(__dirname, '..', '.env') });
 
 const tableName = process.env.DDB_PEDIDOS_LINEAS || 'Igp_PedidosLineas';
+const tablaPedidos = process.env.DDB_PEDIDOS || 'Igp_Pedidos';
 const region = process.env.AWS_REGION || 'eu-west-3';
 
 const client = new DynamoDBClient({ region });
@@ -44,6 +45,18 @@ async function run() {
     };
     await docClient.send(new PutCommand({ TableName: tableName, Item: item }));
     console.log('  Línea', i, ':', linea.ProductoNombre, 'x', linea.Cantidad);
+  }
+
+  try {
+    await docClient.send(new UpdateCommand({
+      TableName: tablaPedidos,
+      Key: { Id: pedidoId },
+      UpdateExpression: 'ADD lineas_rev :uno',
+      ConditionExpression: 'attribute_exists(Id)',
+      ExpressionAttributeValues: { ':uno': 1 },
+    }));
+  } catch (err) {
+    if (err?.name !== 'ConditionalCheckFailedException') throw err;
   }
 
   console.log('✓', lineasEjemplo.length, 'líneas creadas.');
