@@ -101,11 +101,12 @@ export function SignaturePad({
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    if (rect.width < 1 || rect.height < 1) return null;
+    // El contexto ya está escalado por la densidad de pantalla. Estas coordenadas
+    // van en píxeles de la caja; volver a multiplicar saca el trazo del recuadro.
     return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY,
+      x: clientX - rect.left,
+      y: clientY - rect.top,
     };
   };
 
