@@ -2,6 +2,9 @@
  * Rasterizado de páginas PDF a PNG (requiere @napi-rs/canvas + pdfjs-dist).
  */
 
+/** Lado mayor máximo en `recorrerPaginasPdfPng`: un A0 a escala 2 no cabe en memoria. */
+export const LADO_MAX_RECORRIDO = 2500;
+
 async function abrirPdfParaRaster(pdfBuffer) {
   const { createCanvas } = await import('@napi-rs/canvas');
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -34,15 +37,36 @@ async function abrirPdfParaRaster(pdfBuffer) {
   return { doc, createCanvas };
 }
 
-async function renderPaginaPng(doc, createCanvas, num, scale) {
+/**
+ * @param {number} [ladoMax] si viene, baja la escala para que el lado mayor no lo pase.
+ */
+async function renderPaginaPng(doc, createCanvas, num, scale, ladoMax) {
   const page = await doc.getPage(num);
-  const viewport = page.getViewport({ scale });
-  const w = Math.ceil(viewport.width);
-  const h = Math.ceil(viewport.height);
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-  await page.render({ canvasContext: ctx, viewport }).promise;
-  return canvas.toBuffer('image/png');
+  try {
+    let escala = scale;
+    if (ladoMax) {
+      const base = page.getViewport({ scale: 1 });
+      const mayor = Math.max(base.width, base.height);
+      if (mayor > 0) escala = Math.min(scale, ladoMax / mayor);
+    }
+    const viewport = page.getViewport({ scale: escala });
+    const w = Math.ceil(viewport.width);
+    const h = Math.ceil(viewport.height);
+    const canvas = createCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    return canvas.toBuffer('image/png');
+  } finally {
+    page.cleanup();
+  }
+}
+
+async function destruir(doc) {
+  try {
+    await doc.destroy();
+  } catch {
+    // Liberar memoria es lo de menos si el documento ya falló.
+  }
 }
 
 /**
@@ -53,8 +77,10 @@ async function renderPaginaPng(doc, createCanvas, num, scale) {
  * Si falla, registra el error y devuelve `[]`.
  */
 export async function renderPdfPagesToPngBuffers(pdfBuffer, { maxPages = 1, incluirUltima = false } = {}) {
+  let doc = null;
   try {
-    const { doc, createCanvas } = await abrirPdfParaRaster(pdfBuffer);
+    const abierto = await abrirPdfParaRaster(pdfBuffer);
+    doc = abierto.doc;
     if (doc.numPages < 1) return [];
 
     const paginas = [];
@@ -63,12 +89,14 @@ export async function renderPdfPagesToPngBuffers(pdfBuffer, { maxPages = 1, incl
 
     const buffers = [];
     for (const num of paginas) {
-      buffers.push(await renderPaginaPng(doc, createCanvas, num, 2));
+      buffers.push(await renderPaginaPng(doc, abierto.createCanvas, num, 2));
     }
     return buffers;
   } catch (e) {
     console.error('[OCR] No se pudo rasterizar PDF para OCR:', e.message);
     return [];
+  } finally {
+    if (doc) await destruir(doc);
   }
 }
 
@@ -81,13 +109,17 @@ export async function renderPdfFirstPageToPngBuffer(pdfBuffer) {
 /**
  * Rasteriza todas las páginas de una en una y llama a `onPagina(num, png)`
  * (num empieza en 1) sin acumular los PNG. Lanza si el PDF o el callback fallan.
- * Devuelve el número de páginas.
+ * Devuelve el número de páginas. El lado mayor de cada PNG no pasa de `ladoMax`.
  */
-export async function recorrerPaginasPdfPng(pdfBuffer, onPagina, { escala = 2 } = {}) {
+export async function recorrerPaginasPdfPng(pdfBuffer, onPagina, { escala = 2, ladoMax = LADO_MAX_RECORRIDO } = {}) {
   const { doc, createCanvas } = await abrirPdfParaRaster(pdfBuffer);
-  for (let num = 1; num <= doc.numPages; num++) {
-    const png = await renderPaginaPng(doc, createCanvas, num, escala);
-    await onPagina(num, png);
+  try {
+    for (let num = 1; num <= doc.numPages; num++) {
+      const png = await renderPaginaPng(doc, createCanvas, num, escala, ladoMax);
+      await onPagina(num, png);
+    }
+    return doc.numPages;
+  } finally {
+    await destruir(doc);
   }
-  return doc.numPages;
 }

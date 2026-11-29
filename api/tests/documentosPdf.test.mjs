@@ -64,3 +64,17 @@ test('recorrerPaginasPdfPng: una llamada por página y lanza con un buffer invá
   assert.deepEqual(llamadas, [1, 2]);
   await assert.rejects(() => recorrerPaginasPdfPng(Buffer.from('no es un pdf'), async () => {}));
 });
+
+test('recorrerPaginasPdfPng: el lado mayor no pasa de ladoMax', async () => {
+  const lados = [];
+  await recorrerPaginasPdfPng(pdfDosPaginas(), async (_num, png) => {
+    // Ancho y alto de la cabecera IHDR del PNG.
+    lados.push(Math.max(png.readUInt32BE(16), png.readUInt32BE(20)));
+  }, { ladoMax: 300 });
+  assert.ok(lados.every((l) => l <= 300), `lados: ${lados}`);
+  const grandes = [];
+  await recorrerPaginasPdfPng(pdfDosPaginas(), async (_num, png) => {
+    grandes.push(Math.max(png.readUInt32BE(16), png.readUInt32BE(20)));
+  });
+  assert.ok(grandes.every((l) => l > 300 && l <= 2500), `lados: ${grandes}`);
+});

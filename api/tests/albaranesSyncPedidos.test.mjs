@@ -326,6 +326,12 @@ test('selecciona albaranes para propuestas y reintentos por índice, sin ningún
     alb('b2', 'leyendo', '2026-11-29T11:00:00.000Z', { mas: { leyendoDesde: '2026-11-29T11:00:00.000Z' } }),
     alb('b3', 'leyendo', '2026-11-29T11:58:00.000Z', { mas: { leyendoDesde: '2026-11-29T11:58:00.000Z' } }),
     alb('b4', 'creado_en_agora', '2026-11-28T10:00:00.000Z'),
+    alb('b5', 'pendiente_separacion', '2026-11-29T11:00:00.000Z', { mas: { actualizadoEn: '2026-11-29T11:30:00.000Z' } }),
+    alb('b6', 'pendiente_separacion', '2026-11-29T11:55:00.000Z', { mas: { actualizadoEn: '2026-11-29T11:55:00.000Z', loteId: 'l6' } }),
+    // Agotó los reintentos automáticos / error de formato permanente: no se toman
+    // (pero su lote sí va a la red de seguridad).
+    alb('b7', 'error_lectura', '2026-11-28T10:00:00.000Z', { mas: { intentos: 3, loteId: 'l7' } }),
+    alb('b8', 'error_lectura', '2026-11-28T10:00:00.000Z', { mas: { motivoError: 'Formato HEIC no soportado, sube JPG' } }),
   ]) db.sembrar(tables.albaranesProveedor, it);
   db.sembrar(tables.albaranesProveedor, { PK: 'LOTE#l1', SK: 'META', tipo: 'LOTE', estado: 'error', warehouseId: '000001', creadoEn: '2026-11-28T10:00:00.000Z' });
 
@@ -337,18 +343,39 @@ test('selecciona albaranes para propuestas y reintentos por índice, sin ningún
       vistos.ctx = ctx;
       return albaranes.length;
     },
-    reintentarLecturas: async (albaranes) => {
+    reintentarLecturas: async (albaranes, ctx) => {
       vistos.reintentos = albaranes.map((a) => a.albaranId).sort();
+      vistos.lotes = [...ctx.lotesPorRevisar].sort();
       return albaranes.length;
     },
   }));
 
   assert.deepEqual(vistos.propuestas, ['a1', 'a4', 'a7']);
-  assert.deepEqual(vistos.reintentos, ['b1', 'b2']);
+  assert.deepEqual(vistos.reintentos, ['b1', 'b2', 'b5']);
+  assert.deepEqual(vistos.lotes, ['l6', 'l7']);
   assert.equal(vistos.ctx.config.diasVentana, 3);
   assert.equal(r.propuestasRehechas, 3);
-  assert.equal(r.reintentados, 2);
-  assert.match(r.mensaje, /3 propuestas rehechas · 2 albaranes reintentados/);
+  assert.equal(r.reintentados, 3);
+  assert.match(r.mensaje, /3 propuestas rehechas · 3 albaranes reintentados/);
+  assert.equal(scans(db), 0);
+});
+
+test('sin ningún atascado, los lotes de los albaranes sin leer van igualmente a la red de seguridad', async () => {
+  const db = preparar();
+  db.sembrar(tables.albaranesProveedor, {
+    PK: 'ALB#c1', SK: 'META', albaranId: 'c1', loteId: 'l9', estado: 'leyendo', leyendoDesde: '2026-11-29T11:59:00.000Z',
+    gsi_almacen: '000001', gsi_creado_en: '2026-11-29T11:00:00.000Z',
+  });
+  const vistos = {};
+  await sincronizarPedidosProveedor(opciones(agora({}), {
+    listarAlmacenes: async () => ['000001'],
+    reintentarLecturas: async (albaranes, ctx) => {
+      vistos.albaranes = albaranes.length;
+      vistos.lotes = ctx.lotesPorRevisar;
+      return 0;
+    },
+  }));
+  assert.deepEqual(vistos, { albaranes: 0, lotes: ['l9'] });
   assert.equal(scans(db), 0);
 });
 

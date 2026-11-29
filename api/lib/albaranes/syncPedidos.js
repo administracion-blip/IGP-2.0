@@ -29,6 +29,7 @@ import { mensajeSeguro } from '../http/responderError.js';
 import { SERIE_PEDIDO_MIA } from '../mia/contadorPedido.js';
 import { listWarehouseIds } from '../mia/localAlmacen.js';
 import { leerConfigAlbaranes } from './config.js';
+import { MOTIVOS_PERMANENTES } from './estados.js';
 import {
   GSI_ALMACEN_CREADO,
   PREFIJO_LINEA,
@@ -49,7 +50,9 @@ export const MENSAJE_EN_CURSO = 'Ya hay una sincronización de pedidos a proveed
 /** Un albarán en `leyendo` desde hace más de esto se da por atascado. */
 export const MINUTOS_LECTURA_ATASCADA = 10;
 export const ESTADOS_PROPUESTA = Object.freeze(['para_revisar', 'con_diferencias', 'sin_pedido']);
-export const ESTADOS_REINTENTO = Object.freeze(['leyendo', 'error_lectura']);
+export const ESTADOS_REINTENTO = Object.freeze(['pendiente_separacion', 'leyendo', 'error_lectura']);
+/** Reintentos automáticos por albarán (`intentos`); el manual no tiene tope. */
+export const MAX_INTENTOS_AUTOMATICOS = 3;
 
 /** Pausa entre días, como `purchases/sync`, para no saturar Ágora. */
 const PAUSA_ENTRE_DIAS_MS = 150;
@@ -285,16 +288,34 @@ export function esCandidatoPropuesta(albaran) {
   return albaran?.pedido?.manual !== true && albaran?.sinPedido !== true;
 }
 
-/** `error_lectura`, o `leyendo` sin marca o con la marca más vieja que el umbral. */
-export function esLecturaAtascada(albaran, ahoraMs) {
-  if (albaran?.estado === 'error_lectura') return true;
+/**
+ * `error_lectura`; `leyendo` sin marca o con la marca más vieja que el umbral;
+ * `pendiente_separacion` sin tocar desde hace más que el umbral (lote cortado).
+ *
+ * Para el reintento automático (por defecto) queda fuera el `error_lectura`
+ * que ya lleva `MAX_INTENTOS_AUTOMATICOS` o con error permanente de formato.
+ * `intentos` solo cuenta reintentos desde `error_lectura`: un `leyendo` o
+ * `pendiente_separacion` atascado (cola larga, reinicio) se retoma siempre.
+ * Con `{ manual: true }` solo cuenta el estado y el tiempo.
+ */
+export function esLecturaAtascada(albaran, ahoraMs, { manual = false } = {}) {
+  if (albaran?.estado === 'error_lectura') {
+    if (manual) return true;
+    if ((Number(albaran.intentos) || 0) >= MAX_INTENTOS_AUTOMATICOS) return false;
+    return !MOTIVOS_PERMANENTES.includes(albaran.motivoError);
+  }
+  const umbral = MINUTOS_LECTURA_ATASCADA * 60 * 1000;
+  if (albaran?.estado === 'pendiente_separacion') {
+    const t = Date.parse(albaran.actualizadoEn || '');
+    return !Number.isFinite(t) || ahoraMs - t >= umbral;
+  }
   if (albaran?.estado !== 'leyendo') return false;
   const desde = Date.parse(albaran.leyendoDesde || '');
-  return !Number.isFinite(desde) || ahoraMs - desde >= MINUTOS_LECTURA_ATASCADA * 60 * 1000;
+  return !Number.isFinite(desde) || ahoraMs - desde >= umbral;
 }
 
-async function pasoPosterior(nombre, fn, albaranes, ctx, resumen) {
-  if (!albaranes.length) return 0;
+async function pasoPosterior(nombre, fn, albaranes, ctx, resumen, { aunVacio = false } = {}) {
+  if (!albaranes.length && !aunVacio) return 0;
   try {
     const n = Number(await fn(albaranes, ctx));
     return Number.isFinite(n) && n > 0 ? n : 0;
@@ -454,9 +475,19 @@ async function ejecutar(opts) {
       const paraPropuesta = (await listarAlbaranesPorEstado(almacenes, desde, ESTADOS_PROPUESTA))
         .filter(esCandidatoPropuesta);
       resumen.propuestasRehechas = await pasoPosterior('propuestas', rehacerPropuestas, paraPropuesta, ctx, resumen);
-      const atascados = (await listarAlbaranesPorEstado(almacenes, desde, ESTADOS_REINTENTO))
-        .filter((a) => esLecturaAtascada(a, ahoraMs));
-      resumen.reintentados = await pasoPosterior('reintentos', reintentarLecturas, atascados, ctx, resumen);
+      const enReintento = await listarAlbaranesPorEstado(almacenes, desde, ESTADOS_REINTENTO);
+      const atascados = enReintento.filter((a) => esLecturaAtascada(a, ahoraMs));
+      // Lotes de todos los albaranes aún sin leer, sin filtrar por intentos ni
+      // atasco: el motor decide por el propio lote si quedó cortado.
+      const lotesPorRevisar = [...new Set(enReintento.map((a) => a.loteId).filter(Boolean))];
+      resumen.reintentados = await pasoPosterior(
+        'reintentos',
+        reintentarLecturas,
+        atascados,
+        { ...ctx, lotesPorRevisar },
+        resumen,
+        { aunVacio: lotesPorRevisar.length > 0 },
+      );
     } catch (err) {
       console.warn('[albaranes/pedidos/sync] Error buscando albaranes pendientes:', err?.message || err);
       resumen.errores.push({ paso: 'albaranes', error: mensajeSeguro(err, 'Error buscando albaranes pendientes') });
