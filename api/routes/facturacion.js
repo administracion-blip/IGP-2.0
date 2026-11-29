@@ -150,9 +150,13 @@ import {
   sanitizeUploadFileName,
 } from '../lib/uploadAllowlist.js';
 import { validarClaveS3 } from '../lib/s3/claves.js';
-import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
-const Tesseract = require('tesseract.js');
+import { extractTextFromPdfWithPdfjs } from '../lib/documentos/pdfTexto.js';
+import { renderPdfPagesToPngBuffers, renderPdfFirstPageToPngBuffer } from '../lib/documentos/pdfRaster.js';
+import {
+  ocrWithTesseract,
+  isTesseractWorkerReady,
+  prewarmTesseractWorker,
+} from '../lib/documentos/tesseract.js';
 
 const router = Router();
 
@@ -2988,67 +2992,7 @@ router.get('/facturacion/ocr/preview-png', requirePermission('facturacion.crear'
   }
 });
 
-/**
- * Worker Tesseract compartido: crear/terminar uno por petición añadía varios
- * segundos por documento en el registro masivo. Se serializan los trabajos
- * con una cola simple y, si el worker falla, se descarta para recrearlo.
- */
-let tesseractWorkerPromise = null;
-let tesseractWorkerReady = false;
-let tesseractQueue = Promise.resolve();
-
-/** True cuando el worker Tesseract terminó de cargar (spa+eng). */
-export function isTesseractWorkerReady() {
-  return tesseractWorkerReady;
-}
-
-/** Precarga el worker Tesseract en segundo plano (evita timeout en la 1ª factura escaneada). */
-export function prewarmTesseractWorker() {
-  if (tesseractWorkerReady && tesseractWorkerPromise) {
-    return tesseractWorkerPromise;
-  }
-  if (tesseractWorkerPromise) return tesseractWorkerPromise;
-  tesseractWorkerPromise = Tesseract.createWorker('spa+eng')
-    .then((worker) => {
-      tesseractWorkerReady = true;
-      return worker;
-    })
-    .catch((e) => {
-      tesseractWorkerPromise = null;
-      tesseractWorkerReady = false;
-      console.warn('[OCR] Precarga Tesseract falló:', e.message);
-      throw e;
-    });
-  return tesseractWorkerPromise;
-}
-
-async function ocrWithTesseract(imageBuffer) {
-  const run = async () => {
-    try {
-      if (!tesseractWorkerPromise) {
-        tesseractWorkerPromise = Tesseract.createWorker('spa+eng').then((worker) => {
-          tesseractWorkerReady = true;
-          return worker;
-        });
-      }
-      const worker = await tesseractWorkerPromise;
-      const { data } = await worker.recognize(imageBuffer);
-      return data.text || '';
-    } catch (e) {
-      const pendiente = tesseractWorkerPromise;
-      tesseractWorkerPromise = null;
-      tesseractWorkerReady = false;
-      try {
-        const w = await pendiente;
-        await w?.terminate();
-      } catch { /* worker ya roto */ }
-      throw e;
-    }
-  };
-  const p = tesseractQueue.then(run, run);
-  tesseractQueue = p.then(() => {}, () => {});
-  return p;
-}
+export { isTesseractWorkerReady, prewarmTesseractWorker };
 
 /** Normaliza importes factura ES (miles con `.`, decimales con `,`) y fallback OCR/PDF (ej. 160.00). */
 function normalizeImporteFacturaEsp(raw) {
@@ -3094,91 +3038,6 @@ function normalizeImporteFacturaEsp(raw) {
   }
   const n = parseFloat(s);
   return Number.isFinite(n) ? n : NaN;
-}
-
-/** Extrae el texto embebido de un PDF usando pdfjs-dist (sin necesidad de pdf-parse). */
-async function extractTextFromPdfWithPdfjs(pdfBuffer) {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const buf = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
-  const doc = await pdfjs.getDocument({
-    data: new Uint8Array(buf),
-    disableWorker: true,
-    useSystemFonts: true,
-  }).promise;
-  let fullText = '';
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const tc = await page.getTextContent();
-    fullText += tc.items.map((item) => item.str).join(' ') + '\n';
-  }
-  return fullText;
-}
-
-/**
- * Rasteriza páginas del PDF a PNG para OCR (requiere canvas + pdfjs-dist).
- * Devuelve hasta `maxPages` páginas desde la primera y, si el documento es
- * más largo e `incluirUltima` está activo, añade también la última página
- * (donde suelen ir los totales de facturas multipágina).
- */
-async function renderPdfPagesToPngBuffers(pdfBuffer, { maxPages = 1, incluirUltima = false } = {}) {
-  try {
-    const { createCanvas } = await import('@napi-rs/canvas');
-    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-
-    class NodeCanvasFactory {
-      create(width, height) {
-        const canvas = createCanvas(width, height);
-        return { canvas, context: canvas.getContext('2d') };
-      }
-      reset(pair, width, height) {
-        pair.canvas.width = width;
-        pair.canvas.height = height;
-      }
-      destroy(pair) {
-        pair.canvas.width = 0;
-        pair.canvas.height = 0;
-        pair.canvas = null;
-        pair.context = null;
-      }
-    }
-
-    const buf = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
-    const canvasFactory = new NodeCanvasFactory();
-    const doc = await pdfjs.getDocument({
-      data: new Uint8Array(buf),
-      disableWorker: true,
-      useSystemFonts: true,
-      canvasFactory,
-    }).promise;
-    if (doc.numPages < 1) return [];
-
-    const paginas = [];
-    for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) paginas.push(i);
-    if (incluirUltima && doc.numPages > maxPages) paginas.push(doc.numPages);
-
-    const buffers = [];
-    for (const num of paginas) {
-      const page = await doc.getPage(num);
-      const scale = 2;
-      const viewport = page.getViewport({ scale });
-      const w = Math.ceil(viewport.width);
-      const h = Math.ceil(viewport.height);
-      const canvas = createCanvas(w, h);
-      const ctx = canvas.getContext('2d');
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      buffers.push(canvas.toBuffer('image/png'));
-    }
-    return buffers;
-  } catch (e) {
-    console.error('[OCR] No se pudo rasterizar PDF para OCR:', e.message);
-    return [];
-  }
-}
-
-/** Rasteriza solo la página 1 (vista previa y zona OCR). */
-async function renderPdfFirstPageToPngBuffer(pdfBuffer) {
-  const pages = await renderPdfPagesToPngBuffers(pdfBuffer, { maxPages: 1 });
-  return pages[0] || null;
 }
 
 function inferProveedorNombre(text, cifProveedor) {
