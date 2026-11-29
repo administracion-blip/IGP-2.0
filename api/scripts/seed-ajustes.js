@@ -26,6 +26,7 @@ const SYNC_ITEMS = [
   { SK: 'closeouts', Nombre: 'Cierres de Caja', Descripcion: 'Sincroniza cierres de caja desde Agora' },
   { SK: 'almacenes', Nombre: 'Almacenes', Descripcion: 'Sincroniza almacenes desde Agora' },
   { SK: 'ventas_producto', Nombre: 'Ventas por producto', Descripcion: 'Sincroniza líneas de venta desde Agora (incentivos, planning…)' },
+  { SK: 'pedidos_proveedor', Nombre: 'Pedidos a proveedor', Descripcion: 'Copia los pedidos a proveedor de Agora de los últimos días (albaranes)' },
 ];
 
 async function run() {

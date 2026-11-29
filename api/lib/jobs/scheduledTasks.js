@@ -76,6 +76,7 @@ const SYNC_ENDPOINTS = {
   almacenes: { path: '/api/agora/warehouses/sync', body: {} },
   formas_pago: { path: '/api/agora/payment-methods/sync', body: {} },
   mia_stocks: { path: '/api/mia/stocks/sync', body: { force: true } },
+  pedidos_proveedor: { path: '/api/albaranes-proveedor/pedidos/sync', body: {} },
   // Recalcula los 3 últimos días cerrados de todos los locales. Solo corre si se
   // activa en Ajustes (Igp_Ajustes PK 'sincronizaciones', SK 'ventas_hora').
   ventas_hora: {

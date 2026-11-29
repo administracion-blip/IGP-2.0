@@ -182,6 +182,11 @@ En la matriz aparecen dentro de su familia (Acuerdos, Facturación, Compras, etc
 | `mia.calcular` | MIA · Calcular pedido recomendado (`POST /api/mia/calcular`) |
 | `mia.aprobar` | MIA · Aprobar y enviar a Ágora / PDF (reservado Fase 3+). El pedido se crea en Ágora como borrador (`Draft`) |
 | `mia.confirmar_agora` | MIA · Aprobar enviando el pedido a Ágora ya confirmado (`statusAgora: 'Confirmed'`); sin él → 403 |
+| `albaranes.ver` | Albaranes de proveedor · Ver la bandeja, los albaranes y sus incidencias |
+| `albaranes.subir` | Albaranes de proveedor · Subir escaneos, revisar y corregir; deja el albarán «listo para confirmar» |
+| `albaranes.confirmar` | Albaranes de proveedor · Confirmar y crear el albarán en Ágora (**escribe en Ágora**); incluye la confirmación rápida en lote |
+| `albaranes.configurar` | Albaranes de proveedor · Configuración (`Igp_Ajustes` `albaranes_config`/`GLOBAL`) y lanzar la sincronización de pedidos |
+| `ajustes.sincronizaciones.pedidos_proveedor` | Ajustes · Sincronizar «Pedidos a proveedor» (`POST /api/albaranes-proveedor/pedidos/sync`, solo lee de Ágora) y configurar su tarjeta |
 | `escandallos.ver` | Escandallos IGP · Ver recetas (cabecera y líneas) |
 | `escandallos.editar` | Escandallos IGP · Crear, editar y borrar recetas |
 | `acuerdos.ver` | Acuerdos · Ver |
@@ -241,6 +246,13 @@ En la matriz aparecen dentro de su familia (Acuerdos, Facturación, Compras, etc
 Los permisos de Previsión (`prevision.ver`, `prevision.escenarios_globales`,
 `ajustes.sincronizaciones.ventas_hora`) se asignan a SuperUser y Administracion con
 `node api/scripts/seed-permisos-prevision.js --aplicar` (sin `--aplicar` solo simula).
+
+Reparto recomendado de los permisos de albaranes de proveedor (solo catálogo; **no se asignan
+a roles desde el código**): Administrador, todos (ya los tiene); SuperUser y Administracion,
+los cinco (`albaranes.ver`, `albaranes.subir`, `albaranes.confirmar`, `albaranes.configurar`,
+`ajustes.sincronizaciones.pedidos_proveedor`); Local, `albaranes.ver` y `albaranes.subir`
+(revisa y corrige; la central confirma); Socio y Marketing, ninguno. Ver
+`docs/tasks/albaranes-proveedor-investigacion.md` § 9.
 
 Propuesta `escandallos.ver` / `escandallos.editar` (solo catálogo; **no asignar a roles en Dynamo** desde este cambio): SuperUser y Administracion. Administrador ya tiene todos los permisos. Local, Socio y Marketing: no.
 
