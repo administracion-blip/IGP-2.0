@@ -11,9 +11,15 @@ import {
   lecturaDependeSoloDelPk,
   puedeLeerPk,
 } from '../lib/ajustes/politica.js';
+import { PK_CONFIG as PK_CONFIG_ALBARANES, invalidarConfigAlbaranes } from '../lib/albaranes/config.js';
 
 const router = Router();
 const tableAjustesName = tables.ajustes;
+
+/** Cachés en memoria de configuraciones que se editan por este router. */
+function alEscribirAjuste(pk) {
+  if (pk === PK_CONFIG_ALBARANES) invalidarConfigAlbaranes();
+}
 
 const ERROR_SIN_PERMISO = 'No tienes permiso para este ajuste';
 const ERROR_NO_ENCONTRADO = 'Ajuste no encontrado';
@@ -161,6 +167,7 @@ router.post('/ajustes', async (req, res) => {
 
     const item = { ...body, updatedAt: new Date().toISOString() };
     await docClient.send(new PutCommand({ TableName: tableAjustesName, Item: item }));
+    alEscribirAjuste(body.PK);
     return res.json({ ok: true, item });
   } catch (err) {
     console.error('[ajustes POST]', err.message || err);
@@ -203,6 +210,7 @@ router.patch('/ajustes/:pk/:sk', async (req, res) => {
       ExpressionAttributeValues: exprValues,
       ReturnValues: 'ALL_NEW',
     }));
+    alEscribirAjuste(pk);
     return res.json({ ok: true, item: r.Attributes });
   } catch (err) {
     console.error('[ajustes PATCH]', err.message || err);
@@ -217,6 +225,7 @@ router.delete('/ajustes/:pk/:sk', async (req, res) => {
     // ítem se usan los valores por defecto.
     if (await respondeSiNoPuedeEscribir(req, res, pk, sk)) return;
     await docClient.send(new DeleteCommand({ TableName: tableAjustesName, Key: { PK: pk, SK: sk } }));
+    alEscribirAjuste(pk);
     return res.json({ ok: true });
   } catch (err) {
     console.error('[ajustes DELETE]', err.message || err);
