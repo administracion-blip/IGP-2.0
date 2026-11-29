@@ -17,6 +17,7 @@ import { formatCreadoEn, formatFecha } from '../../../utils/formatFecha';
 import { formatMoneda } from '../../../utils/formatMoneda';
 import { SelectorDesplegable } from '../../../components/SelectorDesplegable';
 import { AyudaDesplegable } from '../../../components/ui/AyudaDesplegable';
+import { PostitTooltip } from '../../../components/PostitTooltip';
 import { EstadoAlbaranBadge } from '../../../components/albaranes/EstadoAlbaranBadge';
 import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../constants/layout';
@@ -27,10 +28,15 @@ import {
   MAX_ARCHIVOS_LOTE,
   albaranEnCurso,
   colorEstado,
+  ESTADOS_PROVEEDOR,
   elegirArchivosAlbaran,
   fusionarPrimeraPagina,
   leerJson,
+  rutaAlbaran,
+  rutaLote,
   subirLoteAlbaranes,
+  textoDuplicado,
+  textoPedidoBandeja,
   textoProgreso,
   textosAvisos,
   type AlbaranResumen,
@@ -48,6 +54,7 @@ const COLUMNAS = [
   { key: 'estado', label: 'Creado · estado', width: 200 },
   { key: 'proveedor', label: 'Proveedor', width: 230 },
   { key: 'documento', label: 'Nº · fecha proveedor', width: 170 },
+  { key: 'pedido', label: 'Pedido', width: 140 },
   { key: 'total', label: 'Total leído', width: 110, align: 'right' as const },
   { key: 'paginas', label: 'Págs.', width: 60, align: 'center' as const },
   { key: 'lote', label: 'Lote', width: 150 },
@@ -57,9 +64,9 @@ const ANCHO_TABLA = COLUMNAS.reduce((s, c) => s + c.width, 0);
 
 type Mensaje = { tipo: 'ok' | 'error'; texto: string };
 
-function rutaLote(loteId: string, albaranId?: string) {
-  const base = `/compras/albaranes-proveedor/lote/${encodeURIComponent(loteId)}`;
-  return albaranId ? `${base}?albaranId=${encodeURIComponent(albaranId)}` : base;
+/** Los albaranes ya leídos abren su pantalla; los que están en curso, el lote. */
+function rutaFila(a: AlbaranResumen) {
+  return albaranEnCurso(a) ? rutaLote(a.loteId, a.albaranId) : rutaAlbaran(a.albaranId);
 }
 
 export default function AlbaranesProveedorBandeja() {
@@ -339,7 +346,14 @@ export default function AlbaranesProveedorBandeja() {
     return (
       <View>
         {puedeSubir && !albaranEnCurso(a) ? (
-          <TouchableOpacity onPress={() => router.push(rutaLote(a.loteId, a.albaranId) as never)} hitSlop={6}>
+          <TouchableOpacity
+            onPress={() =>
+              router.push(
+                (ESTADOS_PROVEEDOR.includes(a.estado) ? rutaAlbaran(a.albaranId) : rutaLote(a.loteId, a.albaranId)) as never,
+              )
+            }
+            hitSlop={6}
+          >
             <Text style={styles.link}>Elegir proveedor</Text>
           </TouchableOpacity>
         ) : (
@@ -377,20 +391,37 @@ export default function AlbaranesProveedorBandeja() {
   const documento = (a: AlbaranResumen) =>
     [a.numeroProveedor || '—', a.fechaProveedor ? formatFecha(a.fechaProveedor) : null].filter(Boolean).join(' · ');
 
+  const iconoDuplicado = (a: AlbaranResumen) =>
+    a.duplicado ? (
+      <PostitTooltip text={textoDuplicado(a.duplicado)}>
+        <MaterialIcons name="content-copy" size={16} color={colors.danger} />
+      </PostitTooltip>
+    ) : null;
+
+  const textoPedidoFila = (a: AlbaranResumen) =>
+    textoPedidoBandeja({
+      pedido: a.pedido ?? null,
+      sinPedido: a.sinPedido === true,
+      numCandidatos: a.numCandidatos ?? 0,
+      estado: a.estado,
+    });
+
   const renderTarjeta = (a: AlbaranResumen) => (
     <TouchableOpacity
       key={a.albaranId}
       style={styles.tarjeta}
       activeOpacity={0.8}
-      onPress={() => router.push(rutaLote(a.loteId, a.albaranId) as never)}
+      onPress={() => router.push(rutaFila(a) as never)}
     >
       <View style={styles.tarjetaFila}>
         <EstadoAlbaranBadge estado={a.estado} />
         <Text style={styles.cellMuted}>{formatCreadoEn(a.creadoEn)}</Text>
       </View>
       {a.motivoError ? <Text style={styles.motivoError}>{a.motivoError}</Text> : null}
+      {a.duplicado ? <Text style={styles.motivoError}>{textoDuplicado(a.duplicado)}</Text> : null}
       {celdaProveedor(a)}
       <Text style={styles.cellText}>{documento(a)}</Text>
+      <Text style={styles.cellMuted}>Pedido: {textoPedidoFila(a)}</Text>
       <View style={styles.tarjetaFila}>
         <Text style={[styles.cellText, styles.cellBold]}>{formatMoneda(a.totalesLeidos?.total)}</Text>
         <Text style={styles.cellMuted}>
@@ -406,7 +437,7 @@ export default function AlbaranesProveedorBandeja() {
       key={a.albaranId}
       style={[styles.row, i % 2 === 1 && styles.rowAlt]}
       activeOpacity={0.7}
-      onPress={() => router.push(rutaLote(a.loteId, a.albaranId) as never)}
+      onPress={() => router.push(rutaFila(a) as never)}
     >
       <View style={[styles.cell, { width: COLUMNAS[0].width }]}>
         <Text style={styles.cellMuted}>{formatCreadoEn(a.creadoEn)}</Text>
@@ -419,22 +450,30 @@ export default function AlbaranesProveedorBandeja() {
       </View>
       <View style={[styles.cell, { width: COLUMNAS[1].width }]}>{celdaProveedor(a)}</View>
       <View style={[styles.cell, { width: COLUMNAS[2].width }]}>
-        <Text style={styles.cellText} numberOfLines={1}>
-          {documento(a)}
-        </Text>
+        <View style={styles.celdaFila}>
+          {iconoDuplicado(a)}
+          <Text style={[styles.cellText, styles.flexShrink]} numberOfLines={1}>
+            {documento(a)}
+          </Text>
+        </View>
       </View>
       <View style={[styles.cell, { width: COLUMNAS[3].width }]}>
-        <Text style={[styles.cellText, styles.textRight]}>{formatMoneda(a.totalesLeidos?.total)}</Text>
+        <Text style={styles.cellText} numberOfLines={1}>
+          {textoPedidoFila(a)}
+        </Text>
       </View>
       <View style={[styles.cell, { width: COLUMNAS[4].width }]}>
-        <Text style={[styles.cellText, styles.textCenter]}>{a.numPaginas}</Text>
+        <Text style={[styles.cellText, styles.textRight]}>{formatMoneda(a.totalesLeidos?.total)}</Text>
       </View>
       <View style={[styles.cell, { width: COLUMNAS[5].width }]}>
+        <Text style={[styles.cellText, styles.textCenter]}>{a.numPaginas}</Text>
+      </View>
+      <View style={[styles.cell, { width: COLUMNAS[6].width }]}>
         <Text style={styles.cellText} numberOfLines={2}>
           {textoProgreso(lotes[a.loteId]?.progreso)}
         </Text>
       </View>
-      <View style={[styles.cell, { width: COLUMNAS[6].width }]}>{acciones(a)}</View>
+      <View style={[styles.cell, { width: COLUMNAS[7].width }]}>{acciones(a)}</View>
     </TouchableOpacity>
   );
 
@@ -506,7 +545,7 @@ export default function AlbaranesProveedorBandeja() {
               textos={[
                 `Sube los albaranes escaneados: PDF o fotos, hasta ${MAX_ARCHIVOS_LOTE} a la vez.`,
                 'IGP separa las páginas por albarán y lee proveedor, número, fecha y totales.',
-                'Pulsa una fila para revisar la separación del lote.',
+                'Pulsa una fila para abrir el albarán; los que aún se están leyendo abren su lote.',
               ]}
             />
           </View>
@@ -718,6 +757,8 @@ const styles = StyleSheet.create({
   },
   rowAlt: { backgroundColor: colors.bg },
   cell: { paddingHorizontal: 6, justifyContent: 'center', gap: 3 },
+  celdaFila: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  flexShrink: { flexShrink: 1 },
   cellText: { fontSize: fontSizes[13], fontFamily: fontFamily.regular, color: colors.textPrimary },
   cellBold: { fontFamily: fontFamily.semibold, color: colors.textStrong },
   cellMuted: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: colors.textMuted },

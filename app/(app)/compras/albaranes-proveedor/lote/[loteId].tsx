@@ -33,7 +33,9 @@ import {
   clonarGrupos,
   leerJson,
   mismaSeparacion,
+  normalizarAlbaran,
   quitarPagina,
+  rutaAlbaran,
   separarDesde,
   textoProgreso,
   textosAvisos,
@@ -266,10 +268,11 @@ export default function LoteAlbaranesScreen() {
         if (!vivo) return;
         if (!res.ok || !data.albaran) throw new Error(data.error || 'No se pudo cargar el albarán');
         setDetalle({
-          albaran: data.albaran,
+          albaran: normalizarAlbaran(data.albaran),
           lineas: Array.isArray(data.lineas) ? data.lineas : [],
           paginas: Array.isArray(data.paginas) ? data.paginas : [],
           lote: data.lote ?? { loteId, estado: null },
+          pedidoVinculado: data.pedidoVinculado ?? null,
         });
       })
       .catch((e) => {
@@ -689,6 +692,18 @@ export default function LoteAlbaranesScreen() {
           <AyudaDesplegable tipo="aviso" titulo="Avisos" textos={textosAvisos(al.avisos)} size={18} />
           {cargandoDetalle ? <ActivityIndicator size="small" color={colors.textMuted} /> : null}
           <View style={styles.flex1} />
+          {!albaranEnCurso(al) ? (
+            <TouchableOpacity
+              style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+              onPress={() => {
+                setPanelAbierto(false);
+                router.push(rutaAlbaran(al.albaranId) as never);
+              }}
+            >
+              <MaterialIcons name="open-in-new" size={16} color={colors.accent} />
+              <Text style={styles.btnSecundarioText}>Abrir albarán</Text>
+            </TouchableOpacity>
+          ) : null}
           {puedeReintentar ? (
             <TouchableOpacity
               style={[styles.btnSecundario, isPhone && styles.btnTactil]}

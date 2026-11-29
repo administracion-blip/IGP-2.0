@@ -5,6 +5,7 @@ export default function AlbaranesProveedorLayout() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="index" />
       <Stack.Screen name="lote/[loteId]" />
+      <Stack.Screen name="albaran/[albaranId]" />
     </Stack>
   );
 }
