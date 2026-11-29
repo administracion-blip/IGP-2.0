@@ -27,7 +27,10 @@ const {
   SK_CERROJO,
   sincronizarPedidosProveedor,
 } = await import('../lib/albaranes/syncPedidos.js');
-const { GSI_ALMACEN_CREADO, GSI_PROVEEDOR_FECHA } = await import('../lib/albaranes/keys.js');
+const { GSI_ALMACEN_CREADO, GSI_DOC_PROVEEDOR, GSI_PROVEEDOR_FECHA } = await import('../lib/albaranes/keys.js');
+const { PK_ESTADO_SYNC, SK_ESTADO_SYNC } = await import('../lib/albaranes/pedidosCopia.js');
+const { fijarFuentesSync } = await import('../lib/albaranes/syncPedidos.js');
+const { fijarFuentesDuplicados } = await import('../lib/albaranes/duplicados.js');
 const { default: albaranesRouter } = await import('../routes/albaranesProveedor.js');
 
 const AHORA = '2026-11-29T12:00:00.000Z';
@@ -45,8 +48,12 @@ function preparar({ diasVentana = 3 } = {}) {
   db.crearTabla(tables.albaranesProveedor, {
     hashKey: 'PK',
     rangeKey: 'SK',
-    indices: { [GSI_ALMACEN_CREADO]: { hashKey: 'gsi_almacen', rangeKey: 'gsi_creado_en' } },
+    indices: {
+      [GSI_ALMACEN_CREADO]: { hashKey: 'gsi_almacen', rangeKey: 'gsi_creado_en' },
+      [GSI_DOC_PROVEEDOR]: { hashKey: 'gsi_doc_proveedor' },
+    },
   });
+  db.crearTabla(tables.equivalenciasProveedor, { hashKey: 'PK', rangeKey: 'SK' });
   if (diasVentana != null) db.sembrar(tables.ajustes, { PK: PK_CONFIG, SK: SK_CONFIG, diasVentana });
   db.instalar(docClient);
   invalidarConfigAlbaranes();
@@ -350,13 +357,16 @@ test('selecciona albaranes para propuestas y reintentos por índice, sin ningún
     },
   }));
 
-  assert.deepEqual(vistos.propuestas, ['a1', 'a4', 'a7']);
+  // El motor recibe todo ESTADOS_VINCULO de la ventana: lo que no se repropone
+  // (elección manual, sinPedido) lo filtra `proponerVinculo`.
+  assert.deepEqual(vistos.propuestas, ['a1', 'a2', 'a3', 'a4', 'a7']);
   assert.deepEqual(vistos.reintentos, ['b1', 'b2', 'b5']);
   assert.deepEqual(vistos.lotes, ['l6', 'l7']);
   assert.equal(vistos.ctx.config.diasVentana, 3);
-  assert.equal(r.propuestasRehechas, 3);
+  assert.equal(vistos.ctx.estadoSync.sincronizadoEn, AHORA);
+  assert.equal(r.propuestasRehechas, 5);
   assert.equal(r.reintentados, 3);
-  assert.match(r.mensaje, /3 propuestas rehechas · 3 albaranes reintentados/);
+  assert.match(r.mensaje, /5 propuestas rehechas · 3 albaranes reintentados/);
   assert.equal(scans(db), 0);
 });
 
@@ -395,6 +405,29 @@ test('por defecto los pasos posteriores no hacen nada; un fallo en ellos no tumb
   assert.equal(conFallo.propuestasRehechas, 0);
   assert.deepEqual(conFallo.errores.map((e) => e.paso), ['propuestas']);
   assert.equal(scans(db), 0);
+});
+
+test('estado_sync_pedidos: se guarda solo sin días con error y con el cerrojo propio', async () => {
+  const db = preparar();
+  const clave = { PK: PK_ESTADO_SYNC, SK: SK_ESTADO_SYNC };
+  await sincronizarPedidosProveedor(opciones(agora({ '2026-11-27': () => { throw new Error('503'); } })));
+  assert.equal(db.obtener(tables.ajustes, clave), null, 'con un día con error no se guarda');
+
+  await sincronizarPedidosProveedor(opciones(agora({ '2026-11-28': [pedido()] })));
+  const estado = db.obtener(tables.ajustes, clave);
+  assert.equal(estado.sincronizadoEn, AHORA);
+  assert.equal(estado.desde, '2026-11-27');
+  assert.equal(estado.hasta, '2026-11-29');
+  assert.ok(estado.ejecucion);
+  assert.equal(db.obtener(tables.pedidosProveedorAgora, { PK: 'PO#MIA#57', SK: 'META' }).copiadoPor, 'sync');
+
+  // Cerrojo perdido durante los días: no se pisa el estado anterior.
+  const ajeno = { PK: PK_CERROJO, SK: SK_CERROJO, ejecucion: 'otra', expiraEn: '2999-01-01T00:00:00.000Z' };
+  const r = await sincronizarPedidosProveedor(opciones(agora({
+    '2026-11-29': () => { db.sembrar(tables.ajustes, ajeno); return { PurchaseOrders: [] }; },
+  }), { ahora: '2026-11-29T18:00:00.000Z' }));
+  assert.equal(r.ok, false);
+  assert.deepEqual(db.obtener(tables.ajustes, clave), estado);
 });
 
 // ─── Ruta ───
@@ -446,4 +479,37 @@ test('ruta: sin permiso 403 y no se toma el cerrojo; con cerrojo ajeno, omitido'
   const interno = await post('interno');
   assert.equal(interno.status, 200);
   assert.equal(interno.body.omitido, 'en_curso');
+});
+
+test('ruta: inyecta rehacerPropuestas y el albarán recibe el pedido copiado', async () => {
+  const db = preparar();
+  const hoy = new Date().toISOString().slice(0, 10);
+  const ag = agora({ [hoy]: [pedido({ fecha: hoy })] });
+  const restaurar = [
+    fijarFuentesSync({ exportPurchaseOrders: ag.exportPurchaseOrders, listarAlmacenes: async () => ['1'] }),
+    fijarFuentesDuplicados({ queryComprasPorMesFecha: async () => [] }),
+  ];
+  const creadoEn = new Date().toISOString();
+  db.sembrar(tables.albaranesProveedor, {
+    PK: 'ALB#a1', SK: 'META', tipo: 'ALBARAN', albaranId: 'a1', estado: 'para_revisar', warehouseId: '000001',
+    supplierId: '412', fechaAlbaran: hoy, creadoEn, actualizadoEn: creadoEn,
+    gsi_almacen: '000001', gsi_creado_en: creadoEn,
+  });
+  try {
+    const r = await post('interno');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    assert.equal(r.body.propuestasRehechas, 1);
+  } finally {
+    for (const f of restaurar) f();
+  }
+  const meta = db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' });
+  assert.equal(meta.estado, 'para_revisar');
+  assert.equal(meta.pedido.serie, 'MIA');
+  assert.equal(meta.pedido.numero, 57);
+  assert.equal(meta.pedido.manual, false);
+  assert.equal(meta.numCandidatos, 1);
+  assert.equal(meta.lineasPrecargadas, 'MIA#57');
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#000' }).precargada, true);
+  assert.equal(scans(db), 0);
 });

@@ -27,7 +27,9 @@ const { crearDynamoMemoria } = await import('./dynamoMemoria.mjs');
 const { invalidarContextoAcceso } = await import('../lib/tasks/acceso.js');
 const { invalidarMaestroLocales } = await import('../lib/alcance.js');
 const { invalidarConfigAlbaranes } = await import('../lib/albaranes/config.js');
-const { GSI_ALMACEN_CREADO } = await import('../lib/albaranes/keys.js');
+const { GSI_ALMACEN_CREADO, GSI_DOC_PROVEEDOR, GSI_PROVEEDOR_FECHA } = await import('../lib/albaranes/keys.js');
+const { fijarFuentesDuplicados } = await import('../lib/albaranes/duplicados.js');
+const { fijarDependenciasBusqueda, reiniciarBusquedaAgora } = await import('../lib/albaranes/busquedaAgora.js');
 const { GSI_COMPRAS_MES_FECHA } = await import('../lib/dynamo/comprasProveedor.js');
 const { GSI_EMPRESAS_CIF, fijarFuentesProveedor } = await import('../lib/albaranes/proveedor.js');
 const { fijarS3Albaranes } = await import('../lib/albaranes/s3.js');
@@ -39,7 +41,7 @@ const {
   procesarLote,
   reintentarAtascados,
 } = await import('../lib/albaranes/lectura.js');
-const { esLecturaAtascada } = await import('../lib/albaranes/syncPedidos.js');
+const { esLecturaAtascada, itemsPedido } = await import('../lib/albaranes/syncPedidos.js');
 const { default: albaranesRouter } = await import('../routes/albaranesProveedor.js');
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -81,8 +83,17 @@ function montar({ ia = true, paginaTam = 0 } = {}) {
   db.crearTabla(tables.albaranesProveedor, {
     hashKey: 'PK',
     rangeKey: 'SK',
-    indices: { [GSI_ALMACEN_CREADO]: { hashKey: 'gsi_almacen', rangeKey: 'gsi_creado_en' } },
+    indices: {
+      [GSI_ALMACEN_CREADO]: { hashKey: 'gsi_almacen', rangeKey: 'gsi_creado_en' },
+      [GSI_DOC_PROVEEDOR]: { hashKey: 'gsi_doc_proveedor' },
+    },
   });
+  db.crearTabla(tables.pedidosProveedorAgora, {
+    hashKey: 'PK',
+    rangeKey: 'SK',
+    indices: { [GSI_PROVEEDOR_FECHA]: { hashKey: 'gsi_proveedor', rangeKey: 'gsi_fecha' } },
+  });
+  db.crearTabla(tables.equivalenciasProveedor, { hashKey: 'PK', rangeKey: 'SK' });
   db.instalar(docClient);
 
   for (const p of ['ver', 'subir']) {
@@ -112,6 +123,9 @@ function montar({ ia = true, paginaTam = 0 } = {}) {
   restaurar.push(fijarFuentesProveedor({ exportSuppliers: async () => PROVEEDORES }));
   restaurar.push(fijarIaLineas({ disponible: () => ia, chat: async () => ({ text: LINEAS_IA, model: 'falso' }) }));
   restaurar.push(fijarDependenciasLectura({ ocr: async () => '', lanzar: () => {} }));
+  restaurar.push(fijarFuentesDuplicados({ queryComprasPorMesFecha: async () => [] }));
+  reiniciarBusquedaAgora();
+  restaurar.push(reiniciarBusquedaAgora);
 }
 
 beforeEach(async () => {
@@ -365,6 +379,26 @@ test('PUT separación: si un albarán cambia en medio, la transacción pierde y 
   assert.deepEqual(db.obtener(tables.albaranesProveedor, { PK: 'LOTE#lote-1', SK: 'META' }).separacion, antes[0].separacion);
 });
 
+test('PUT separación: al releer borra sinPedido y el vínculo calculado; el pedido manual se queda', async () => {
+  montar();
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1), pag(2)], estado: 'sin_pedido', mas: { sinPedido: true, numCandidatos: 2, candidatos: [], vinculoCalculadoEn: 'x' } },
+      { albaranId: 'a2', paginas: [pag(3)], mas: { pedido: { serie: 'MIA', numero: 57, manual: true } } },
+    ],
+  });
+  restaurar.push(fijarDependenciasLectura({ lanzar: () => {} }));
+  const r = await api('PUT', '/api/albaranes-proveedor/lotes/lote-1/separacion', {
+    version: '2026-11-29T10:00:00.000Z',
+    grupos: [{ albaranId: 'a1', paginas: [pag(1)] }, { albaranId: 'a2', paginas: [pag(2), pag(3)] }],
+  });
+  assert.equal(r.status, 200);
+  const a1 = db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' });
+  assert.equal(a1.estado, 'leyendo');
+  for (const k of ['sinPedido', 'numCandidatos', 'candidatos', 'vinculoCalculadoEn']) assert.equal(a1[k], undefined, k);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a2', SK: 'META' }).pedido.manual, true);
+});
+
 test('PUT separación: parte un albarán, borra otro y lanza la lectura de los cambiados', async () => {
   montar();
   sembrarLote({
@@ -423,11 +457,34 @@ test('PUT proveedor: rechaza un supplierId que no está en Ágora; con uno váli
   assert.equal(ok.body.ok, true);
   assert.equal(ok.body.albaran.supplierId, '412');
   assert.equal(ok.body.albaran.proveedorManual, true);
-  assert.equal(ok.body.albaran.estado, 'para_revisar');
+  // Tras fijar el proveedor se propone: sin pedidos en la copia queda sin pedido.
+  assert.equal(ok.body.albaran.estado, 'sin_pedido');
   assert.deepEqual(ok.body.albaran.avisos.map((a) => a.tipo), ['fecha_no_leida']);
   const meta = db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' });
   assert.equal(meta.gsi_doc_proveedor, '412#4410');
   assert.equal(meta.empresaId, '000007');
+});
+
+test('PUT proveedor: borra «Sin pedido» del proveedor anterior y la propuesta decide el estado', async () => {
+  montar();
+  sembrarPedido(pedidoAgora());
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], estado: 'sin_pedido', mas: { supplierId: '500', sinPedido: true, iaUsada: false } },
+      { albaranId: 'a2', paginas: [pag(2)], estado: 'sin_pedido', mas: { supplierId: '412', sinPedido: true, iaUsada: false } },
+    ],
+  });
+  const ok = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/proveedor', { supplierId: '412' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.albaran.sinPedido, false);
+  assert.equal(ok.body.albaran.estado, 'para_revisar');
+  assert.equal(ok.body.albaran.pedido.numero, 57);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).sinPedido, undefined);
+
+  // Sin pedidos del nuevo proveedor: la propuesta lo deja sin pedido, pero ya no por elección del usuario.
+  const otro = await api('PUT', '/api/albaranes-proveedor/albaranes/a2/proveedor', { supplierId: '500' });
+  assert.equal(otro.body.albaran.estado, 'sin_pedido');
+  assert.equal(otro.body.albaran.sinPedido, false);
 });
 
 test('PUT proveedor: 409 si no es editable o si otro se adelanta (transición que pierde)', async () => {
@@ -644,7 +701,8 @@ test('separación atómica: si falla la transacción del archivo no queda nada a
 
   const vista = await api('GET', `/api/albaranes-proveedor/lotes/${loteId}`);
   assert.equal(vista.body.lote.estado, 'separado');
-  assert.deepEqual(vista.body.albaranes.map((a) => [a.numeroProveedor, a.estado]).sort(), [['4410', 'para_revisar'], ['9001', 'para_revisar']]);
+  // Leídos y con proveedor; sin pedidos en la copia la propuesta los deja sin pedido.
+  assert.deepEqual(vista.body.albaranes.map((a) => [a.numeroProveedor, a.estado]).sort(), [['4410', 'sin_pedido'], ['9001', 'sin_pedido']]);
   assert.equal(db.listar(tables.albaranesProveedor).filter((it) => it.tipo === 'ALBARAN').length, 2);
 });
 
@@ -670,7 +728,7 @@ test('separación: reprocesar un archivo cuyos grupos ya existen no los duplica'
   const despues = db.obtener(tables.albaranesProveedor, { PK: `LOTE#${loteId}`, SK: 'META' });
   assert.deepEqual(despues.separacion.map((g) => g.albaranId), [marcadorId, grupo.albaranId]);
   assert.equal(db.listar(tables.albaranesProveedor).filter((it) => it.tipo === 'ALBARAN').length, 2);
-  assert.equal(db.obtener(tables.albaranesProveedor, { PK: `ALB#${grupo.albaranId}`, SK: 'META' }).estado, 'para_revisar');
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: `ALB#${grupo.albaranId}`, SK: 'META' }).estado, 'sin_pedido');
 });
 
 test('cola: una tarea colgada se corta por tope y la siguiente se ejecuta', async () => {
@@ -706,6 +764,275 @@ test('cola: la separación (sinTope) no se corta y la siguiente espera a que ter
   assert.deepEqual(orden, ['lote', 'lectura']);
 });
 
+// ─── Vínculo con el pedido ───
+
+const HOY = new Date().toISOString().slice(0, 10);
+
+function pedidoAgora({ serie = 'MIA', numero = 57, fecha = '2026-11-28', supplierId = 412, warehouseId = 101, status = 'Confirmed' } = {}) {
+  return {
+    Serie: serie, Number: numero, Date: fecha, Status: status,
+    Supplier: { Id: supplierId, FiscalName: 'DISTRIBUCIONES SUR, S.L.', Cif: CIF_SUR },
+    Warehouse: { Id: warehouseId, Name: 'Almacen Centro' },
+    Lines: [
+      { Index: 0, ProductId: 1721, ProductName: 'Tomate triturado', PurchaseUnitId: 31, PurchaseUnitName: 'Lata', OrderedQuantity: 2, DeliveredQuantity: 0, Price: 6.4 },
+      { Index: 1, ProductId: 1800, ProductName: 'Aceite', OrderedQuantity: 1, DeliveredQuantity: 1, Price: 25 },
+    ],
+  };
+}
+
+function sembrarPedido(po, dia = po.Date) {
+  const r = itemsPedido(po, dia, '2026-11-29T08:00:00.000Z');
+  for (const it of [{ ...r.meta, copiadoPor: 'sync' }, ...r.lineas]) db.sembrar(tables.pedidosProveedorAgora, it);
+}
+
+/** Ágora del buscador simulado: `porDia[dia]` = pedidos, o función que lanza. */
+function buscador(porDia, extra = {}) {
+  const llamadas = [];
+  restaurar.push(fijarDependenciasBusqueda({
+    exportPurchaseOrders: async (dia) => {
+      llamadas.push(dia);
+      const v = porDia[dia];
+      if (typeof v === 'function') return v();
+      return { PurchaseOrders: v ?? [] };
+    },
+    ...extra,
+  }));
+  return llamadas;
+}
+
+const ALB_VINCULO = { supplierId: '412', proveedorNombre: 'DISTRIBUCIONES SUR, S.L.', iaUsada: false };
+
+test('vínculo: 403 sin albaranes.subir o con almacén ajeno en los endpoints nuevos', async () => {
+  montar();
+  buscador({});
+  sembrarLote({ warehouseId: '000202', albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO }] });
+  sembrarLote({ loteId: 'lote-2', albaranes: [{ albaranId: 'b1', paginas: [pag(1)], mas: ALB_VINCULO }] });
+  const v = '2026-11-29T10:00:00.000Z';
+  for (const [usuario, id] of [[ENCARGADO, 'a1'], [CAMARERO, 'b1']]) {
+    assert.equal((await api('PUT', `/api/albaranes-proveedor/albaranes/${id}/vinculo`, { version: v, modo: 'sin_pedido' }, usuario)).status, 403);
+    assert.equal((await api('POST', `/api/albaranes-proveedor/albaranes/${id}/vinculo/recalcular`, {}, usuario)).status, 403);
+    assert.equal((await api('GET', `/api/albaranes-proveedor/albaranes/${id}/pedidos-agora?dia=${HOY}`, undefined, usuario)).status, 403);
+  }
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).estado, 'para_revisar');
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#b1', SK: 'META' }).estado, 'para_revisar');
+});
+
+test('vínculo manual: validación, 409 de versión y estado, otro almacén u otro proveedor', async () => {
+  montar();
+  sembrarPedido(pedidoAgora());
+  sembrarPedido(pedidoAgora({ numero: 58, warehouseId: 202 }));
+  sembrarPedido(pedidoAgora({ numero: 59, supplierId: 500 }));
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO },
+      { albaranId: 'a2', paginas: [pag(2)], estado: 'enviando', mas: ALB_VINCULO },
+    ],
+  });
+  const url = '/api/albaranes-proveedor/albaranes/a1/vinculo';
+  const v = '2026-11-29T10:00:00.000Z';
+  assert.equal((await api('PUT', url, { modo: 'auto' })).status, 400);
+  assert.equal((await api('PUT', url, { version: v, modo: 'otro' })).status, 400);
+  assert.equal((await api('PUT', url, { version: v, modo: 'pedido', serie: 'MIA' })).status, 400);
+  const diaMalo = await api('PUT', url, { version: v, modo: 'pedido', serie: 'MIA', numero: 57, dia: '2020-01-01' });
+  assert.equal(diaMalo.status, 400);
+  assert.match(diaMalo.body.error, /Día no válido/);
+  assert.equal((await api('PUT', url, { version: 'vieja', modo: 'sin_pedido' })).status, 409);
+  assert.equal((await api('PUT', '/api/albaranes-proveedor/albaranes/a2/vinculo', { version: v, modo: 'sin_pedido' })).status, 409);
+
+  const almacen = await api('PUT', url, { version: v, modo: 'pedido', serie: 'MIA', numero: 58 });
+  assert.equal(almacen.status, 400);
+  assert.equal(almacen.body.error, 'El pedido es de otro almacén');
+  const proveedor = await api('PUT', url, { version: v, modo: 'pedido', serie: 'MIA', numero: 59 });
+  assert.equal(proveedor.status, 400);
+  assert.equal(proveedor.body.error, 'El pedido es de otro proveedor. Cambia antes el proveedor del albarán');
+  const noEsta = await api('PUT', url, { version: v, modo: 'pedido', serie: 'MIA', numero: 999 });
+  assert.equal(noEsta.status, 400);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).actualizadoEn, v, 'nada escrito');
+});
+
+test('vínculo manual: elige pedido (precarga lo pendiente), GET con pedidoVinculado, sin pedido y automático', async () => {
+  montar();
+  sembrarPedido(pedidoAgora());
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO }] });
+  const url = '/api/albaranes-proveedor/albaranes/a1/vinculo';
+
+  const elegido = await api('PUT', url, { version: '2026-11-29T10:00:00.000Z', modo: 'pedido', serie: 'MIA', numero: 57 }, ENCARGADO);
+  assert.equal(elegido.status, 200);
+  assert.equal(elegido.body.albaran.estado, 'para_revisar');
+  assert.equal(elegido.body.albaran.pedido.manual, true);
+  assert.equal(elegido.body.albaran.pedido.serie, 'MIA');
+  assert.equal(elegido.body.albaran.lineasPrecargadas, 'MIA#57');
+  // Solo la línea con algo pendiente (la del aceite ya está servida).
+  assert.deepEqual(elegido.body.lineas.map((l) => [l.productId, l.cantidad, l.precio, l.precargada, l.pedidoLineIndex]), [['1721', 2, 6.4, true, 0]]);
+  const meta = db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' });
+  assert.equal(meta.pedido.elegidoPor, '000080');
+
+  const get = await api('GET', '/api/albaranes-proveedor/albaranes/a1', undefined, ENCARGADO);
+  assert.equal(get.body.pedidoVinculado.serie, 'MIA');
+  assert.equal(get.body.pedidoVinculado.numero, 57);
+  assert.ok(Array.isArray(get.body.pedidoVinculado.lineas));
+
+  const sin = await api('PUT', url, { version: get.body.albaran.actualizadoEn, modo: 'sin_pedido' });
+  assert.equal(sin.status, 200);
+  assert.equal(sin.body.albaran.estado, 'sin_pedido');
+  assert.equal(sin.body.albaran.sinPedido, true);
+  assert.equal(sin.body.albaran.pedido, null);
+  assert.equal(sin.body.albaran.lineasPrecargadas, null);
+  assert.deepEqual(sin.body.lineas, []);
+  assert.equal(sin.body.pedidoVinculado, null);
+
+  // Automático: el pedido del 28/11 es el único candidato (fecha del albarán 29/11) → propuesto.
+  const auto = await api('PUT', url, { version: sin.body.albaran.actualizadoEn, modo: 'auto' });
+  assert.equal(auto.status, 200);
+  assert.equal(auto.body.albaran.sinPedido, false);
+  assert.equal(auto.body.albaran.estado, 'para_revisar');
+  assert.equal(auto.body.albaran.pedido.manual, false);
+  assert.equal(auto.body.albaran.numCandidatos, 1);
+  assert.equal(auto.body.albaran.candidatos[0].numero, 57);
+});
+
+test('recalcular: 409 fuera de los estados de vínculo; propone el pedido de la copia', async () => {
+  montar();
+  sembrarPedido(pedidoAgora());
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO },
+      { albaranId: 'a2', paginas: [pag(2)], estado: 'creado_en_agora', mas: ALB_VINCULO },
+    ],
+  });
+  assert.equal((await api('POST', '/api/albaranes-proveedor/albaranes/a2/vinculo/recalcular', {})).status, 409);
+  const r = await api('POST', '/api/albaranes-proveedor/albaranes/a1/vinculo/recalcular', {});
+  assert.equal(r.status, 200);
+  assert.equal(r.body.albaran.pedido.serie, 'MIA');
+  assert.equal(r.body.albaran.pedido.manual, false);
+  assert.equal(r.body.pedidoVinculado.numero, 57);
+});
+
+test('buscador de Ágora: filtra por almacén y proveedor, marca enCopia; 400, 429 y 502', async () => {
+  montar();
+  const llamadas = buscador({
+    [HOY]: [
+      pedidoAgora({ fecha: HOY }),
+      pedidoAgora({ numero: 60, fecha: HOY, supplierId: 500 }),
+      pedidoAgora({ numero: 61, fecha: HOY, warehouseId: 202 }),
+      pedidoAgora({ serie: 'AC', numero: 3, fecha: HOY }),
+    ],
+  }, { maxBusquedas: 2 });
+  sembrarPedido(pedidoAgora({ fecha: HOY }));
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO }] });
+  const url = (q) => `/api/albaranes-proveedor/albaranes/a1/pedidos-agora?${q}`;
+
+  assert.equal((await api('GET', url('dia=2020-01-01'))).status, 400);
+  assert.equal((await api('GET', url('dia=hoy'))).status, 400);
+
+  const r = await api('GET', url(`dia=${HOY}`));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.dia, HOY);
+  assert.equal(r.body.filtradoPorProveedor, true);
+  assert.deepEqual(r.body.pedidos.map((p) => [p.serie, p.numero, p.enCopia]), [['AC', 3, false], ['MIA', 57, true]]);
+  assert.deepEqual(Object.keys(r.body.pedidos[0]).sort(), [
+    'enCopia', 'fecha', 'importe', 'numLineas', 'numero', 'pendiente', 'serie', 'status', 'supplierId', 'supplierName', 'warehouseId',
+  ]);
+
+  const todos = await api('GET', url(`dia=${HOY}&todos=1`));
+  assert.equal(todos.body.filtradoPorProveedor, false);
+  assert.deepEqual(todos.body.pedidos.map((p) => p.numero), [3, 57, 60]);
+  assert.deepEqual(llamadas, [HOY], 'el día cacheado no vuelve a Ágora');
+
+  const ayer = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const antes = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await api('GET', url(`dia=${ayer}`))).status, 200);
+  const limite = await api('GET', url(`dia=${antes}`));
+  assert.equal(limite.status, 429);
+  assert.equal(limite.body.error, 'Demasiadas búsquedas en Ágora; espera unos minutos');
+  // El cacheado no cuenta para el límite.
+  assert.equal((await api('GET', url(`dia=${HOY}`))).status, 200);
+
+  buscador({ [antes]: () => { throw new Error('Ágora 503 con detalles internos'); } });
+  const caido = await api('GET', url(`dia=${antes}`));
+  assert.equal(caido.status, 502);
+  assert.doesNotMatch(caido.body.error, /internos/);
+});
+
+test('vínculo manual desde el buscador: copia el pedido (copiadoPor busqueda); 429 al pasar el límite', async () => {
+  montar();
+  const ayer = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const antes = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  buscador({ [ayer]: [pedidoAgora({ serie: 'AC', numero: 77, fecha: ayer })] }, { maxBusquedas: 1 });
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO },
+      { albaranId: 'a2', paginas: [pag(2)], mas: ALB_VINCULO },
+    ],
+  });
+  const r = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/vinculo', {
+    version: '2026-11-29T10:00:00.000Z', modo: 'pedido', serie: 'AC', numero: 77, dia: ayer,
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.albaran.pedido.serie, 'AC');
+  assert.equal(r.body.albaran.pedido.manual, true);
+  assert.equal(r.body.pedidoVinculado.numero, 77);
+  const copia = db.obtener(tables.pedidosProveedorAgora, { PK: 'PO#AC#77', SK: 'META' });
+  assert.equal(copia.copiadoPor, 'busqueda');
+  assert.equal(copia.gsi_proveedor, '412');
+
+  const limite = await api('PUT', '/api/albaranes-proveedor/albaranes/a2/vinculo', {
+    version: '2026-11-29T10:00:00.000Z', modo: 'pedido', serie: 'AC', numero: 78, dia: antes,
+  });
+  assert.equal(limite.status, 429);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a2', SK: 'META' }).pedido, undefined);
+});
+
+test('vínculo manual desde el buscador: otro almacén u otro proveedor → 400 sin copiar nada', async () => {
+  montar();
+  const ayer = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  buscador({
+    [ayer]: [
+      pedidoAgora({ serie: 'AC', numero: 80, fecha: ayer, warehouseId: 202 }),
+      pedidoAgora({ serie: 'AC', numero: 81, fecha: ayer, supplierId: 500 }),
+    ],
+  });
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], mas: ALB_VINCULO },
+      { albaranId: 'a2', paginas: [pag(2)], mas: { ...ALB_VINCULO, supplierId: undefined } },
+    ],
+  });
+  const url = (id) => `/api/albaranes-proveedor/albaranes/${id}/vinculo`;
+  const v = '2026-11-29T10:00:00.000Z';
+  const almacen = await api('PUT', url('a1'), { version: v, modo: 'pedido', serie: 'AC', numero: 80, dia: ayer });
+  assert.equal(almacen.status, 400);
+  assert.equal(almacen.body.error, 'El pedido es de otro almacén');
+  const proveedor = await api('PUT', url('a1'), { version: v, modo: 'pedido', serie: 'AC', numero: 81, dia: ayer });
+  assert.equal(proveedor.status, 400);
+  assert.equal(proveedor.body.error, 'El pedido es de otro proveedor. Cambia antes el proveedor del albarán');
+  const sinProveedor = await api('PUT', url('a2'), { version: v, modo: 'pedido', serie: 'AC', numero: 81, dia: ayer });
+  assert.equal(sinProveedor.status, 400);
+  assert.deepEqual(db.listar(tables.pedidosProveedorAgora), [], 'nada en la copia');
+  assert.equal(db.operaciones.filter((o) => o.tabla === tables.pedidosProveedorAgora && /Write|Put|Delete/.test(o.tipo)).length, 0);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).actualizadoEn, v);
+});
+
+test('vínculo automático: si la propuesta falla tras borrar la elección, 200 con aviso', async () => {
+  montar();
+  sembrarPedido(pedidoAgora());
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], estado: 'sin_pedido', mas: { ...ALB_VINCULO, sinPedido: true } }] });
+  db.interceptar('QueryCommand', tables.pedidosProveedorAgora, () => { throw new Error('Dynamo caído'); });
+  const avisos = [];
+  const original = console.warn;
+  console.warn = (...a) => avisos.push(a.join(' '));
+  let r;
+  try {
+    r = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/vinculo', { version: '2026-11-29T10:00:00.000Z', modo: 'auto' });
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(r.status, 200);
+  assert.match(r.body.aviso, /próxima sincronización/);
+  assert.equal(r.body.albaran.sinPedido, false);
+  assert.ok(avisos.some((a) => /Falló la propuesta automática/.test(a) && /Dynamo caído/.test(a)));
+});
+
 // ─── Flujo completo ───
 
 async function subirYProcesar() {
@@ -737,12 +1064,16 @@ test('flujo completo: PDF con 2 albaranes → 2 albaranes para revisar con cabec
   assert.deepEqual(Object.keys(porNumero).sort(), ['4410', '9001']);
   const sur = porNumero['4410'];
   const norte = porNumero['9001'];
-  assert.equal(sur.estado, 'para_revisar');
+  // Con proveedor y sin pedidos en la copia, la propuesta tras la lectura los deja sin pedido.
+  assert.equal(sur.estado, 'sin_pedido');
+  assert.equal(sur.numCandidatos, 0);
+  assert.equal(sur.pedido, null);
+  assert.equal(sur.duplicado, null);
   assert.equal(sur.cifLeido, CIF_SUR);
   assert.equal(sur.supplierId, '412');
   assert.equal(sur.fechaProveedor, '2026-11-12');
   assert.equal(sur.iaUsada, true);
-  assert.equal(norte.estado, 'para_revisar');
+  assert.equal(norte.estado, 'sin_pedido');
   assert.equal(norte.cifLeido, CIF_NORTE);
   assert.equal(norte.supplierId, '500');
   assert.equal(norte.fechaProveedor, '2026-11-13');
@@ -753,24 +1084,30 @@ test('flujo completo: PDF con 2 albaranes → 2 albaranes para revisar con cabec
   assert.equal(detalle.body.albaran.numeroProveedorNorm, '4410');
   assert.deepEqual(detalle.body.lineas, [{
     indice: 0, descripcionLeida: 'Tomate triturado', cantidadLeida: 2, precioLeido: 6.4, importeLeido: 12.8, cantidad: 2, precio: 6.4,
+    productId: null, productName: null, purchaseUnitId: null, purchaseUnitName: null, pedidoLineIndex: null, precargada: false,
   }]);
   assert.deepEqual(detalle.body.lote, { loteId, estado: 'separado' });
   assert.equal(detalle.body.paginas.length, 1);
+  assert.equal(detalle.body.pedidoVinculado, null);
+  assert.deepEqual(detalle.body.albaran.candidatos, []);
+  assert.ok(detalle.body.albaran.vinculoCalculadoEn);
+  assert.deepEqual(detalle.body.albaran.comprobacion.map((c) => c.clave), ['proveedor', 'numero', 'fecha', 'totales', 'duplicado']);
 
   const meta = db.obtener(tables.albaranesProveedor, { PK: `ALB#${sur.albaranId}`, SK: 'META' });
   assert.equal(meta.gsi_doc_proveedor, '412#4410');
   assert.equal(meta.leyendoDesde, undefined);
-  const bandeja = await api('GET', '/api/albaranes-proveedor/albaranes?warehouseId=101&estado=para_revisar', undefined, ENCARGADO);
+  assert.ok(meta.duplicadoComprobadoEn);
+  const bandeja = await api('GET', '/api/albaranes-proveedor/albaranes?warehouseId=101&estado=sin_pedido', undefined, ENCARGADO);
   assert.equal(bandeja.body.albaranes.length, 2);
 });
 
-test('flujo completo sin IA: para revisar con aviso ia_no_disponible y 0 líneas', async () => {
+test('flujo completo sin IA: sin pedido con aviso ia_no_disponible y 0 líneas', async () => {
   montar({ ia: false });
   const { loteId } = await subirYProcesar();
   const lote = await api('GET', `/api/albaranes-proveedor/lotes/${loteId}`);
   assert.equal(lote.body.albaranes.length, 2);
   for (const a of lote.body.albaranes) {
-    assert.equal(a.estado, 'para_revisar');
+    assert.equal(a.estado, 'sin_pedido');
     assert.equal(a.iaUsada, false);
     assert.ok(a.avisos.some((x) => x.tipo === 'ia_no_disponible'));
     const d = await api('GET', `/api/albaranes-proveedor/albaranes/${a.albaranId}`);

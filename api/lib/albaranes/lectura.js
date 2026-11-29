@@ -31,6 +31,7 @@ import {
 } from './estados.js';
 import { SK_META, clavesAlbaranMeta, pkAlbaran, pkLote, skLineaAlbaran } from './keys.js';
 import { leerLineasConIa, MAX_LINEAS, MAX_PAGINAS_IA, iaLineasDisponible } from './lineasIa.js';
+import { TEXTOS_AVISO_VINCULO, proponerVinculo } from './propuesta.js';
 import { resolverProveedor } from './proveedor.js';
 import { bajar, bajarTexto, claveMiniatura, clavePagina, claveTexto, subir } from './s3.js';
 import { agruparPaginas, datosPagina } from './separacion.js';
@@ -71,6 +72,7 @@ export const TEXTOS_AVISO = Object.freeze({
   totales_no_cuadran: 'Los totales leídos no cuadran con las líneas.',
   paginas_ia_recortadas: `La IA solo ha leído las ${MAX_PAGINAS_IA} primeras páginas del albarán.`,
   sin_datos: 'No se ha podido leer texto en el albarán.',
+  ...TEXTOS_AVISO_VINCULO,
 });
 
 export function aviso(tipo) {
@@ -620,7 +622,15 @@ export async function leerAlbaran(albaranId, leyendoDesde) {
       },
       lineas.map((l, i) => itemLinea(meta.PK, i, l, ahora)),
     );
-    if (ok) await recalcularContadoresLote(meta.loteId);
+    if (ok) {
+      await recalcularContadoresLote(meta.loteId);
+      // La propuesta nunca hace fallar la lectura: si falla, la rehace la sync.
+      try {
+        await proponerVinculo(albaranId, { origen: 'lectura' });
+      } catch (err) {
+        console.warn('[albaranes/lectura] No se pudo proponer el pedido de', albaranId, ':', err?.message || err);
+      }
+    }
     return ok;
   } catch (err) {
     console.warn('[albaranes/lectura] Falló la lectura de', albaranId, ':', err?.message || err);

@@ -6,9 +6,11 @@
  *   ni por estado). Un día que falla se cuenta y no aborta los demás.
  * - Por pedido: Put del META y de cada línea; las líneas que ya no vienen se
  *   borran. Volver a ejecutarla deja la tabla igual (idempotente).
+ * - Si no ha fallado ningún día, guarda `albaranes / estado_sync_pedidos` (la
+ *   ventana de la última sync completa, para la vigencia de la copia).
  * - Después rehace las propuestas de vínculo y reintenta los albaranes atascados
- *   en la lectura. Los motores llegan en otros checkpoints: aquí se seleccionan
- *   los candidatos y se pasan a funciones inyectables que por defecto no hacen nada.
+ *   en la lectura. Los motores se inyectan (el router pasa los reales, para no
+ *   importar en círculo); por defecto no hacen nada.
  * - Sin solapes: `enVuelo` en memoria y cerrojo condicional en Igp_Ajustes
  *   (PK albaranes, SK cerrojo_pedidos_proveedor) con caducidad, que se renueva
  *   tras cada día y se suelta al terminar. Si al renovar ya es de otra
@@ -19,7 +21,7 @@
  */
 
 import crypto from 'node:crypto';
-import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { docClient, tables } from '../db.js';
 import { exportPurchaseOrders } from '../agora/client.js';
 import { batchWriteTodos } from '../dynamo/lotes.js';
@@ -30,6 +32,7 @@ import { SERIE_PEDIDO_MIA } from '../mia/contadorPedido.js';
 import { listWarehouseIds } from '../mia/localAlmacen.js';
 import { leerConfigAlbaranes } from './config.js';
 import { MOTIVOS_PERMANENTES } from './estados.js';
+import { PK_ESTADO_SYNC, SK_ESTADO_SYNC } from './pedidosCopia.js';
 import {
   GSI_ALMACEN_CREADO,
   PREFIJO_LINEA,
@@ -49,7 +52,8 @@ export const MENSAJE_EN_CURSO = 'Ya hay una sincronización de pedidos a proveed
 
 /** Un albarán en `leyendo` desde hace más de esto se da por atascado. */
 export const MINUTOS_LECTURA_ATASCADA = 10;
-export const ESTADOS_PROPUESTA = Object.freeze(['para_revisar', 'con_diferencias', 'sin_pedido']);
+/** Estados que pasan al motor de vínculo; qué se repropone lo decide el motor. */
+export const ESTADOS_VINCULO = Object.freeze(['para_revisar', 'con_diferencias', 'sin_pedido', 'listo_confirmar']);
 export const ESTADOS_REINTENTO = Object.freeze(['pendiente_separacion', 'leyendo', 'error_lectura']);
 /** Reintentos automáticos por albarán (`intentos`); el manual no tiene tope. */
 export const MAX_INTENTOS_AUTOMATICOS = 3;
@@ -65,6 +69,20 @@ const DIA_MADRID = new Intl.DateTimeFormat('en-CA', {
 });
 
 let enVuelo = null;
+
+let fuentes = { exportPurchaseOrders, listarAlmacenes: listWarehouseIds };
+
+/**
+ * Sustituye Ágora y el listado de almacenes por defecto (pruebas de la ruta,
+ * que no pasa opciones). Devuelve la función de restaurar.
+ */
+export function fijarFuentesSync(nuevas = {}) {
+  const anterior = fuentes;
+  fuentes = { ...fuentes, ...nuevas };
+  return () => {
+    fuentes = anterior;
+  };
+}
 
 function texto(valor) {
   return valor == null ? '' : String(valor).trim();
@@ -212,26 +230,17 @@ async function clavesGuardadas(pk) {
   return sks;
 }
 
-/** Guarda los pedidos de un día. Lanza si falla cualquier escritura. */
-async function guardarDia(pedidos, dia, sincronizadoEn, resumen) {
+/**
+ * Escribe META y líneas de cada pedido y borra las líneas que ya no vienen.
+ * @param {Array<{ meta: object, lineas: object[] }>} pedidos sin claves repetidas.
+ * @returns {Promise<{ nuevos: number, actualizados: number, lineasBorradas: number }>}
+ */
+async function escribirPedidos(pedidos) {
   const items = [];
   const borrar = [];
   let nuevos = 0;
   let actualizados = 0;
-  // Un mismo pedido repetido en la respuesta: vale el último (BatchWrite no
-  // admite dos veces la misma clave).
-  const porPk = new Map();
-  for (const po of pedidos) {
-    const r = itemsPedido(po, dia, sincronizadoEn);
-    if (!r) {
-      resumen.descartados += 1;
-      continue;
-    }
-    porPk.delete(r.meta.PK);
-    porPk.set(r.meta.PK, r);
-  }
-  const leidos = porPk.size;
-  for (const r of porPk.values()) {
+  for (const r of pedidos) {
     const previos = await clavesGuardadas(r.meta.PK);
     if (previos.includes(SK_META)) actualizados += 1;
     else nuevos += 1;
@@ -245,10 +254,65 @@ async function guardarDia(pedidos, dia, sincronizadoEn, resumen) {
   for (const Key of borrar) {
     await docClient.send(new DeleteCommand({ TableName: tables.pedidosProveedorAgora, Key }));
   }
-  resumen.leidos += leidos;
-  resumen.nuevos += nuevos;
-  resumen.actualizados += actualizados;
-  resumen.lineasBorradas += borrar.length;
+  return { nuevos, actualizados, lineasBorradas: borrar.length };
+}
+
+/** Guarda los pedidos de un día. Lanza si falla cualquier escritura. */
+async function guardarDia(pedidos, dia, sincronizadoEn, resumen) {
+  // Un mismo pedido repetido en la respuesta: vale el último (BatchWrite no
+  // admite dos veces la misma clave).
+  const porPk = new Map();
+  for (const po of pedidos) {
+    const r = itemsPedido(po, dia, sincronizadoEn);
+    if (!r) {
+      resumen.descartados += 1;
+      continue;
+    }
+    r.meta.copiadoPor = 'sync';
+    porPk.delete(r.meta.PK);
+    porPk.set(r.meta.PK, r);
+  }
+  const escritos = await escribirPedidos([...porPk.values()]);
+  resumen.leidos += porPk.size;
+  resumen.nuevos += escritos.nuevos;
+  resumen.actualizados += escritos.actualizados;
+  resumen.lineasBorradas += escritos.lineasBorradas;
+}
+
+/**
+ * Copia un pedido elegido en el buscador de Ágora (`copiadoPor: 'busqueda'`),
+ * con la misma escritura que la sync.
+ * @returns {Promise<{ meta: object, lineas: object[] } | null>} `null` si no tiene serie y número.
+ */
+export async function guardarPedidoSuelto(po, dia) {
+  const r = itemsPedido(po, dia, new Date().toISOString());
+  if (!r) return null;
+  r.meta.copiadoPor = 'busqueda';
+  await escribirPedidos([r]);
+  return r;
+}
+
+/**
+ * `albaranes / estado_sync_pedidos` tras una sync sin días con error, solo si
+ * el cerrojo sigue siendo de esta ejecución.
+ * @returns {Promise<object | null>} el estado guardado, o `null` si no se pudo.
+ */
+async function guardarEstadoSync(ejecucion, { sincronizadoEn, desde, hasta }) {
+  const estado = { sincronizadoEn, desde, hasta, ejecucion };
+  await docClient.send(new TransactWriteCommand({
+    TransactItems: [
+      {
+        ConditionCheck: {
+          TableName: tables.ajustes,
+          Key: { PK: PK_CERROJO, SK: SK_CERROJO },
+          ConditionExpression: 'ejecucion = :eje',
+          ExpressionAttributeValues: { ':eje': ejecucion },
+        },
+      },
+      { Put: { TableName: tables.ajustes, Item: { PK: PK_ESTADO_SYNC, SK: SK_ESTADO_SYNC, ...estado } } },
+    ],
+  }));
+  return estado;
 }
 
 // ─── Candidatos de los pasos posteriores ───
@@ -283,9 +347,9 @@ export async function listarAlbaranesPorEstado(almacenes, desde, estados) {
   return out;
 }
 
-/** Sin pedido elegido a mano ni «Sin pedido» marcado por el usuario. */
+/** Sin pedido elegido a mano, ni «Sin pedido» del usuario, ni revisado. */
 export function esCandidatoPropuesta(albaran) {
-  return albaran?.pedido?.manual !== true && albaran?.sinPedido !== true;
+  return albaran?.pedido?.manual !== true && albaran?.sinPedido !== true && !albaran?.revisadoPor;
 }
 
 /**
@@ -409,8 +473,8 @@ export function mensajeResumen(r) {
 }
 
 async function ejecutar(opts) {
-  const exportar = opts.exportPurchaseOrders || exportPurchaseOrders;
-  const listarAlmacenes = opts.listarAlmacenes || listWarehouseIds;
+  const exportar = opts.exportPurchaseOrders || fuentes.exportPurchaseOrders;
+  const listarAlmacenes = opts.listarAlmacenes || fuentes.listarAlmacenes;
   const rehacerPropuestas = opts.rehacerPropuestas || (async () => 0);
   const reintentarLecturas = opts.reintentarLecturas || (async () => 0);
   const pausaMs = opts.pausaEntreDiasMs ?? PAUSA_ENTRE_DIAS_MS;
@@ -466,15 +530,24 @@ async function ejecutar(opts) {
       };
     }
 
+    let estadoSync = null;
+    if (resumen.diasConError === 0 && dias.length > 0) {
+      try {
+        estadoSync = await guardarEstadoSync(ejecucion, { sincronizadoEn, desde: dias[0], hasta: dias.at(-1) });
+      } catch (err) {
+        console.warn('[albaranes/pedidos/sync] No se pudo guardar el estado de la sync:', err?.message || err);
+        resumen.errores.push({ paso: 'estado_sync', error: mensajeSeguro(err, 'Error guardando el estado de la sincronización') });
+      }
+    }
+
     // Candidatos de los pasos posteriores: albaranes creados dentro de la ventana.
     try {
       const desde = new Date(ahoraMs - config.diasVentana * 86_400_000).toISOString();
       const almacenes = [...new Set((await listarAlmacenes()).map(normalizeWarehouseId))]
         .filter((w) => w && w !== '000000');
-      const ctx = { ahora, config, ejecucion };
-      const paraPropuesta = (await listarAlbaranesPorEstado(almacenes, desde, ESTADOS_PROPUESTA))
-        .filter(esCandidatoPropuesta);
-      resumen.propuestasRehechas = await pasoPosterior('propuestas', rehacerPropuestas, paraPropuesta, ctx, resumen);
+      const ctx = { ahora, config, ejecucion, ...(estadoSync && { estadoSync }) };
+      const paraVinculo = await listarAlbaranesPorEstado(almacenes, desde, ESTADOS_VINCULO);
+      resumen.propuestasRehechas = await pasoPosterior('propuestas', rehacerPropuestas, paraVinculo, ctx, resumen);
       const enReintento = await listarAlbaranesPorEstado(almacenes, desde, ESTADOS_REINTENTO);
       const atascados = enReintento.filter((a) => esLecturaAtascada(a, ahoraMs));
       // Lotes de todos los albaranes aún sin leer, sin filtrar por intentos ni

@@ -23,6 +23,7 @@ import {
   transicionAlbaran,
 } from './estados.js';
 import { aplicarClavesGsi } from '../clavesIndice.js';
+import { comprobacionAlbaran } from './vinculo.js';
 import {
   GSI_ALMACEN_CREADO,
   PREFIJO_LINEA,
@@ -256,6 +257,37 @@ export async function guardarLectura(albaranId, leyendoDesde, meta, lineas) {
 }
 
 /**
+ * Sustituye todas las líneas del albarán si sigue como se vio (`desde` y
+ * `actualizadoEn`), con el patrón de `guardarLectura`: se queda el albarán con
+ * una marca nueva en `actualizadoEn`, cambia las líneas y cierra el META con
+ * la misma condición sobre esa marca.
+ *
+ * @param {string} albaranId
+ * @param {{ desde: string | string[], actualizadoEn: string }} condicion
+ * @param {object[]} lineas ítems `LINEA#nnn` completos.
+ * @param {{ set?: object, remove?: string[], claves?: object }} [meta]
+ * @returns {Promise<boolean>} `false` si otro se ha adelantado (no se escribe nada).
+ */
+export async function reemplazarLineas(albaranId, condicion, lineas, meta = {}) {
+  const marca = new Date().toISOString();
+  const tomado = await transicionAlbaran(albaranId, {
+    desde: condicion.desde,
+    actualizadoEn: condicion.actualizadoEn,
+    set: { actualizadoEn: marca },
+  });
+  if (!tomado) return false;
+  await borrarLineas(albaranId);
+  if (lineas.length) await batchWriteTodos(TABLA(), lineas);
+  return transicionAlbaran(albaranId, {
+    desde: condicion.desde,
+    actualizadoEn: marca,
+    set: { ...(meta.set || {}) },
+    remove: meta.remove || [],
+    claves: meta.claves,
+  });
+}
+
+/**
  * Aplica una nueva separación en una sola transacción: el lote con su versión y
  * cada albarán con el estado en que se vio.
  *
@@ -360,6 +392,52 @@ export function progresoDe(albaranes) {
 
 const nulo = (v) => (v === undefined || v === '' ? null : v);
 
+export function aPedidoRef(p) {
+  if (!p || typeof p !== 'object' || !p.serie) return null;
+  return {
+    serie: p.serie,
+    numero: Number(p.numero),
+    fecha: nulo(p.fecha),
+    origen: nulo(p.origen),
+    supplierId: nulo(p.supplierId),
+    puntuacion: p.puntuacion ?? null,
+    manual: p.manual === true,
+    elegidoEn: nulo(p.elegidoEn),
+  };
+}
+
+export function aDuplicado(d) {
+  if (!d || typeof d !== 'object' || !d.en) return null;
+  return {
+    en: d.en,
+    referencia: nulo(d.referencia),
+    albaranId: nulo(d.albaranId),
+    estado: nulo(d.estado),
+    serie: nulo(d.serie),
+    numero: d.numero ?? null,
+    fecha: nulo(d.fecha),
+    warehouseId: nulo(d.warehouseId),
+    comprobadoEn: nulo(d.comprobadoEn),
+  };
+}
+
+export function aCandidato(c) {
+  const d = c?.desglose || {};
+  return {
+    serie: c.serie,
+    numero: Number(c.numero),
+    fecha: nulo(c.fecha),
+    status: nulo(c.status),
+    origen: nulo(c.origen),
+    importe: c.importe ?? null,
+    numLineas: Number(c.numLineas) || 0,
+    puntuacion: c.puntuacion ?? 0,
+    porcentaje: c.porcentaje ?? Math.round((c.puntuacion ?? 0) * 100),
+    desglose: { fecha: d.fecha ?? null, productos: d.productos ?? null, importe: d.importe ?? null },
+    motivos: Array.isArray(c.motivos) ? c.motivos.map(String) : [],
+  };
+}
+
 export function aResumen(meta) {
   if (!meta) return null;
   const avisos = Array.isArray(meta.avisos) ? meta.avisos : [];
@@ -391,16 +469,30 @@ export function aResumen(meta) {
     numPaginas: Array.isArray(meta.paginas) ? meta.paginas.length : 0,
     avisos: avisos.map((a) => ({ tipo: a.tipo, nivel: a.nivel, texto: a.texto })),
     numAvisos: Number.isFinite(meta.numAvisos) ? meta.numAvisos : avisos.length,
+    pedido: aPedidoRef(meta.pedido),
+    sinPedido: meta.sinPedido === true,
+    numCandidatos: Number.isFinite(meta.numCandidatos)
+      ? meta.numCandidatos
+      : (Array.isArray(meta.candidatos) ? meta.candidatos.length : 0),
+    duplicado: aDuplicado(meta.duplicado),
   };
 }
 
-export function aDetalle(meta) {
+/**
+ * @param {object} meta
+ * @param {{ config?: { diasAvisoFecha: number } }} [opts] para la comprobación de la fecha.
+ */
+export function aDetalle(meta, { config } = {}) {
   if (!meta) return null;
   return {
     ...aResumen(meta),
     empresaId: nulo(meta.empresaId),
     numeroProveedorNorm: nulo(meta.numeroProveedorNorm),
     paginas: (meta.paginas || []).map((r) => ({ archivo: r.archivo, pagina: r.pagina })),
+    candidatos: (Array.isArray(meta.candidatos) ? meta.candidatos : []).map(aCandidato),
+    vinculoCalculadoEn: nulo(meta.vinculoCalculadoEn),
+    lineasPrecargadas: nulo(meta.lineasPrecargadas),
+    comprobacion: comprobacionAlbaran(meta, config),
   };
 }
 
@@ -413,6 +505,12 @@ export function aLinea(it) {
     importeLeido: it.importeLeido ?? null,
     cantidad: it.cantidad ?? 0,
     precio: it.precio ?? 0,
+    productId: nulo(it.productId),
+    productName: nulo(it.productName),
+    purchaseUnitId: nulo(it.purchaseUnitId),
+    purchaseUnitName: nulo(it.purchaseUnitName),
+    pedidoLineIndex: it.pedidoLineIndex ?? null,
+    precargada: it.precargada === true,
   };
 }
 

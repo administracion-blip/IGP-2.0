@@ -1,6 +1,7 @@
 /**
  * Albaranes de proveedor (subida, lectura, vínculo con pedido y envío a Ágora).
- * Contrato en docs/tasks/albaranes-proveedor-plan-c.md.
+ * Contrato en docs/tasks/albaranes-proveedor-plan-c.md y, para el vínculo con
+ * el pedido y los duplicados, en docs/tasks/albaranes-proveedor-plan-d.md.
  *
  * Permisos:
  *  - albaranes.ver
@@ -11,7 +12,7 @@
  *
  * Primero el permiso; después el alcance por almacén con `permiteAlmacen`, con
  * el almacén del lote o del albarán (403 con `MENSAJE_SIN_ACCESO_LOCAL`).
- * Nada escribe en Ágora: los proveedores solo se leen.
+ * Nada escribe en Ágora: proveedores y pedidos solo se leen.
  */
 import crypto from 'node:crypto';
 import { Router } from 'express';
@@ -24,7 +25,25 @@ import { multerPerfil, validarSubidas } from '../lib/seguridad/subidas.js';
 import { cargarContextoAcceso } from '../lib/tasks/acceso.js';
 import { contarPaginasPdf } from '../lib/documentos/pdfTexto.js';
 import { normalizeCif } from '../lib/empresaCif.js';
-import { sincronizarPedidosProveedor } from '../lib/albaranes/syncPedidos.js';
+import { diaIso } from '../lib/clavesIndice.js';
+import { leerConfigAlbaranes } from '../lib/albaranes/config.js';
+import { ESTADOS_VINCULO, itemsPedido, sincronizarPedidosProveedor } from '../lib/albaranes/syncPedidos.js';
+import { aPedidoVista, getPedido, leerEstadoSync } from '../lib/albaranes/pedidosCopia.js';
+import {
+  MENSAJE_CAMBIADO,
+  MENSAJE_ESTADO,
+  aplicarVinculoManual,
+  proponerVinculo,
+  quitarLineasPrecargadas,
+  rehacerPropuestas,
+} from '../lib/albaranes/propuesta.js';
+import {
+  MENSAJE_DEMASIADAS,
+  diaEnCache,
+  filtrarBusqueda,
+  pedidosAgoraDelDia,
+  permitirBusqueda,
+} from '../lib/albaranes/busquedaAgora.js';
 import {
   ESTADOS,
   ESTADOS_EDITABLES,
@@ -41,7 +60,10 @@ import {
   normalizeSupplierId,
   normalizeWarehouseId,
   pkLote,
+  pkPedido,
 } from '../lib/albaranes/keys.js';
+import { batchGetTodos } from '../lib/dynamo/lotes.js';
+import { tables } from '../lib/db.js';
 import {
   claveMiniatura,
   claveOriginal,
@@ -108,6 +130,19 @@ const CAMPOS_LECTURA = [
   'intentos',
 ];
 const CAMPOS_PROVEEDOR = ['supplierId', 'proveedorNombre', 'empresaId'];
+/** Lo que se borra del vínculo al releer (el pedido, solo si no es manual). */
+const CAMPOS_VINCULO = [
+  'candidatos',
+  'numCandidatos',
+  'duplicado',
+  'duplicadoComprobadoEn',
+  'vinculoCalculadoEn',
+  'lineasPrecargadas',
+  'sinPedido',
+];
+/** Días hacia atrás y hacia delante que admite el buscador de pedidos en Ágora. */
+const DIAS_BUSQUEDA_ATRAS = 365;
+const DIAS_BUSQUEDA_DELANTE = 7;
 
 function sinAcceso(res) {
   return res.status(403).json({ error: MENSAJE_SIN_ACCESO_LOCAL });
@@ -121,6 +156,23 @@ function idValido(valor) {
 function warehouseIdValido(valor) {
   const wid = normalizeWarehouseId(valor);
   return wid && wid !== '000000' ? wid : '';
+}
+
+function sumarDias(dia, n) {
+  const [y, m, d] = dia.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** `YYYY-MM-DD` entre hoy − 365 y hoy + 7 (Madrid); '' si no. */
+function diaBusquedaValido(valor) {
+  const s = String(valor ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || diaIso(s) !== s) return '';
+  const hoy = hoyMadrid();
+  return s >= sumarDias(hoy, -DIAS_BUSQUEDA_ATRAS) && s <= sumarDias(hoy, DIAS_BUSQUEDA_DELANTE) ? s : '';
+}
+
+function usuarioId(req) {
+  return String(req.user?.sub ?? req.user?.id_usuario ?? '');
 }
 
 // ─── Vistas ───
@@ -205,7 +257,10 @@ router.post(
   requireAnyPermission('ajustes.sincronizaciones.pedidos_proveedor', 'albaranes.configurar'),
   async (req, res) => {
     try {
-      const result = await sincronizarPedidosProveedor({ reintentarLecturas: reintentarAtascados });
+      const result = await sincronizarPedidosProveedor({
+        rehacerPropuestas,
+        reintentarLecturas: reintentarAtascados,
+      });
       req.log?.info?.(
         { ...result, errores: result.errores?.length },
         '[albaranes-proveedor/pedidos/sync] Completado',
@@ -428,7 +483,12 @@ router.put(`${BASE}/lotes/:loteId/separacion`, requirePermission('albaranes.subi
         albaranId: id,
         estadoVisto: a.estado,
         set: { estado: ESTADOS.LEYENDO, leyendoDesde: ahora, paginas: paginasDe.get(id), actualizadoEn: ahora },
-        remove: [...CAMPOS_LECTURA, ...(manual ? [] : CAMPOS_PROVEEDOR)],
+        remove: [
+          ...CAMPOS_LECTURA,
+          ...(manual ? [] : CAMPOS_PROVEEDOR),
+          ...CAMPOS_VINCULO,
+          ...(a?.pedido?.manual === true ? [] : ['pedido']),
+        ],
         claves: { set: {}, remove: ['gsi_doc_proveedor'] },
       };
     });
@@ -465,21 +525,158 @@ router.put(`${BASE}/lotes/:loteId/separacion`, requirePermission('albaranes.subi
 
 // ─── Albarán ───
 
+/** Pedido vinculado tal como está en la copia; `null` si no hay o no se encuentra. */
+async function pedidoVinculadoVista(meta) {
+  if (!meta.pedido?.serie) return null;
+  try {
+    const [p, estadoSync] = await Promise.all([getPedido(meta.pedido.serie, meta.pedido.numero), leerEstadoSync()]);
+    return p ? aPedidoVista(p.meta, p.lineas, estadoSync) : null;
+  } catch (err) {
+    console.warn('[albaranes-proveedor] No se pudo leer el pedido vinculado de', meta.albaranId, ':', err?.message || err);
+    return null;
+  }
+}
+
+/** Cuerpo de `GET /albaranes/:albaranId` (también la respuesta de los cambios de vínculo). */
+async function vistaAlbaran(meta) {
+  const [lote, lineas, config, pedidoVinculado] = await Promise.all([
+    getLote(meta.loteId),
+    getLineas(meta.albaranId),
+    leerConfigAlbaranes(),
+    pedidoVinculadoVista(meta),
+  ]);
+  return {
+    albaran: aDetalle(meta, { config }),
+    lineas: lineas.map(aLinea),
+    paginas: lote ? await paginasVista(lote, meta.paginas || []) : [],
+    lote: { loteId: meta.loteId, estado: lote?.estado ?? null },
+    pedidoVinculado,
+  };
+}
+
 router.get(`${BASE}/albaranes/:albaranId`, requirePermission('albaranes.ver'), async (req, res) => {
   try {
     const meta = await albaranConAcceso(req, res);
     if (!meta) return undefined;
-    const [lote, lineas] = await Promise.all([getLote(meta.loteId), getLineas(meta.albaranId)]);
-    return res.json({
-      albaran: aDetalle(meta),
-      lineas: lineas.map(aLinea),
-      paginas: lote ? await paginasVista(lote, meta.paginas || []) : [],
-      lote: { loteId: meta.loteId, estado: lote?.estado ?? null },
-    });
+    return res.json(await vistaAlbaran(meta));
   } catch (err) {
     return responderError(res, err, { mensaje: 'Error leyendo el albarán' });
   }
 });
+
+// ─── Vínculo con el pedido ───
+
+const MODOS_VINCULO = ['pedido', 'sin_pedido', 'auto'];
+
+router.put(`${BASE}/albaranes/:albaranId/vinculo`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const body = req.body || {};
+    if (typeof body.version !== 'string' || !body.version) {
+      return res.status(400).json({ error: 'Falta la versión del albarán' });
+    }
+    if (!MODOS_VINCULO.includes(body.modo)) return res.status(400).json({ error: 'Modo de vínculo no válido' });
+    const eleccion = { modo: body.modo };
+    if (body.modo === 'pedido') {
+      eleccion.serie = String(body.serie ?? '').trim();
+      eleccion.numero = Number(body.numero);
+      if (!pkPedido(eleccion.serie, body.numero) || !Number.isInteger(eleccion.numero)) {
+        return res.status(400).json({ error: 'Indica la serie y el número del pedido' });
+      }
+      if (body.dia != null && body.dia !== '') {
+        eleccion.dia = diaBusquedaValido(body.dia);
+        if (!eleccion.dia) return res.status(400).json({ error: 'Día no válido: entre hace un año y dentro de 7 días' });
+      }
+    }
+    if (body.version !== meta.actualizadoEn) {
+      return res.status(409).json({ error: 'El albarán ha cambiado mientras lo editabas: recárgalo' });
+    }
+    if (!ESTADOS_VINCULO.includes(meta.estado)) return res.status(409).json({ error: MENSAJE_ESTADO });
+    if (eleccion.dia && !diaEnCache(eleccion.dia) && !(await getPedido(eleccion.serie, eleccion.numero))
+      && !permitirBusqueda(usuarioId(req))) {
+      return res.status(429).json({ error: MENSAJE_DEMASIADAS });
+    }
+    const r = await aplicarVinculoManual(meta, eleccion, req.user);
+    const vista = await vistaAlbaran(await getAlbaran(meta.albaranId));
+    return res.json(r?.aviso ? { ...vista, aviso: r.aviso } : vista);
+  } catch (err) {
+    if (esConflicto(err)) return res.status(409).json({ error: MENSAJE_CAMBIADO });
+    return responderError(res, err, { mensaje: 'Error guardando el vínculo con el pedido' });
+  }
+});
+
+router.post(
+  `${BASE}/albaranes/:albaranId/vinculo/recalcular`,
+  requirePermission('albaranes.subir'),
+  async (req, res) => {
+    try {
+      const meta = await albaranConAcceso(req, res);
+      if (!meta) return undefined;
+      if (!ESTADOS_VINCULO.includes(meta.estado)) return res.status(409).json({ error: MENSAJE_ESTADO });
+      const r = await proponerVinculo(meta.albaranId, { origen: 'recalcular', meta });
+      if (!r.ok) return res.status(409).json({ error: MENSAJE_CAMBIADO });
+      return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+    } catch (err) {
+      return responderError(res, err, { mensaje: 'Error calculando el vínculo con el pedido' });
+    }
+  },
+);
+
+router.get(
+  `${BASE}/albaranes/:albaranId/pedidos-agora`,
+  requirePermission('albaranes.subir'),
+  async (req, res) => {
+    try {
+      const meta = await albaranConAcceso(req, res);
+      if (!meta) return undefined;
+      const dia = diaBusquedaValido(req.query.dia);
+      if (!dia) return res.status(400).json({ error: 'Día no válido: entre hace un año y dentro de 7 días' });
+      const todos = String(req.query.todos ?? '') === '1';
+      const supplierId = normalizeSupplierId(meta.supplierId);
+      const filtradoPorProveedor = !todos && Boolean(supplierId);
+      if (!diaEnCache(dia) && !permitirBusqueda(usuarioId(req))) {
+        return res.status(429).json({ error: MENSAJE_DEMASIADAS });
+      }
+      let brutos;
+      try {
+        brutos = await pedidosAgoraDelDia(dia);
+      } catch (err) {
+        return responderError(res, err, { mensaje: 'No se ha podido consultar Ágora', status: 502 });
+      }
+      const ahora = new Date().toISOString();
+      const convertidos = brutos.map((po) => itemsPedido(po, dia, ahora)).filter(Boolean);
+      const filtrados = filtrarBusqueda(convertidos, {
+        warehouseId: meta.warehouseId,
+        supplierId,
+        todos: !filtradoPorProveedor,
+      });
+      const enCopia = new Set((await batchGetTodos(
+        tables.pedidosProveedorAgora,
+        filtrados.map((p) => ({ PK: p.meta.PK, SK: SK_META })),
+        { projection: 'PK' },
+      )).map((it) => it.PK));
+      const pedidos = filtrados
+        .map(({ meta: m }) => ({
+          serie: m.serie,
+          numero: m.numero,
+          fecha: m.fecha,
+          status: m.status || null,
+          supplierId: m.supplierId || null,
+          supplierName: m.supplierName || null,
+          warehouseId: m.warehouseId,
+          numLineas: m.numLineas,
+          importe: m.importe,
+          pendiente: m.pendiente === true,
+          enCopia: enCopia.has(m.PK),
+        }))
+        .sort((a, b) => String(a.serie).localeCompare(String(b.serie)) || a.numero - b.numero);
+      return res.json({ dia, filtradoPorProveedor, pedidos });
+    } catch (err) {
+      return responderError(res, err, { mensaje: 'Error buscando pedidos en Ágora' });
+    }
+  },
+);
 
 router.get(
   `${BASE}/albaranes/:albaranId/proveedores-candidatos`,
@@ -520,6 +717,8 @@ router.put(`${BASE}/albaranes/:albaranId/proveedor`, requirePermission('albarane
     const empresa = proveedor.cif ? await empresaPorCif(proveedor.cif) : null;
 
     const avisos = (Array.isArray(meta.avisos) ? meta.avisos : []).filter((a) => !String(a?.tipo).startsWith('proveedor_'));
+    // Un pedido de otro proveedor se quita aunque fuera manual.
+    const quitarPedido = Boolean(meta.pedido) && normalizeSupplierId(meta.pedido.supplierId) !== supplierId;
     const ok = await transicionAlbaran(meta.albaranId, {
       desde: meta.estado,
       actualizadoEn: meta.actualizadoEn,
@@ -530,8 +729,15 @@ router.put(`${BASE}/albaranes/:albaranId/proveedor`, requirePermission('albarane
         numAvisos: avisos.length,
         ...(proveedor.nombre && { proveedorNombre: proveedor.nombre }),
         ...(empresa?.empresaId && { empresaId: empresa.empresaId }),
+        ...(quitarPedido && meta.estado === ESTADOS.CON_DIFERENCIAS && { estado: ESTADOS.PARA_REVISAR }),
       },
-      remove: [...(proveedor.nombre ? [] : ['proveedorNombre']), ...(empresa?.empresaId ? [] : ['empresaId'])],
+      remove: [
+        ...(proveedor.nombre ? [] : ['proveedorNombre']),
+        ...(empresa?.empresaId ? [] : ['empresaId']),
+        ...(quitarPedido ? ['pedido'] : []),
+        // «Sin pedido» se eligió para el proveedor anterior: decide la propuesta.
+        'sinPedido',
+      ],
       claves: clavesAlbaranMeta({
         warehouseId: meta.warehouseId,
         creadoEn: meta.creadoEn,
@@ -541,6 +747,18 @@ router.put(`${BASE}/albaranes/:albaranId/proveedor`, requirePermission('albarane
       }),
     });
     if (!ok) return res.status(409).json({ error: 'El albarán ha cambiado: recárgalo' });
+    // El proveedor ya está guardado: lo que sigue no hace fallar la petición.
+    try {
+      if (quitarPedido) {
+        const tras = await getAlbaran(meta.albaranId);
+        if (tras && !(await quitarLineasPrecargadas(tras))) {
+          console.warn('[albaranes-proveedor] El albarán cambió al quitar las líneas precargadas:', meta.albaranId);
+        }
+      }
+      await proponerVinculo(meta.albaranId, { origen: 'proveedor' });
+    } catch (err) {
+      console.warn('[albaranes-proveedor] No se pudo proponer el pedido tras cambiar el proveedor:', err?.message || err);
+    }
     return res.json({ ok: true, albaran: aResumen(await getAlbaran(meta.albaranId)) });
   } catch (err) {
     return responderError(res, err, { mensaje: 'Error guardando el proveedor' });
