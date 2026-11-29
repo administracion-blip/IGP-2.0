@@ -223,10 +223,11 @@ type ProductRowProps = {
   onEditar: (producto: Producto) => void;
   valorCelda: (item: Producto, col: string) => string;
   puedeEditar: boolean;
+  igpMarcado: boolean;
 };
 
 const ProductRow = memo(function ProductRow({
-  producto, rowId, isSelected, isLastRow, columnas, anchoDe, onToggleSelect, onToggleIGP, onEditar, valorCelda, puedeEditar,
+  producto, rowId, isSelected, isLastRow, columnas, anchoDe, onToggleSelect, onToggleIGP, onEditar, valorCelda, puedeEditar, igpMarcado,
 }: ProductRowProps) {
   const handlePress = useCallback((e: any) => {
     if (!rowId) return;
@@ -293,7 +294,6 @@ const ProductRow = memo(function ProductRow({
           );
         }
         if (isIGP) {
-          const igpVal = producto.IGP === true || producto.IGP === 'true';
           return (
             <TouchableOpacity
               key={col}
@@ -307,9 +307,9 @@ const ProductRow = memo(function ProductRow({
               activeOpacity={0.7}
             >
               <MaterialIcons
-                name={igpVal ? 'check-box' : 'check-box-outline-blank'}
+                name={igpMarcado ? 'check-box' : 'check-box-outline-blank'}
                 size={18}
-                color={igpVal ? colors.accent : colors.textMuted}
+                color={igpMarcado ? colors.accent : colors.textMuted}
               />
             </TouchableOpacity>
           );
@@ -393,23 +393,60 @@ export default function ProductosScreen() {
     return id != null ? String(id) : '';
   }, []);
 
+  // El catálogo no se copia al marcar IGP: solo se apunta el valor de esa fila.
+  const igpLocalRef = useRef<Record<string, boolean>>({});
+  const [igpLocal, setIgpLocal] = useState<Record<string, boolean>>({});
+
+  const ponerIgpLocal = useCallback((cambios: Record<string, boolean | undefined>) => {
+    setIgpLocal((prev) => {
+      const next = { ...prev };
+      for (const [id, valor] of Object.entries(cambios)) {
+        if (valor === undefined) delete next[id];
+        else next[id] = valor;
+      }
+      igpLocalRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const marcaCatalogoRef = useRef({ lastFetch, productos: productosAgora });
+  useEffect(() => {
+    const prev = marcaCatalogoRef.current;
+    const listaNueva = prev.productos !== productosAgora;
+    const marcaNueva = prev.lastFetch !== lastFetch;
+    marcaCatalogoRef.current = { lastFetch, productos: productosAgora };
+    if (!listaNueva || !marcaNueva) return;
+    if (Object.keys(igpLocalRef.current).length === 0) return;
+    igpLocalRef.current = {};
+    setIgpLocal({});
+  }, [lastFetch, productosAgora]);
+
+  const igpMarcadoDe = useCallback((p: Producto): boolean => {
+    const id = getProductId(p);
+    if (id && Object.prototype.hasOwnProperty.call(igpLocal, id)) return igpLocal[id];
+    return p.IGP === true || p.IGP === 'true';
+  }, [getProductId, igpLocal]);
+
   const toggleAgoraProductIGP = useCallback(
     async (producto: Producto) => {
       const idStr = getProductId(producto);
       if (!idStr) return;
-      const actual = producto.IGP === true || producto.IGP === 'true';
+      const estaba = Object.prototype.hasOwnProperty.call(igpLocalRef.current, idStr);
+      const anterior = estaba ? igpLocalRef.current[idStr] : undefined;
+      const actual = estaba ? anterior! : producto.IGP === true || producto.IGP === 'true';
       const nuevoVal = !actual;
-      updateProductoLocal(idStr, { IGP: nuevoVal });
+      ponerIgpLocal({ [idStr]: nuevoVal });
       try {
-        await apiFetch(`/api/agora/products/${encodeURIComponent(idStr)}`, {
+        const res = await apiFetch(`/api/agora/products/${encodeURIComponent(idStr)}`, {
           method: 'PATCH',
           body: JSON.stringify({ IGP: nuevoVal }),
         });
+        if (!res.ok) throw new Error('no');
       } catch {
-        updateProductoLocal(idStr, { IGP: !nuevoVal });
+        if (igpLocalRef.current[idStr] === nuevoVal) ponerIgpLocal({ [idStr]: anterior });
       }
     },
-    [updateProductoLocal, getProductId]
+    [getProductId, ponerIgpLocal]
   );
 
   const { show: showToast, ToastView } = useLocalToast();
@@ -419,7 +456,22 @@ export default function ProductosScreen() {
       if (selectedIds.size === 0) return;
       setBatchUpdating(true);
       const ids = [...selectedIds];
-      ids.forEach((id) => updateProductoLocal(id, { IGP: nuevoVal }));
+      const anteriores: Record<string, boolean | undefined> = {};
+      const cambios: Record<string, boolean | undefined> = {};
+      for (const id of ids) {
+        anteriores[id] = Object.prototype.hasOwnProperty.call(igpLocalRef.current, id)
+          ? igpLocalRef.current[id]
+          : undefined;
+        cambios[id] = nuevoVal;
+      }
+      ponerIgpLocal(cambios);
+      const revertir = (fallidos: string[]) => {
+        const vuelta: Record<string, boolean | undefined> = {};
+        for (const id of fallidos) {
+          if (igpLocalRef.current[id] === nuevoVal) vuelta[id] = anteriores[id];
+        }
+        if (Object.keys(vuelta).length > 0) ponerIgpLocal(vuelta);
+      };
       try {
         const res = await apiFetch('/api/agora/products/igp/batch', {
           method: 'PATCH',
@@ -430,6 +482,7 @@ export default function ProductosScreen() {
         const data = await res.json();
         if (data.ok) {
           if (data.totalFallidos > 0) {
+            revertir(Array.isArray(data.idsFallidos) ? data.idsFallidos.map(String) : ids);
             showToast(
               'Actualización parcial',
               `${data.totalActualizados} actualizados. ${data.totalFallidos} fallaron.`,
@@ -439,15 +492,17 @@ export default function ProductosScreen() {
             showToast('IGP actualizado', `${data.totalActualizados} registro(s) actualizado(s)`, 'success');
           }
         } else {
+          revertir(ids);
           showToast('Error', data.error || 'Error al actualizar IGP', 'error');
         }
       } catch (e) {
+        revertir(ids);
         showToast('Error', e instanceof Error ? e.message : 'Error de conexión', 'error');
       }
       setSelectedIds(new Set());
       setBatchUpdating(false);
     },
-    [selectedIds, updateProductoLocal, showToast]
+    [selectedIds, ponerIgpLocal, showToast]
   );
 
   const abrirModalEditar = useCallback((producto: Producto) => {
@@ -457,11 +512,15 @@ export default function ProductosScreen() {
     setFormBaseSaleFormatId(String(producto.BaseSaleFormatId ?? ''));
     setFormFamilyId(String(producto.FamilyId ?? ''));
     setFormVatId(String(producto.VatId ?? ''));
-    setFormIGP(producto.IGP === true || producto.IGP === 'true');
+    const idEdit = getProductId(producto);
+    const igpEdit = idEdit && Object.prototype.hasOwnProperty.call(igpLocalRef.current, idEdit)
+      ? igpLocalRef.current[idEdit]
+      : producto.IGP === true || producto.IGP === 'true';
+    setFormIGP(igpEdit);
     setFormZona(letraZona(producto.Zona));
     setErrorEditar(null);
     setModalEditarVisible(true);
-  }, []);
+  }, [getProductId]);
 
   const cerrarModalEditar = useCallback(() => {
     if (!guardando) {
@@ -596,9 +655,11 @@ export default function ProductosScreen() {
   }, []);
 
   const productosAgoraFiltrados = useMemo(() => {
+    const igpDe = (p: Producto) => igpMarcadoDe(p);
+    const valorFiltro = (item: Producto, col: string) => (col === 'IGP' ? igpDe(item) : valorPorColumna(item, col));
     let resultado = productosAgora;
     if (!mostrarTodos) {
-      resultado = resultado.filter((p) => p.IGP === true || p.IGP === 'true');
+      resultado = resultado.filter(igpDe);
     }
     const q = filtroAgora.trim().toLowerCase();
     if (q) {
@@ -612,11 +673,11 @@ export default function ProductosScreen() {
     const activos = filtrosAvanzados.filter((f) => f.columna && (COLUMNAS_BOOLEANAS.includes(f.columna) || f.valor.trim()));
     if (activos.length > 0) {
       resultado = resultado.filter((p) =>
-        activos.every((f) => aplicarFiltro(p, f, valorPorColumna))
+        activos.every((f) => aplicarFiltro(p, f, valorFiltro))
       );
     }
     return resultado;
-  }, [productosAgora, mostrarTodos, filtroAgora, columnasAgora, valorCeldaAgora, filtrosAvanzados]);
+  }, [productosAgora, mostrarTodos, filtroAgora, columnasAgora, valorCeldaAgora, filtrosAvanzados, igpMarcadoDe]);
 
   const totalFiltradosAgora = productosAgoraFiltrados.length;
   const totalPagesAgora = Math.max(1, Math.ceil(totalFiltradosAgora / PAGE_SIZE));
@@ -1078,6 +1139,7 @@ export default function ProductosScreen() {
                         anchoDe={anchoColumna}
                         onToggleSelect={handleToggleSelect}
                         onToggleIGP={toggleAgoraProductIGP}
+                        igpMarcado={igpMarcadoDe(p)}
                         onEditar={abrirModalEditar}
                         valorCelda={valorCeldaAgora}
                         puedeEditar={puedeEditar}
