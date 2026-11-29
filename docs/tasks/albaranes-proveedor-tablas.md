@@ -90,15 +90,32 @@ Por qué cambian los atributos del primer índice: la especificación decía `Wa
 | `actualizadoEn` | S | sí | todos | `2026-11-29T18:06:40.002Z` |
 | `estado` | S | sí | subida, lectura | `subido` → `separando` → `separado` / `error` |
 | `archivos` | L | sí | subida, lectura | `[{ "clave": "albaranes/lotes/3f2a…/01.pdf", "nombre": "escaneo.pdf", "tipo": "application/pdf", "bytes": 812345, "paginas": 6 }]` |
-| `numPaginas` | N | sí | lectura | `6` |
-| `numAlbaranes` | N | sí | lectura | `3` |
+| `numPaginas` | N | sí | subida | `6` |
+| `numAlbaranes` | N | sí | subida, lectura, revisión | `3` |
 | `numLeidos` | N | sí | lectura | `2` |
 | `numError` | N | sí | lectura | `0` |
-| `separacion` | L | no | lectura, revisión | `[{ "albaranId": "…", "paginas": [ { "archivo": 0, "pagina": 1 }, { "archivo": 0, "pagina": 2 } ] }]` |
-| `separandoDesde` | S | no | lectura | instante; se borra al terminar |
+| `separacion` | L | no | subida, lectura, revisión | `[{ "albaranId": "…", "paginas": [ { "archivo": 0, "pagina": 1 }, { "archivo": 0, "pagina": 2 } ] }]` |
+| `paginasLeidas` | L | no | lectura | `[{ "archivo": 0, "pagina": 1, "cif": "B18123456", "numero": "4410", "fecha": "2026-11-12", "ocr": false }]` (lo que vio la separación en cada página; alimenta `PaginaVista`) |
+| `separandoDesde` | S | no | lectura | instante; dueño de la separación en curso, se renueva en cada página y se borra al terminar |
 | `motivoError` | S | no | lectura | `El PDF está protegido` |
 
 Ningún atributo `gsi_*`.
+
+Quién escribe los contadores y la separación (checkpoint C2):
+
+- `numPaginas`: la subida (suma de páginas de los archivos); no cambia.
+- Cada archivo separado se confirma en una sola transacción: alta de los
+  albaranes 2…n, marcador a `leyendo` y `separacion` del lote (condicionada a
+  `separandoDesde`). Un lote cortado en `subido`/`separando` lo relanza la
+  sync a los 10 min: revisa los lotes de todos los albaranes en
+  `pendiente_separacion`, `leyendo` o `error_lectura` de la ventana.
+- `separacion` y `numAlbaranes`: la subida (un albarán marcador por archivo),
+  la separación en segundo plano (parte cada archivo en sus albaranes) y la
+  revisión (`PUT /lotes/:loteId/separacion`).
+- `numLeidos` / `numError`: se recuentan con los albaranes de la separación
+  tras cada lectura, error o reintento. No tocan `actualizadoEn`.
+- `actualizadoEn` es la `version` del lote para `PUT …/separacion`: la cambian
+  la separación en segundo plano y la propia revisión, no las lecturas.
 
 ### 2.4 Albarán — `PK ALB#<albaranId>`, `SK META`
 
@@ -113,7 +130,9 @@ Ningún atributo `gsi_*`.
 | `estado` | S | sí | todos | `pendiente_separacion`, `leyendo`, `para_revisar`, `con_diferencias`, `sin_pedido`, `error_lectura`, `listo_confirmar`, `enviando`, `creado_en_agora`, `descartado` |
 | `estadoAnterior` | S | no | confirmación | estado al que vuelve si Ágora rechaza |
 | `motivoError` | S | no | lectura | `No se ha podido leer la página 2` |
+| `faseError` | S | no | lectura | `separacion` / `lectura`: en qué paso falló un `error_lectura` (reintentar `separacion` vuelve a separar el archivo) |
 | `leyendoDesde` | S | no | lectura | instante; marca de transición condicional |
+| `intentos` | N | no | lectura (reintentos) | `2`. Cada reintento automático desde `error_lectura` suma 1; con 3 la sync deja de reintentarlo. Retomar un `leyendo` o `pendiente_separacion` atascado no suma ni tiene tope. Tampoco reintenta sola un `motivoError` permanente (HEIC). El reintento manual no tiene tope y lo pone a 0. Se borra al terminar bien una lectura o al cambiar las páginas en la revisión. |
 | `enviandoDesde` | S | no | confirmación | instante; «Comprobar en Ágora» a los 10 min |
 | `paginas` | L | sí | subida, revisión | `[{ "archivo": 0, "pagina": 1 }, { "archivo": 0, "pagina": 2 }]` |
 | `cifLeido` | S | no | lectura | `B18123456` (normalizado con `normalizeCif`) |
