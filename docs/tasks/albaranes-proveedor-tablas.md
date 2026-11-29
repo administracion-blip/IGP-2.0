@@ -9,7 +9,7 @@ En este orden:
 1. Tabla `Igp_AlbaranesProveedor` con sus 3 GSI (sección 2).
 2. Tabla `Igp_PedidosProveedorAgora` con su GSI (sección 3).
 3. Tabla `Igp_EquivalenciasProveedor`, sin GSI (sección 4).
-4. En `Igp_Ajustes`: **nada obligatorio**. Los tres ítems se crean solos la primera vez que se usan (sección 5). Si quieres fijar ya los valores de configuración, crea a mano `albaranes_config` / `GLOBAL` (5.2).
+4. En `Igp_Ajustes`: **nada obligatorio**. Los ítems se crean solos la primera vez que se usan (sección 5). Si quieres fijar ya los valores de configuración, crea a mano `albaranes_config` / `GLOBAL` (5.2).
 5. `Cif-index` de `igp_Empresas`: **no hay que crear nada**, ya existe y está activo (sección 6). Opcionalmente, ejecuta el backfill en simulación para confirmar que no falta ningún `gsi_cif`.
 
 Ninguna de las tres tablas nuevas existe hoy (`DescribeTable` devuelve `ResourceNotFoundException`).
@@ -147,13 +147,17 @@ Quién escribe los contadores y la separación (checkpoint C2):
 | `fechaAlbaran` | S | sí | lectura, revisión | `2026-11-29` (va a Ágora como `Date`; por defecto hoy en Madrid) |
 | `totalesLeidos` | M | no | lectura | `{ "base": 120.5, "iva": 25.31, "total": 145.81 }` |
 | `iaUsada` | BOOL | no | lectura | `true` |
-| `pedido` | M | no | vínculo, revisión | `{ "serie": "MIA", "numero": 57, "origen": "MIA", "puntuacion": 0.86, "manual": false }` |
-| `candidatos` | L | no | vínculo | `[{ "serie": "MIA", "numero": 57, "fecha": "2026-11-25", "puntuacion": 0.86, "motivos": ["mismo proveedor", "fecha a 2 días", "8 de 9 productos"] }]` (máx. 5) |
-| `sinPedido` | BOOL | no | revisión | `true` si se eligió «Sin pedido» |
-| `avisos` | L | no | lectura, vínculo, revisión | `[{ "tipo": "fecha_separada", "nivel": "ambar", "texto": "…" }]` |
-| `numAvisos` | N | no | lectura, revisión | `2` |
+| `pedido` | M | no | vínculo, revisión | `{ "serie": "MIA", "numero": 57, "fecha": "2026-11-25", "origen": "MIA", "supplierId": "412", "puntuacion": 0.86, "manual": false, "elegidoEn": "…" }`. Con `manual: true` (elegido por el usuario) lleva `elegidoPor` (`id_usuario`) y `puntuacion` puede ser `null`; la propuesta no lo cambia. |
+| `candidatos` | L | no | vínculo | `[{ "serie": "MIA", "numero": 57, "fecha": "2026-11-25", "status": "Confirmed", "origen": "MIA", "importe": 184.2, "numLineas": 9, "puntuacion": 0.86, "porcentaje": 86, "desglose": { "fecha": 1, "productos": 0.89, "importe": 0.7 }, "motivos": ["Mismo proveedor y almacén", "Pedido del 25/11, 2 días antes del albarán", "8 de 9 productos en común"] }]` (máx. 5) |
+| `numCandidatos` | N | no | vínculo | `2` (los guardados en `candidatos`) |
+| `sinPedido` | BOOL | no | revisión | `true` solo si el usuario eligió «Sin pedido» |
+| `vinculoCalculadoEn` | S | no | vínculo | instante del último cálculo de candidatos |
+| `lineasPrecargadas` | S | no | vínculo | `MIA#57`: las líneas con `precargada` vienen de ese pedido (se quitan al cambiar de pedido, a «Sin pedido» o de proveedor) |
+| `avisos` | L | no | lectura, vínculo, revisión | `[{ "tipo": "fecha_separada", "nivel": "ambar", "texto": "…" }]`. El vínculo añade `pedido_no_visto` (el pedido vinculado no se ve en la última sync completa) y `pedido_cerrado` (el pedido pasó a `Delivered`). |
+| `numAvisos` | N | no | lectura, vínculo, revisión | `2` |
 | `numIncidencias` | N | no | revisión | `1` |
-| `duplicado` | M | no | vínculo | `{ "en": "agora", "serie": "AC", "numero": 6250 }` (bloquea confirmar) |
+| `duplicado` | M | no | vínculo | `{ "en": "agora", "referencia": "A-2026/01234", "albaranId": null, "estado": null, "serie": "AC", "numero": 6250, "fecha": "2026-11-20", "warehouseId": "000001", "comprobadoEn": "…" }` (con `en: "igp"` lleva `albaranId` y `estado` del otro albarán). Bloquea confirmar. Se quita (`REMOVE`) si ya no hay coincidencia. |
+| `duplicadoComprobadoEn` | S | no | vínculo | instante de la última comprobación completa (IGP y Ágora) |
 | `agoraSerie` | S | no | confirmación | `MIAAL` |
 | `agoraNumero` | N | no | confirmación | `1` |
 | `agoraFecha` | S | no | confirmación | `2026-11-29` |
@@ -180,17 +184,18 @@ Quién escribe los contadores y la separación (checkpoint C2):
 | `cantidadLeida` | N | no | lectura | `3` |
 | `precioLeido` | N | no | lectura | `2.5` |
 | `importeLeido` | N | no | lectura | `7.5` |
-| `productId` | S | no | lectura, revisión | `1721` |
-| `productName` | S | no | lectura, revisión | `Tomate triturado` |
-| `purchaseUnitId` | S | no | lectura, revisión | `33` |
-| `purchaseUnitName` | S | no | lectura, revisión | `Lata 1 kg` |
+| `productId` | S | no | lectura, vínculo, revisión | `1721` |
+| `productName` | S | no | lectura, vínculo, revisión | `Tomate triturado` |
+| `purchaseUnitId` | S | no | lectura, vínculo, revisión | `33` |
+| `purchaseUnitName` | S | no | lectura, vínculo, revisión | `Lata 1 kg` |
+| `precargada` | BOOL | no | vínculo | `true` si la línea se precargó del pedido (sin IA y sin líneas): `cantidad` = lo pendiente, `precio` = `price`, más producto, unidad, IVA y `pedidoLineIndex` |
 | `ratioBase` | N | no | lectura, revisión | `1` (`Formatos[].ratio` de esa unidad en `Igp_AgoraProducts`) |
 | `cantidad` | N | sí | lectura, revisión | `3` (en `purchaseUnit`, lo que se envía) |
 | `precio` | N | sí | lectura, revisión | `2.5` (por `purchaseUnit`) |
 | `descuentoPct` | N | no | revisión | `0` |
 | `cantidadBase` | N | no | lectura, revisión | `3` (`cantidad × ratioBase`) |
 | `precioBase` | N | no | lectura, revisión | `2.5` (`precio ÷ ratioBase`) |
-| `vatId`, `vatRate`, `surchargeRate` | N | no | lectura, revisión | `4`, `0.1`, `0.014` |
+| `vatId`, `vatRate`, `surchargeRate` | N | no | lectura, vínculo, revisión | `4`, `0.1`, `0.014` |
 | `pedidoLineIndex` | N | no | vínculo, revisión | `0` (`DeliveredOrder.LineIndex`) |
 | `pedidoCantidadBase` | N | no | vínculo | `3.2` |
 | `pedidoPrecioBase` | N | no | vínculo | `2` |
@@ -286,6 +291,7 @@ ALL porque la propuesta de vínculo puntúa con los datos de cabecera (fecha, es
 | `importe` | N | no | sync | `184.2` (suma de `OrderedQuantity × Price`) |
 | `pendiente` | BOOL | sí | sync | `true` si queda algo por servir |
 | `sincronizadoEn` | S | sí | sync | instante |
+| `copiadoPor` | S | no | sync, buscador | `sync` o `busqueda` (copiado al elegirlo en el buscador de Ágora del albarán) |
 | **`gsi_proveedor`** | S | sí | sync | `412` → `Proveedor-Fecha-index` |
 | **`gsi_fecha`** | S | sí | sync | `2026-11-25#MIA#57` → `Proveedor-Fecha-index` |
 
@@ -308,6 +314,8 @@ ALL porque la propuesta de vínculo puntúa con los datos de cabecera (fecha, es
 | `sincronizadoEn` | S | sí | sync | instante |
 
 Ningún atributo `gsi_*`. Las líneas que ya no vengan de Ágora se borran en la sincronización.
+
+**Vigencia de la copia** (con `albaranes` / `estado_sync_pedidos`, 5.5): un META no es vigente si su `fecha` está entre `desde` y `hasta` y su `sincronizadoEn` es anterior al de esa última sync completa (ya no vino de Ágora). Fuera del rango, vigente; sin sync completa, todos vigentes. **Pedido abierto**: `pendiente === true`, `status !== 'Delivered'` y vigente. Solo los abiertos son candidatos.
 
 ---
 
@@ -404,6 +412,19 @@ Las horas son las del reloj del servidor, como en el resto de tarjetas.
 ### 5.4 Cerrojo de la sincronización — `PK albaranes`, `SK cerrojo_pedidos_proveedor`
 
 **No hace falta crearlo.** Lo escribe y lo borra el propio código con un `Put` condicional para que dos ejecuciones no se solapen. Al llevar «cerrojo» en el SK, el router genérico de ajustes ya lo trata como clave cerrada (`esAjusteCerrado` en `api/lib/ajustes/politica.js`): ni se lee ni se escribe desde la app.
+
+### 5.5 Estado de la última sync completa — `PK albaranes`, `SK estado_sync_pedidos`
+
+**No hace falta crearlo.** Lo escribe la sincronización «Pedidos a proveedor» solo cuando termina sin ningún día con error, en una transacción con la comprobación de que el cerrojo (5.4) sigue siendo suyo. Clave cerrada al router genérico de ajustes (todo el PK `albaranes`).
+
+| Atributo | Tipo | Ejemplo |
+|---|---|---|
+| `PK` | S | `albaranes` |
+| `SK` | S | `estado_sync_pedidos` |
+| `sincronizadoEn` | S | instante de esa ejecución (el mismo que lleva cada pedido copiado) |
+| `desde` | S | `2026-11-09` (primer día pedido a Ágora) |
+| `hasta` | S | `2026-11-29` (último día) |
+| `ejecucion` | S | id de la ejecución (el del cerrojo) |
 
 ---
 
