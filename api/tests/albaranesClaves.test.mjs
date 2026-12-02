@@ -36,9 +36,13 @@ test('pedido de Ágora: PO#<Serie>#<Number> y LINEA#<LineIndex>', () => {
   assert.equal(k.skLineaPedido(999), 'LINEA#999');
 });
 
-test('equivalencia: SUPPLIER#<id> / DESC#<normalizada>', () => {
+test('equivalencia: SUPPLIER#<id> / DESC#<normalizada> y COD#<código>', () => {
   assert.equal(k.pkEquivalencia(412), 'SUPPLIER#412');
   assert.equal(k.skEquivalencia('Tomate triturado lata 1kg'), 'DESC#TOMATE TRITURADO LATA 1KG');
+  assert.equal(k.codigoProveedor(' 0202016 '), '0202016');
+  assert.equal(k.skEquivalenciaCodigo('1001340'), 'COD#1001340');
+  assert.equal(k.skEquivalenciaCodigo(''), '');
+  assert.equal(k.codigoProveedor('con espacios raros!'), '');
 });
 
 test('la descripción se normaliza: mayúsculas, sin tildes ni signos, espacios colapsados', () => {

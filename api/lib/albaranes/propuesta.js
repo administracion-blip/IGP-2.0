@@ -23,6 +23,7 @@ import {
   pkAlbaran,
   pkEquivalencia,
   skEquivalencia,
+  skEquivalenciaCodigo,
   skLineaAlbaran,
 } from './keys.js';
 import { esCopiaVigente, getPedido, leerEstadoSync, pedidosCandidatos } from './pedidosCopia.js';
@@ -189,16 +190,25 @@ export async function quitarLineasPrecargadas(meta) {
 
 async function cargarEquivalencias(supplierId, lineasLeidas) {
   const pk = pkEquivalencia(supplierId);
-  const sks = [...new Set(lineasLeidas.map((l) => skEquivalencia(l.descripcionLeida)).filter(Boolean))];
-  if (!pk || !sks.length) return new Map();
+  const sks = new Set();
+  for (const l of lineasLeidas) {
+    const desc = skEquivalencia(l.descripcionLeida);
+    const cod = skEquivalenciaCodigo(l.codigoProveedor);
+    if (desc) sks.add(desc);
+    if (cod) sks.add(cod);
+  }
+  if (!pk || !sks.size) return new Map();
   const items = await batchGetTodos(
     tables.equivalenciasProveedor,
-    sks.map((SK) => ({ PK: pk, SK })),
+    [...sks].map((SK) => ({ PK: pk, SK })),
     { projection: 'SK, productId' },
   );
   const out = new Map();
   for (const it of items) {
-    if (it.productId != null) out.set(String(it.SK).slice('DESC#'.length), String(it.productId));
+    if (it.productId == null) continue;
+    const sk = String(it.SK);
+    if (sk.startsWith('COD#')) out.set(sk, String(it.productId));
+    else if (sk.startsWith('DESC#')) out.set(sk.slice('DESC#'.length), String(it.productId));
   }
   return out;
 }

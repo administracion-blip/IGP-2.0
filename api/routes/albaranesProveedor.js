@@ -877,6 +877,7 @@ router.put(`${BASE}/albaranes/:albaranId/equivalencia`, requirePermission('albar
     const equivalencia = await guardarEquivalencia({
       supplierId: meta.supplierId,
       descripcion: req.body?.descripcion,
+      codigo: req.body?.codigo,
       productId: req.body?.productId,
       purchaseUnitId: req.body?.purchaseUnitId,
       usuarioId: usuarioId(req),

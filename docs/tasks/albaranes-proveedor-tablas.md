@@ -336,14 +336,22 @@ Lo que se aprende al revisar: qué producto y qué unidad de Ágora corresponden
 
 **Sin GSI.** Al leer un albarán, el proveedor ya está resuelto: se consultan sus equivalencias con una `Query` sobre `PK = SUPPLIER#<id>`, o con un `BatchGet` de las descripciones de ese albarán. No hay ninguna consulta que vaya de producto a proveedor.
 
-### 4.2 Equivalencia — `PK SUPPLIER#<SupplierId>`, `SK DESC#<descripción normalizada>`
+### 4.2 Equivalencia — `PK SUPPLIER#<SupplierId>`
 
-Descripción normalizada: mayúsculas, sin tildes, sin signos y con un solo espacio (`TOMATE TRITURADO LATA 1KG`).
+Dos claves de ordenación, en la misma tabla. No hay que recrearla ni añadir índices.
+
+| La línea trae | `SK` |
+|---|---|
+| Código de artículo del proveedor | `COD#<código>` (`COD#1001340`, `COD#0202016` con los ceros) |
+| No trae código | `DESC#<descripción normalizada>`, como hasta ahora |
+
+Al recordar una línea que trae código se escriben los dos ítems, con el mismo producto y formato. Si el usuario cambia el producto o el formato y vuelve a marcar «Recordar», se sobrescriben los dos. Una línea con código busca primero `COD#` y, si no está, `DESC#`.
 
 | Atributo | Tipo | Oblig. | Escribe | Ejemplo |
 |---|---|---|---|---|
-| `PK`, `SK` | S | sí | revisión | `SUPPLIER#412`, `DESC#TOMATE TRITURADO LATA 1KG` |
-| `descripcion` | S | sí | revisión | `TOMATE TRITURADO LATA 1KG` (tal cual se leyó la primera vez) |
+| `PK`, `SK` | S | sí | revisión | `SUPPLIER#412`, `COD#1001340` o `DESC#TOMATE TRITURADO LATA 1KG` |
+| `codigoProveedor` | S | no | revisión | `1001340` |
+| `descripcion` | S | sí en `DESC#` | revisión | `TOMATE TRITURADO LATA 1KG` (tal cual se leyó la primera vez) |
 | `productId` | S | sí | revisión | `1721` |
 | `productName` | S | sí | revisión | `Tomate triturado` |
 | `purchaseUnitId` | S | sí | revisión | `33` |

@@ -168,3 +168,15 @@ export function skEquivalencia(descripcion) {
   const d = normalizarDescripcion(descripcion);
   return d ? `DESC#${d}` : '';
 }
+
+/** Código de artículo del proveedor, con ceros y sin espacios. Vacío si no vale. */
+export function codigoProveedor(valor) {
+  const s = String(valor ?? '').trim().replace(/\s+/g, '').toUpperCase();
+  return /^[A-Z0-9._-]{1,40}$/.test(s) ? s : '';
+}
+
+/** `COD#<código>`. Vacío si el código no vale. */
+export function skEquivalenciaCodigo(codigo) {
+  const c = codigoProveedor(codigo);
+  return c ? `COD#${c}` : '';
+}

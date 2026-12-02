@@ -167,7 +167,8 @@ export function puntuarProductos(lineasLeidas, lineasPedido, equivalencias = new
   const parejas = [];
   const tokensPedido = pedido.map((p) => tokensDescripcion(p.productName));
   leidas.forEach((l, i) => {
-    const prod = equivalencias.get(normalizarDescripcion(l.descripcionLeida));
+    const prod = (l.codigoProveedor && equivalencias.get(`COD#${String(l.codigoProveedor).trim().toUpperCase()}`))
+      || equivalencias.get(normalizarDescripcion(l.descripcionLeida));
     const tl = tokensDescripcion(l.descripcionLeida);
     pedido.forEach((p, j) => {
       if (prod && String(prod) === String(p.productId)) {

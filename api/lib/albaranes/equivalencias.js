@@ -8,9 +8,11 @@ import { GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { docClient, tables } from '../db.js';
 import { esConflicto, expresionUpdate } from './estados.js';
 import {
+  codigoProveedor,
   normalizeProductId,
   pkEquivalencia,
   skEquivalencia,
+  skEquivalenciaCodigo,
 } from './keys.js';
 
 const PK_PRODUCTO = 'GLOBAL';
@@ -50,14 +52,18 @@ async function leerEquivalencia(pk, sk) {
 }
 
 /**
- * Crea o cambia la equivalencia. Si ya existía, conserva `creadoPor`,
- * `creadoEn`, `usos` y la descripción tal cual se guardó la primera vez.
+ * Crea o cambia la equivalencia. Con código escribe `COD#` y `DESC#`.
+ * Sin código, solo `DESC#`. Si el ítem ya existía, conserva `creadoPor`,
+ * `creadoEn` y `usos`, y cambia producto y formato.
  */
-export async function guardarEquivalencia({ supplierId, descripcion, productId, purchaseUnitId, usuarioId }) {
+export async function guardarEquivalencia({
+  supplierId, descripcion, codigo, productId, purchaseUnitId, usuarioId,
+}) {
   const pk = pkEquivalencia(supplierId);
-  const sk = skEquivalencia(descripcion);
+  const skDesc = skEquivalencia(descripcion);
+  const skCod = skEquivalenciaCodigo(codigo);
   if (!pk) throw error(400, 'El albarán no tiene proveedor');
-  if (!sk) throw error(400, 'Indica la descripción');
+  if (!skDesc && !skCod) throw error(400, 'Indica la descripción');
   const pid = normalizeProductId(productId);
   const uid = texto(purchaseUnitId);
   if (!pid || !uid) throw error(400, 'Indica el producto y la unidad');
@@ -65,14 +71,36 @@ export async function guardarEquivalencia({ supplierId, descripcion, productId, 
   const formato = formatoConRatio(producto, uid);
   if (!formato) throw error(400, 'Esa unidad no tiene ratio');
   const productName = texto(producto?.Name) || pid;
+  const campos = {
+    productId: pid,
+    productName,
+    purchaseUnitId: uid,
+    purchaseUnitName: formato.nombre,
+  };
+  if (skCod) campos.codigoProveedor = codigoProveedor(codigo);
+  const claves = [skCod, skDesc].filter(Boolean);
+  let descripcionGuardada = texto(descripcion).slice(0, 500);
+  for (const sk of claves) {
+    const previa = await escribirClave(pk, sk, campos, {
+      descripcion: sk === skDesc ? descripcionGuardada : '',
+      usuarioId,
+    });
+    if (sk === skDesc && previa?.descripcion) descripcionGuardada = previa.descripcion;
+  }
+  return {
+    descripcion: descripcionGuardada,
+    codigoProveedor: campos.codigoProveedor || null,
+    productId: pid,
+    productName,
+    purchaseUnitId: uid,
+    purchaseUnitName: formato.nombre,
+  };
+}
+
+async function escribirClave(pk, sk, campos, { descripcion, usuarioId }) {
   const existente = await leerEquivalencia(pk, sk);
   if (existente) {
-    const u = expresionUpdate({
-      productId: pid,
-      productName,
-      purchaseUnitId: uid,
-      purchaseUnitName: formato.nombre,
-    });
+    const u = expresionUpdate(campos);
     await docClient.send(new UpdateCommand({
       TableName: tables.equivalenciasProveedor,
       Key: { PK: pk, SK: sk },
@@ -81,26 +109,16 @@ export async function guardarEquivalencia({ supplierId, descripcion, productId, 
       ExpressionAttributeNames: u.nombres,
       ExpressionAttributeValues: u.valores,
     }));
-    return {
-      descripcion: existente.descripcion || texto(descripcion),
-      productId: pid,
-      productName,
-      purchaseUnitId: uid,
-      purchaseUnitName: formato.nombre,
-    };
+    return existente;
   }
-  const ahora = new Date().toISOString();
   const item = {
     PK: pk,
     SK: sk,
-    descripcion: texto(descripcion).slice(0, 500),
-    productId: pid,
-    productName,
-    purchaseUnitId: uid,
-    purchaseUnitName: formato.nombre,
+    ...campos,
     creadoPor: usuarioId || 'desconocido',
-    creadoEn: ahora,
+    creadoEn: new Date().toISOString(),
   };
+  if (descripcion) item.descripcion = descripcion;
   try {
     await docClient.send(new PutCommand({
       TableName: tables.equivalenciasProveedor,
@@ -109,13 +127,7 @@ export async function guardarEquivalencia({ supplierId, descripcion, productId, 
     }));
   } catch (err) {
     if (!esConflicto(err)) throw err;
-    return guardarEquivalencia({ supplierId, descripcion, productId, purchaseUnitId, usuarioId });
+    return escribirClave(pk, sk, campos, { descripcion, usuarioId });
   }
-  return {
-    descripcion: item.descripcion,
-    productId: pid,
-    productName,
-    purchaseUnitId: uid,
-    purchaseUnitName: formato.nombre,
-  };
+  return null;
 }
