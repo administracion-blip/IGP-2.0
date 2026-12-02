@@ -273,6 +273,15 @@ export default function LoteAlbaranesScreen() {
           paginas: Array.isArray(data.paginas) ? data.paginas : [],
           lote: data.lote ?? { loteId, estado: null },
           pedidoVinculado: data.pedidoVinculado ?? null,
+          incidencias: Array.isArray(data.incidencias) ? data.incidencias : [],
+          faltas: Array.isArray(data.faltas) ? data.faltas : [],
+          comparacion: data.comparacion ?? {
+            avisosPrecio: [],
+            avisoTotal: null,
+            avisoFecha: null,
+            puedeListo: false,
+            motivosNoListo: [],
+          },
         });
       })
       .catch((e) => {

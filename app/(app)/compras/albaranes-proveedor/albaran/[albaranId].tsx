@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextStyle } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '../../../../contexts/AuthContext';
+import { useProductosCache } from '../../../../contexts/ProductosCache';
 import { useBreakpoint } from '../../../../hooks/useBreakpoint';
 import { useConfirmar } from '../../../../hooks/useConfirmar';
 import { errorMessage } from '../../../../utils/api';
 import { formatCreadoEn, formatFecha } from '../../../../utils/formatFecha';
 import { formatMoneda } from '../../../../utils/formatMoneda';
 import { fechaJornadaNegocioIso } from '../../../../lib/jornadaNegocio';
+import { InputFecha } from '../../../../components/InputFecha';
+import { estiloCampoFechaCompacto } from '../../../../components/RangoFechas';
 import { AyudaDesplegable } from '../../../../components/ui/AyudaDesplegable';
 import { EstadoAlbaranBadge } from '../../../../components/albaranes/EstadoAlbaranBadge';
 import { SelectorProveedorAlbaran } from '../../../../components/albaranes/SelectorProveedorAlbaran';
@@ -23,26 +26,46 @@ import {
   BuscarPedidoAgoraModal,
   type ConfirmacionVinculo,
 } from '../../../../components/albaranes/BuscarPedidoAgoraModal';
-import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../../constants/theme';
+import { catalogoProductos, type SeleccionProducto } from '../../../../components/albaranes/SelectorProductoFormato';
+import { LineasRevision } from '../../../../components/albaranes/LineasRevision';
+import { FaltasPedido } from '../../../../components/albaranes/FaltasPedido';
+import { IncidenciasAlbaran } from '../../../../components/albaranes/IncidenciasAlbaran';
+import { colors, fontFamily, fontSizes, inputCursorProps, inputCursorStyle, radius, statusColors, typography } from '../../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../../constants/layout';
 import {
   ESTADOS_PROVEEDOR,
+  ESTADOS_REVISION,
   ESTADOS_VINCULO,
+  MAX_LINEAS_ALBARAN,
   ErrorApiAlbaranes,
   albaranEnCurso,
+  actualizarIncidencia,
+  borradorDesde,
+  borrarIncidencia,
   cargarAlbaran,
+  crearIncidencia,
+  enlazarPedido,
+  faltasVisibles,
+  guardarEquivalencia,
+  guardarRevision,
   guardarVinculo,
+  lineaNueva,
   mismoPedido,
+  parseImporte,
+  prepararRevision,
   recalcularVinculo,
   rutaAlbaran,
   rutaLote,
   textoClavePedido,
+  textoDuplicado,
   textoPedido,
   textosAvisos,
   type AlbaranResumen,
+  type BorradorLinea,
+  type BorradorRevision,
   type Candidato,
   type CuerpoVinculo,
-  type LineaLeida,
+  type DecisionFalta,
   type PedidoBusqueda,
   type RespuestaAlbaran,
   type RespuestaVinculo,
@@ -55,10 +78,18 @@ const RUTA_BANDEJA = '/compras/albaranes-proveedor';
 
 type Mensaje = { tipo: 'ok' | 'aviso' | 'error'; texto: string };
 type DestinoVinculo = { serie: string; numero: number | string } | 'sin_pedido' | 'auto';
+type ModoIntegrar = 'sustituir' | 'respetar' | 'conservar';
 
-function formatNumero(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(Number(n))) return '—';
-  return Number(n).toLocaleString('es-ES', { maximumFractionDigits: 3 });
+function sumaLineas(lineas: BorradorLinea[]): number | null {
+  let suma = 0;
+  for (const l of lineas) {
+    const cantidad = parseImporte(l.cantidad);
+    const precio = parseImporte(l.precio);
+    const dto = l.descuentoPct.trim() === '' ? 0 : parseImporte(l.descuentoPct);
+    if (cantidad == null || precio == null || dto == null) return null;
+    suma += cantidad * precio * (1 - dto / 100);
+  }
+  return suma;
 }
 
 export default function AlbaranProveedorScreen() {
@@ -68,10 +99,18 @@ export default function AlbaranProveedorScreen() {
   const { hasPermiso } = useAuth();
   const puedeVer = hasPermiso('albaranes.ver');
   const puedeSubir = hasPermiso('albaranes.subir');
+  const puedeConfirmar = hasPermiso('albaranes.confirmar');
   const { isPhone, isDesktop, shouldStackPanels } = useBreakpoint();
   const { confirmar, ConfirmarView } = useConfirmar();
+  const { productos, loading: cargandoCatalogo, lastFetch, recargar: recargarProductos } = useProductosCache();
 
   const [datos, setDatos] = useState<RespuestaAlbaran | null>(null);
+  const [borrador, setBorrador] = useState<BorradorRevision | null>(null);
+  const [sucio, setSucio] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const [ocupadoInc, setOcupadoInc] = useState(false);
+  const [equivalenciaClave, setEquivalenciaClave] = useState<string | null>(null);
+  const [recordadas, setRecordadas] = useState<Set<string>>(new Set());
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<Mensaje | null>(null);
@@ -85,11 +124,37 @@ export default function AlbaranProveedorScreen() {
   const cargadoEnRef = useRef(0);
   /** URL que ya han fallado y provocado una recarga (una sola vez por URL). */
   const urlsFallidasRef = useRef<Set<string>>(new Set());
+  const sucioRef = useRef(false);
+  const versionRef = useRef<string | null>(null);
+  const catalogoPedidoRef = useRef(false);
 
-  const aplicar = useCallback((r: RespuestaAlbaran) => {
-    setDatos(r);
-    cargadoEnRef.current = Date.now();
+  const marcarSucio = useCallback((valor: boolean) => {
+    sucioRef.current = valor;
+    setSucio(valor);
   }, []);
+
+  /**
+   * `respetar`: conserva el borrador si sigue sucio y la versión no cambió.
+   * `conservar`: lo conserva aunque la versión haya cambiado (incidencia).
+   * `sustituir`: el servidor manda (guardado o cambio de pedido).
+   */
+  const integrar = useCallback(
+    (r: RespuestaAlbaran, modo: ModoIntegrar) => {
+      const version = r.albaran.actualizadoEn;
+      const versionCambio = versionRef.current != null && versionRef.current !== version;
+      const conservar = modo === 'conservar' || (modo === 'respetar' && sucioRef.current && !versionCambio);
+      setDatos(r);
+      cargadoEnRef.current = Date.now();
+      versionRef.current = version;
+      if (!conservar) {
+        setBorrador(borradorDesde(r));
+        setRecordadas(new Set());
+        marcarSucio(false);
+      }
+      return { versionCambio, conservado: conservar };
+    },
+    [marcarSucio],
+  );
 
   const cargar = useCallback(
     async (silencioso = false): Promise<RespuestaAlbaran | null> => {
@@ -101,8 +166,17 @@ export default function AlbaranProveedorScreen() {
         setError(null);
       }
       try {
+        const estabaSucio = sucioRef.current;
         const r = await cargarAlbaran(albaranId);
-        if (seq === seqRef.current) aplicar(r);
+        if (seq === seqRef.current) {
+          const { versionCambio, conservado } = integrar(r, 'respetar');
+          if (silencioso && estabaSucio && versionCambio && !conservado) {
+            setMensaje({
+              tipo: 'aviso',
+              texto: 'El albarán ha cambiado mientras lo editabas. Se ha recargado.',
+            });
+          }
+        }
         return r;
       } catch (e) {
         if (!silencioso && seq === seqRef.current) setError(errorMessage(e, 'No se pudo cargar el albarán'));
@@ -112,7 +186,48 @@ export default function AlbaranProveedorScreen() {
         if (!silencioso && seq === seqRef.current) setCargando(false);
       }
     },
-    [albaranId, aplicar],
+    [albaranId, integrar],
+  );
+
+  const recargarTrasConflicto = useCallback(
+    async (texto: string, versionEnviada: string) => {
+      const seq = ++seqRef.current;
+      try {
+        const r = await cargarAlbaran(albaranId);
+        if (seq !== seqRef.current) {
+          setMensaje({ tipo: 'error', texto });
+          return;
+        }
+        const cambio = versionEnviada !== '' && r.albaran.actualizadoEn !== versionEnviada;
+        integrar(r, cambio || !sucioRef.current ? 'sustituir' : 'conservar');
+        setMensaje({
+          tipo: 'error',
+          texto: cambio ? `${texto} El albarán ha cambiado: se ha recargado.` : texto,
+        });
+      } catch {
+        setMensaje({ tipo: 'error', texto });
+      }
+    },
+    [albaranId, integrar],
+  );
+
+  useEffect(() => {
+    if (catalogoPedidoRef.current || lastFetch != null) return;
+    catalogoPedidoRef.current = true;
+    void recargarProductos();
+  }, [lastFetch, recargarProductos]);
+
+  const catalogo = useMemo(() => catalogoProductos(productos), [productos]);
+  const lineasVista = useMemo(
+    () => (borrador ? enlazarPedido(borrador.lineas, datos?.pedidoVinculado ?? null) : []),
+    [borrador, datos?.pedidoVinculado],
+  );
+  const faltasVista = useMemo(
+    () =>
+      borrador
+        ? faltasVisibles(lineasVista, datos?.pedidoVinculado ?? null, datos?.faltas ?? [], borrador.decisionesFalta)
+        : [],
+    [borrador, lineasVista, datos?.pedidoVinculado, datos?.faltas],
   );
 
   useEffect(() => {
@@ -208,6 +323,14 @@ export default function AlbaranProveedorScreen() {
   };
 
   const pedirConfirmacion = async (destino: DestinoVinculo): Promise<boolean> => {
+    if (sucioRef.current) {
+      const seguir = await confirmar(
+        'Revisión sin guardar',
+        'Si cambias el pedido se perderá lo que no hayas guardado.',
+        { confirmarLabel: 'Continuar', variant: 'danger' },
+      );
+      if (!seguir) return false;
+    }
     const c = confirmacionCambio(destino);
     if (!c) return true;
     return confirmar(c.titulo, c.mensaje, { confirmarLabel: c.confirmarLabel, variant: destino === 'sin_pedido' ? 'danger' : 'default' });
@@ -220,13 +343,13 @@ export default function AlbaranProveedorScreen() {
     try {
       const { aviso, ...r } = await fn();
       seqRef.current += 1;
-      aplicar(r);
+      integrar(r, 'sustituir');
       setMensaje(aviso ? { tipo: 'aviso', texto: aviso } : { tipo: 'ok', texto: textoOk });
       return null;
     } catch (e) {
       const texto = errorMessage(e, 'No se pudo guardar el pedido del albarán');
-      if (e instanceof ErrorApiAlbaranes && e.status === 409) await cargar(true);
-      setMensaje({ tipo: 'error', texto });
+      if (e instanceof ErrorApiAlbaranes && e.status === 409) await recargarTrasConflicto(texto, versionRef.current ?? '');
+      else setMensaje({ tipo: 'error', texto });
       return texto;
     } finally {
       setOcupado(null);
@@ -256,6 +379,14 @@ export default function AlbaranProveedorScreen() {
   };
 
   const recalcular = async () => {
+    if (sucioRef.current) {
+      const seguir = await confirmar(
+        'Revisión sin guardar',
+        'Si recalculas el pedido se perderá lo que no hayas guardado.',
+        { confirmarLabel: 'Continuar', variant: 'danger' },
+      );
+      if (!seguir) return;
+    }
     await ejecutar('recalcular', () => recalcularVinculo(albaranId), 'Candidatos y duplicados calculados de nuevo.');
   };
 
@@ -274,6 +405,145 @@ export default function AlbaranProveedorScreen() {
     setDatos((prev) => (prev ? { ...prev, albaran: { ...prev.albaran, ...albaran } } : prev));
     setMensaje({ tipo: 'ok', texto: 'Proveedor guardado. Se recalcula el pedido…' });
     void cargar(true);
+  };
+
+  // ── Revisión ──
+
+  const tocarBorrador = (fn: (b: BorradorRevision) => BorradorRevision) => {
+    marcarSucio(true);
+    setBorrador((prev) => (prev ? fn(prev) : prev));
+  };
+
+  const cambiarLinea = (clave: string, patch: Partial<BorradorLinea>) => {
+    tocarBorrador((b) => ({
+      ...b,
+      lineas: b.lineas.map((l) => (l.clave === clave ? { ...l, ...patch } : l)),
+    }));
+  };
+
+  const cambiarProducto = (clave: string, sel: SeleccionProducto) => {
+    cambiarLinea(clave, sel);
+  };
+
+  const quitarLinea = async (clave: string) => {
+    const ok = await confirmar('Quitar línea', 'Esta línea desaparecerá al guardar.', {
+      confirmarLabel: 'Quitar',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    tocarBorrador((b) => ({ ...b, lineas: b.lineas.filter((l) => l.clave !== clave) }));
+  };
+
+  const anadirLinea = () => {
+    tocarBorrador((b) =>
+      b.lineas.length >= MAX_LINEAS_ALBARAN ? b : { ...b, lineas: [...b.lineas, lineaNueva()] },
+    );
+  };
+
+  const decisionLinea = (clave: string, decisionFalta: DecisionFalta) => {
+    cambiarLinea(clave, { decisionFalta });
+  };
+
+  const decisionFalta = (pedidoLineIndex: number, decision: DecisionFalta) => {
+    tocarBorrador((b) => ({
+      ...b,
+      decisionesFalta: {
+        ...b.decisionesFalta,
+        [pedidoLineIndex]: { decisionFalta: decision, sustituye: b.decisionesFalta[pedidoLineIndex]?.sustituye ?? false },
+      },
+    }));
+  };
+
+  const sustituyeFalta = (pedidoLineIndex: number, sustituye: boolean) => {
+    tocarBorrador((b) => ({
+      ...b,
+      decisionesFalta: {
+        ...b.decisionesFalta,
+        [pedidoLineIndex]: {
+          decisionFalta: b.decisionesFalta[pedidoLineIndex]?.decisionFalta ?? 'pendiente',
+          sustituye,
+        },
+      },
+    }));
+  };
+
+  const guardar = async () => {
+    if (!borrador || !datos || guardando) return;
+    const preparado = prepararRevision(borrador, datos.pedidoVinculado, datos.faltas);
+    if (!preparado.ok) {
+      setMensaje({ tipo: 'error', texto: preparado.error });
+      return;
+    }
+    const version = datos.albaran.actualizadoEn;
+    setGuardando(true);
+    setMensaje(null);
+    try {
+      const r = await guardarRevision(albaranId, {
+        version,
+        fechaAlbaran: preparado.fechaAlbaran,
+        numeroProveedor: preparado.numeroProveedor,
+        lineas: preparado.lineas,
+        faltas: preparado.faltas,
+      });
+      seqRef.current += 1;
+      integrar(r, 'sustituir');
+      setMensaje({ tipo: 'ok', texto: 'Revisión guardada.' });
+    } catch (e) {
+      const texto = errorMessage(e, 'No se pudo guardar la revisión');
+      if (e instanceof ErrorApiAlbaranes && e.status === 409) await recargarTrasConflicto(texto, version);
+      else setMensaje({ tipo: 'error', texto });
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const recordarEquivalencia = async (clave: string) => {
+    const linea = lineasVista.find((l) => l.clave === clave);
+    const descripcion = linea?.descripcionLeida?.trim();
+    if (!linea || !descripcion || !linea.productId || !linea.purchaseUnitId) return;
+    const nombre = linea.productName || 'este producto';
+    const formato = linea.purchaseUnitName ? ` (${linea.purchaseUnitName})` : '';
+    const ok = await confirmar(
+      'Recordar equivalencia',
+      `La próxima vez, «${descripcion}» se asociará a ${nombre}${formato}.`,
+      { confirmarLabel: 'Recordar' },
+    );
+    if (!ok) return;
+    setEquivalenciaClave(clave);
+    setMensaje(null);
+    try {
+      await guardarEquivalencia(albaranId, {
+        descripcion,
+        productId: linea.productId,
+        purchaseUnitId: linea.purchaseUnitId,
+      });
+      setRecordadas((prev) => new Set(prev).add(clave));
+      setMensaje({ tipo: 'ok', texto: 'Equivalencia recordada.' });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo recordar la equivalencia') });
+    } finally {
+      setEquivalenciaClave(null);
+    }
+  };
+
+  const actuarIncidencia = async (fn: (version: string) => Promise<RespuestaAlbaran>): Promise<boolean> => {
+    if (!datos || ocupadoInc) return false;
+    const version = datos.albaran.actualizadoEn;
+    setOcupadoInc(true);
+    setMensaje(null);
+    try {
+      const r = await fn(version);
+      seqRef.current += 1;
+      integrar(r, sucioRef.current ? 'conservar' : 'sustituir');
+      return true;
+    } catch (e) {
+      const texto = errorMessage(e, 'No se pudo guardar la incidencia');
+      if (e instanceof ErrorApiAlbaranes && e.status === 409) await recargarTrasConflicto(texto, version);
+      else setMensaje({ tipo: 'error', texto });
+      return false;
+    } finally {
+      setOcupadoInc(false);
+    }
   };
 
   // ── Render ──
@@ -306,6 +576,7 @@ export default function AlbaranProveedorScreen() {
             ? [
                 al.proveedorNombre || al.proveedorNombreLeido || 'Sin proveedor',
                 al.fechaProveedor ? formatFecha(al.fechaProveedor) : null,
+                al.revisadoPor ? `Revisado por ${al.revisadoPor}` : null,
                 `Subido ${formatCreadoEn(al.creadoEn)}`,
               ]
                 .filter(Boolean)
@@ -360,6 +631,7 @@ export default function AlbaranProveedorScreen() {
   const estadoVinculable = ESTADOS_VINCULO.includes(al.estado);
   const puedeVincular = puedeSubir && estadoVinculable;
   const puedeProveedor = puedeSubir && ESTADOS_PROVEEDOR.includes(al.estado);
+  const puedeEditar = puedeSubir && ESTADOS_REVISION.includes(al.estado);
   const motivoBloqueo = !puedeSubir
     ? null
     : enCurso
@@ -462,16 +734,111 @@ export default function AlbaranProveedorScreen() {
       </Seccion>
 
       <Seccion
-        titulo="Líneas"
+        titulo="Revisión"
         ayuda={
           al.lineasPrecargadas
-            ? `Las marcadas «Del pedido» se han cargado desde ${textoClavePedido(al.lineasPrecargadas)}.`
-            : al.iaUsada
-              ? 'Leídas con IA a partir de las imágenes.'
-              : 'Sin lectura con IA: las líneas se cargan desde el pedido al vincularlo.'
+            ? [
+                `Las marcadas «Del pedido» salen de ${textoClavePedido(al.lineasPrecargadas)}.`,
+                'Al guardar, el servidor recalcula unidades y diferencias.',
+              ]
+            : 'Al guardar, el servidor recalcula unidades y diferencias.'
         }
       >
-        <LineasAlbaran lineas={datos.lineas} />
+        {borrador ? (
+          <RevisionAlbaran
+            borrador={borrador}
+            fechaProveedor={al.fechaProveedor}
+            avisoFecha={
+              datos.comparacion.avisoFecha?.texto ??
+              (datos.comparacion.avisoFecha?.dias != null ? `Separadas ${datos.comparacion.avisoFecha.dias} días` : null)
+            }
+            avisoTotal={datos.comparacion.avisoTotal?.texto ?? (datos.comparacion.avisoTotal ? 'Posible lectura errónea' : null)}
+            suma={sumaLineas(lineasVista)}
+            impreso={al.totalesLeidos?.base ?? al.totalesLeidos?.total ?? null}
+            motivos={!sucio ? datos.comparacion.motivosNoListo : []}
+            editable={puedeEditar}
+            guardando={guardando}
+            bloqueado={ocupado != null}
+            apilar={shouldStackPanels}
+            onFecha={(fechaAlbaran) => tocarBorrador((b) => ({ ...b, fechaAlbaran }))}
+            onNumero={(numeroProveedor) => tocarBorrador((b) => ({ ...b, numeroProveedor }))}
+            onGuardar={() => void guardar()}
+          >
+            <LineasRevision
+              lineas={lineasVista}
+              avisosPrecio={datos.comparacion.avisosPrecio}
+              catalogo={catalogo}
+              cargandoCatalogo={cargandoCatalogo}
+              editable={puedeEditar && !guardando}
+              recordadas={recordadas}
+              guardandoEquivalencia={equivalenciaClave}
+              onCambio={cambiarLinea}
+              onProducto={cambiarProducto}
+              onQuitar={(clave) => void quitarLinea(clave)}
+              onAnadir={anadirLinea}
+              onDecision={decisionLinea}
+              onRecordar={(clave) => void recordarEquivalencia(clave)}
+            />
+            <FaltasPedido
+              faltas={faltasVista}
+              editable={puedeEditar && !guardando}
+              onDecision={decisionFalta}
+              onSustituye={sustituyeFalta}
+            />
+          </RevisionAlbaran>
+        ) : null}
+        {!puedeEditar ? (
+          <Text style={styles.vacioText}>{puedeSubir ? 'En este estado no se puede editar.' : 'Solo lectura.'}</Text>
+        ) : null}
+        {puedeConfirmar ? (
+          <TouchableOpacity disabled accessibilityState={{ disabled: true }} accessibilityRole="button" style={styles.btnConfirmar}>
+            <Text style={styles.btnConfirmarTitulo}>Confirmar</Text>
+            <Text style={styles.btnConfirmarTexto}>
+              {al.duplicado ? `${textoDuplicado(al.duplicado)}. ` : ''}
+              La confirmación en Ágora llega en el siguiente paso
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </Seccion>
+
+      <Seccion titulo="Incidencias" ayuda="El comentario es obligatorio. Hace falta un proveedor.">
+        <IncidenciasAlbaran
+          incidencias={datos.incidencias}
+          lineas={lineasVista}
+          hayProveedor={!!al.supplierId}
+          editable={puedeEditar && !guardando}
+          ocupado={ocupadoInc}
+          onCrear={(alta) =>
+            actuarIncidencia((version) =>
+              crearIncidencia(albaranId, {
+                version,
+                tipoIncidencia: alta.tipoIncidencia,
+                comentario: alta.comentario,
+                lineaIndice: alta.lineaIndice,
+                productId: alta.productId,
+              }),
+            )
+          }
+          onCerrar={(n) => {
+            void (async () => {
+              const ok = await confirmar('Cerrar incidencia', 'La incidencia quedará cerrada.', { confirmarLabel: 'Cerrar' });
+              if (!ok) return;
+              const hecha = await actuarIncidencia((version) => actualizarIncidencia(albaranId, n, { version, estado: 'cerrada' }));
+              if (hecha) setMensaje({ tipo: 'ok', texto: 'Incidencia cerrada.' });
+            })();
+          }}
+          onBorrar={(n) => {
+            void (async () => {
+              const ok = await confirmar('Borrar incidencia', 'Se eliminará esta incidencia.', {
+                confirmarLabel: 'Borrar',
+                variant: 'danger',
+              });
+              if (!ok) return;
+              const hecha = await actuarIncidencia((version) => borrarIncidencia(albaranId, n, version));
+              if (hecha) setMensaje({ tipo: 'ok', texto: 'Incidencia borrada.' });
+            })();
+          }}
+        />
       </Seccion>
     </View>
   );
@@ -503,7 +870,7 @@ export default function AlbaranProveedorScreen() {
         <View style={styles.cuerpoFila}>
           <View style={styles.columnaVisor}>{visor(true)}</View>
           <ScrollView
-            style={[styles.columnaDatos, isDesktop ? styles.columnaDatosFija : styles.flex1]}
+            style={[styles.columnaDatos, isDesktop ? styles.columnaDatosAncha : styles.flex1]}
             contentContainerStyle={styles.columnaDatosContent}
           >
             {bloques}
@@ -541,46 +908,99 @@ function Seccion({ titulo, ayuda, children }: { titulo: string; ayuda?: string |
   );
 }
 
-/** Solo lectura: el checkpoint E hará estas líneas editables. */
-function LineasAlbaran({ lineas }: { lineas: LineaLeida[] }) {
-  if (lineas.length === 0) return <Text style={styles.vacioText}>Sin líneas.</Text>;
+function RevisionAlbaran({
+  borrador,
+  fechaProveedor,
+  avisoFecha,
+  avisoTotal,
+  suma,
+  impreso,
+  motivos,
+  editable,
+  guardando,
+  bloqueado,
+  apilar,
+  onFecha,
+  onNumero,
+  onGuardar,
+  children,
+}: {
+  borrador: BorradorRevision;
+  fechaProveedor: string | null;
+  avisoFecha: string | null;
+  avisoTotal: string | null;
+  suma: number | null;
+  impreso: number | null;
+  motivos: string[];
+  editable: boolean;
+  guardando: boolean;
+  bloqueado: boolean;
+  apilar: boolean;
+  onFecha: (iso: string) => void;
+  onNumero: (valor: string) => void;
+  onGuardar: () => void;
+  children: ReactNode;
+}) {
+  const { isPhone } = useBreakpoint();
   return (
-    <View style={styles.lineas}>
-      <View style={styles.lineaCab}>
-        <Text style={[styles.lineaTh, styles.colDesc]}>Descripción</Text>
-        <Text style={[styles.lineaTh, styles.colNum]}>Cant.</Text>
-        <Text style={[styles.lineaTh, styles.colNum]}>Precio</Text>
-        <Text style={[styles.lineaTh, styles.colNum]}>Importe</Text>
-      </View>
-      {lineas.map((l) => {
-        const cantidad = l.precargada ? l.cantidad : l.cantidadLeida;
-        const precio = l.precargada ? l.precio : l.precioLeido;
-        const importe = l.precargada ? l.cantidad * l.precio : l.importeLeido;
-        const descripcion = l.descripcionLeida || l.productName || '—';
-        const sub = [l.productName && l.productName !== descripcion ? l.productName : null, l.purchaseUnitName]
-          .filter(Boolean)
-          .join(' · ');
-        return (
-          <View key={l.indice} style={[styles.linea, l.precargada && styles.lineaPrecargada]}>
-            <View style={styles.colDesc}>
-              <View style={styles.lineaDescFila}>
-                {l.precargada ? (
-                  <View style={styles.chipPedido}>
-                    <Text style={styles.chipPedidoText}>Del pedido</Text>
-                  </View>
-                ) : null}
-                <Text style={[styles.lineaTd, styles.flexShrink]} numberOfLines={2}>
-                  {descripcion}
-                </Text>
-              </View>
-              {sub ? <Text style={styles.lineaSub}>{sub}</Text> : null}
-            </View>
-            <Text style={[styles.lineaTd, styles.colNum]}>{formatNumero(cantidad)}</Text>
-            <Text style={[styles.lineaTd, styles.colNum]}>{formatMoneda(precio)}</Text>
-            <Text style={[styles.lineaTd, styles.colNum]}>{formatMoneda(importe)}</Text>
+    <View style={styles.revision}>
+      <View style={[styles.fechas, apilar && styles.fechasCol]}>
+        <View style={styles.fechaCampo}>
+          <Text style={styles.miniLabel}>Fecha del albarán</Text>
+          <InputFecha
+            compact
+            editable={editable && !guardando && !bloqueado}
+            valueIso={borrador.fechaAlbaran}
+            onChangeIso={onFecha}
+            style={estiloCampoFechaCompacto}
+          />
+        </View>
+        <View style={styles.fechaImpresa}>
+          <Text style={styles.miniLabel}>Impresa</Text>
+          <View style={styles.fechaImpresaFila}>
+            <Text style={styles.fechaValor}>{formatFecha(fechaProveedor)}</Text>
+            {avisoFecha ? <AyudaDesplegable tipo="aviso" titulo="Fecha" textos={avisoFecha} /> : null}
           </View>
-        );
-      })}
+        </View>
+      </View>
+
+      <View style={styles.campoNumero}>
+        <Text style={styles.miniLabel}>Nº proveedor</Text>
+        <TextInput
+          style={[
+            styles.inputNumero,
+            Platform.OS === 'web' ? (inputCursorStyle as TextStyle) : null,
+            (!editable || guardando || bloqueado) && styles.inputOff,
+          ]}
+          value={borrador.numeroProveedor}
+          onChangeText={onNumero}
+          editable={editable && !guardando && !bloqueado}
+          placeholder="Sin número"
+          placeholderTextColor={colors.textMuted}
+          autoCorrect={false}
+          {...inputCursorProps}
+        />
+      </View>
+
+      {children}
+
+      <View style={styles.totalFila}>
+        <Text style={styles.totalText}>Suma {formatMoneda(suma)}</Text>
+        <Text style={styles.totalText}>Impreso {formatMoneda(impreso)}</Text>
+        {avisoTotal ? <AyudaDesplegable tipo="aviso" titulo="Total" textos={avisoTotal} /> : null}
+      </View>
+      {motivos.length > 0 ? <Text style={styles.motivos}>{motivos.join(' · ')}</Text> : null}
+
+      {editable ? (
+        <TouchableOpacity
+          style={[styles.btnPrimario, (guardando || bloqueado) && styles.btnOff, isPhone && styles.btnTactil]}
+          disabled={guardando || bloqueado}
+          onPress={onGuardar}
+        >
+          {guardando ? <ActivityIndicator size="small" color={colors.surface} /> : <MaterialIcons name="save" size={16} color={colors.surface} />}
+          <Text style={styles.btnPrimarioText}>{guardando ? 'Guardando…' : 'Guardar'}</Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 }
@@ -625,7 +1045,7 @@ const styles = StyleSheet.create({
   cuerpoFila: { flex: 1, minHeight: 0, flexDirection: 'row' },
   columnaVisor: { flex: 1, minWidth: 0, padding: SPACING.lg },
   columnaDatos: { borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.bg },
-  columnaDatosFija: { width: 540, flexGrow: 0, flexShrink: 0 },
+  columnaDatosAncha: { flexGrow: 1.15, flexShrink: 1, flexBasis: 560, minWidth: 420, maxWidth: 820 },
   columnaDatosContent: { padding: SPACING.lg, paddingBottom: SPACING.xl },
   bloques: { gap: SPACING.md },
   tarjeta: {
@@ -639,25 +1059,49 @@ const styles = StyleSheet.create({
   visorCab: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
   seccionCab: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
   seccionTitulo: { fontSize: fontSizes[14], fontFamily: fontFamily.semibold, color: colors.textStrong },
-  lineas: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, overflow: 'hidden' },
-  lineaCab: { flexDirection: 'row', backgroundColor: colors.bg, paddingVertical: 6, paddingHorizontal: SPACING.sm },
-  linea: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: SPACING.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
+  revision: { gap: SPACING.sm, position: 'relative', zIndex: 1 },
+  fechas: { flexDirection: 'row', gap: SPACING.md, alignItems: 'flex-end' },
+  fechasCol: { flexDirection: 'column', alignItems: 'stretch' },
+  fechaCampo: { flex: 1, minWidth: 150, position: 'relative', zIndex: 2 },
+  fechaImpresa: { flex: 1, minWidth: 120, gap: 4, paddingBottom: 4 },
+  fechaImpresaFila: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 },
+  fechaValor: { fontFamily: fontFamily.semibold, fontSize: fontSizes[14], color: colors.textStrong },
+  miniLabel: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 11,
+    color: colors.textSecondary,
+    letterSpacing: 0.3,
+    marginBottom: 4,
   },
-  lineaPrecargada: { backgroundColor: colors.accentMuted },
-  lineaDescFila: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  lineaTh: { fontSize: fontSizes[12], color: colors.textMuted },
-  lineaTd: { fontSize: fontSizes[12], color: colors.textPrimary },
-  lineaSub: { fontSize: fontSizes[12], color: colors.textMuted },
-  colDesc: { flex: 1, paddingRight: SPACING.xs },
-  colNum: { width: 70, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  chipPedido: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.sm, backgroundColor: statusColors.info.bg },
-  chipPedidoText: { fontSize: fontSizes[12], fontFamily: fontFamily.semibold, color: statusColors.info.text },
+  campoNumero: { gap: 0, position: 'relative', zIndex: 0 },
+  inputNumero: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 8,
+    backgroundColor: colors.bg,
+    paddingHorizontal: 10,
+    minHeight: 32,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSizes[13],
+    color: colors.textPrimary,
+  },
+  inputOff: { color: colors.textMuted },
+  totalFila: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.sm },
+  totalText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[13], color: colors.textStrong },
+  motivos: { fontSize: fontSizes[12], color: colors.textMuted },
+  btnOff: { opacity: 0.55 },
+  btnConfirmar: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: colors.bg,
+    gap: 2,
+    opacity: 0.85,
+  },
+  btnConfirmarTitulo: { fontFamily: fontFamily.semibold, fontSize: fontSizes[13], color: colors.textMuted },
+  btnConfirmarTexto: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textSecondary },
   vacioText: { fontSize: fontSizes[13], color: colors.textMuted },
   errorText: { flexShrink: 1, fontSize: fontSizes[13], color: colors.danger },
   barraError: {

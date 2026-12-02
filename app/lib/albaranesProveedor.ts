@@ -218,6 +218,116 @@ export type LineaLeida = {
   precargada: boolean;
 };
 
+export type DiferenciaLinea =
+  | 'formato_inexistente'
+  | 'no_pedido'
+  | 'formato'
+  | 'cantidad'
+  | 'precio'
+  | 'ninguna';
+
+export type DecisionFalta = 'servida' | 'pendiente';
+
+export type ComparacionLinea = {
+  deltaCantidadBase: number | null;
+  deltaPrecioPct: number | null;
+  texto: string | null;
+};
+
+/** Línea que devuelve el GET y el PUT de revisión. Los importes en base los calcula el servidor. */
+export type LineaRevision = LineaLeida & {
+  descuentoPct: number | null;
+  ratioBase: number | null;
+  cantidadBase: number | null;
+  precioBase: number | null;
+  pedidoCantidadBase: number | null;
+  pedidoPrecioBase: number | null;
+  pedidoUnidadNombre: string | null;
+  diferencia: DiferenciaLinea | null;
+  bloqueada: boolean;
+  manual: boolean;
+  decisionFalta: DecisionFalta | null;
+  equivalenciaAplicada: boolean;
+  pedirEquivalencia: boolean;
+  comparacion: ComparacionLinea | null;
+};
+
+export type FaltaPedido = {
+  pedidoLineIndex: number;
+  decisionFalta: DecisionFalta;
+  sustituye: boolean;
+  diferencia: string | null;
+  productId: string | null;
+  productName: string | null;
+  cantidadBasePedida: number | null;
+  cantidadBaseServida: number | null;
+};
+
+export type TipoIncidencia =
+  | 'no_recibido'
+  | 'cantidad_incorrecta'
+  | 'producto_defectuoso'
+  | 'precio_incorrecto'
+  | 'otro';
+
+export type EstadoIncidencia = 'abierta' | 'cerrada';
+
+export type IncidenciaAlbaran = {
+  n: number;
+  tipoIncidencia: TipoIncidencia;
+  lineaIndice: number | null;
+  productId: string | null;
+  comentario: string;
+  estado: EstadoIncidencia;
+  supplierId: string | null;
+  warehouseId: string | null;
+  albaranFecha: string | null;
+  creadoPor: string | null;
+  creadoEn: string | null;
+  cerradoPor: string | null;
+  cerradoEn: string | null;
+};
+
+export type AvisoPrecio = {
+  productId: string | null;
+  productName: string | null;
+  precioReferenciaBase: number | null;
+  precioNuevoBase: number | null;
+  variacionPct: number | null;
+  referencia: string | null;
+  motivo: 'formato' | 'tarifa' | null;
+  nivel: 'aviso' | 'info' | null;
+  texto: string | null;
+};
+
+export type AvisoTotal = {
+  suma: number | null;
+  impreso: number | null;
+  diferencia: number | null;
+  texto: string | null;
+};
+
+export type AvisoFecha = {
+  dias: number | null;
+  texto: string | null;
+};
+
+export type ComparacionAlbaran = {
+  avisosPrecio: AvisoPrecio[];
+  avisoTotal: AvisoTotal | null;
+  avisoFecha: AvisoFecha | null;
+  puedeListo: boolean;
+  motivosNoListo: string[];
+};
+
+export type EquivalenciaGuardada = {
+  descripcion: string;
+  productId: string;
+  productName: string | null;
+  purchaseUnitId: string;
+  purchaseUnitName: string | null;
+};
+
 export type AlbaranDetalle = AlbaranResumen & {
   empresaId: string | null;
   numeroProveedorNorm: string | null;
@@ -227,14 +337,20 @@ export type AlbaranDetalle = AlbaranResumen & {
   /** `"MIA#57"`: pedido del que salen las líneas precargadas. */
   lineasPrecargadas: string | null;
   comprobacion: Comprobacion[];
+  revisadoPor: string | null;
+  numIncidencias: number;
+  faltas: FaltaPedido[];
 };
 
 export type RespuestaAlbaran = {
   albaran: AlbaranDetalle;
-  lineas: LineaLeida[];
+  lineas: LineaRevision[];
   paginas: PaginaVista[];
   lote: { loteId: string; estado: EstadoLote | null };
   pedidoVinculado: PedidoVista | null;
+  incidencias: IncidenciaAlbaran[];
+  faltas: FaltaPedido[];
+  comparacion: ComparacionAlbaran;
 };
 
 export type CuerpoVinculo =
@@ -344,6 +460,50 @@ export const ESTADOS_VINCULO: EstadoAlbaran[] = ['para_revisar', 'con_diferencia
 /** Estados en los que el backend acepta cambiar el proveedor desde la pantalla del albarán. */
 export const ESTADOS_PROVEEDOR: EstadoAlbaran[] = ['para_revisar', 'con_diferencias', 'sin_pedido'];
 
+/** Estados en los que se puede guardar la revisión. El resto responde 409. */
+export const ESTADOS_REVISION: EstadoAlbaran[] = ['para_revisar', 'con_diferencias', 'sin_pedido', 'listo_confirmar'];
+
+export const MAX_LINEAS_ALBARAN = 999;
+
+export const TIPOS_INCIDENCIA: TipoIncidencia[] = [
+  'no_recibido',
+  'cantidad_incorrecta',
+  'producto_defectuoso',
+  'precio_incorrecto',
+  'otro',
+];
+
+const ETIQUETA_DIFERENCIA: Record<DiferenciaLinea, string> = {
+  formato_inexistente: 'Sin formato',
+  no_pedido: 'No pedido',
+  formato: 'Otro formato',
+  cantidad: 'Cantidad',
+  precio: 'Precio',
+  ninguna: 'Cuadra',
+};
+
+const ETIQUETA_TIPO_INCIDENCIA: Record<TipoIncidencia, string> = {
+  no_recibido: 'No recibido',
+  cantidad_incorrecta: 'Cantidad incorrecta',
+  producto_defectuoso: 'Producto defectuoso',
+  precio_incorrecto: 'Precio incorrecto',
+  otro: 'Otro',
+};
+
+export function etiquetaDiferencia(d: string | null | undefined): string | null {
+  if (!d || d === 'ninguna') return null;
+  return ETIQUETA_DIFERENCIA[d as DiferenciaLinea] ?? d;
+}
+
+export function etiquetaTipoIncidencia(t: string | null | undefined): string {
+  if (!t) return 'Otro';
+  return ETIQUETA_TIPO_INCIDENCIA[t as TipoIncidencia] ?? t;
+}
+
+export function comparacionVacia(): ComparacionAlbaran {
+  return { avisosPrecio: [], avisoTotal: null, avisoFecha: null, puedeListo: false, motivosNoListo: [] };
+}
+
 export function rutaAlbaran(albaranId: string): string {
   return `/compras/albaranes-proveedor/albaran/${encodeURIComponent(albaranId)}`;
 }
@@ -436,21 +596,157 @@ export class ErrorApiAlbaranes extends Error {
   }
 }
 
-function normalizarLinea(l: Partial<LineaLeida>): LineaLeida {
+const DIFERENCIAS_LINEA = new Set<DiferenciaLinea>([
+  'formato_inexistente',
+  'no_pedido',
+  'formato',
+  'cantidad',
+  'precio',
+  'ninguna',
+]);
+
+function numeroONull(v: unknown): number | null {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function textoONull(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).trim();
+  return s ? s : null;
+}
+
+function normalizarComparacionLinea(v: unknown): ComparacionLinea | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as Partial<ComparacionLinea>;
+  return {
+    deltaCantidadBase: numeroONull(c.deltaCantidadBase),
+    deltaPrecioPct: numeroONull(c.deltaPrecioPct),
+    texto: textoONull(c.texto),
+  };
+}
+
+function normalizarLinea(l: Partial<LineaRevision>): LineaRevision {
+  const diferencia = typeof l.diferencia === 'string' && DIFERENCIAS_LINEA.has(l.diferencia as DiferenciaLinea)
+    ? (l.diferencia as DiferenciaLinea)
+    : null;
+  const decisionFalta = l.decisionFalta === 'servida' || l.decisionFalta === 'pendiente' ? l.decisionFalta : null;
   return {
     indice: Number(l.indice) || 0,
     descripcionLeida: l.descripcionLeida ?? null,
-    cantidadLeida: l.cantidadLeida ?? null,
-    precioLeido: l.precioLeido ?? null,
-    importeLeido: l.importeLeido ?? null,
-    cantidad: l.cantidad ?? 0,
-    precio: l.precio ?? 0,
+    cantidadLeida: numeroONull(l.cantidadLeida),
+    precioLeido: numeroONull(l.precioLeido),
+    importeLeido: numeroONull(l.importeLeido),
+    cantidad: numeroONull(l.cantidad) ?? 0,
+    precio: numeroONull(l.precio) ?? 0,
     productId: l.productId ?? null,
     productName: l.productName ?? null,
     purchaseUnitId: l.purchaseUnitId ?? null,
     purchaseUnitName: l.purchaseUnitName ?? null,
-    pedidoLineIndex: l.pedidoLineIndex ?? null,
+    pedidoLineIndex: numeroONull(l.pedidoLineIndex),
     precargada: l.precargada === true,
+    descuentoPct: numeroONull(l.descuentoPct),
+    ratioBase: numeroONull(l.ratioBase),
+    cantidadBase: numeroONull(l.cantidadBase),
+    precioBase: numeroONull(l.precioBase),
+    pedidoCantidadBase: numeroONull(l.pedidoCantidadBase),
+    pedidoPrecioBase: numeroONull(l.pedidoPrecioBase),
+    pedidoUnidadNombre: textoONull(l.pedidoUnidadNombre),
+    diferencia,
+    bloqueada: l.bloqueada === true,
+    manual: l.manual === true,
+    decisionFalta,
+    equivalenciaAplicada: l.equivalenciaAplicada === true,
+    pedirEquivalencia: l.pedirEquivalencia === true,
+    comparacion: normalizarComparacionLinea(l.comparacion),
+  };
+}
+
+function normalizarFalta(f: Partial<FaltaPedido>): FaltaPedido | null {
+  const pedidoLineIndex = numeroONull(f.pedidoLineIndex);
+  if (pedidoLineIndex == null) return null;
+  return {
+    pedidoLineIndex,
+    decisionFalta: f.decisionFalta === 'servida' ? 'servida' : 'pendiente',
+    sustituye: f.sustituye === true,
+    diferencia: textoONull(f.diferencia),
+    productId: textoONull(f.productId),
+    productName: textoONull(f.productName),
+    cantidadBasePedida: numeroONull(f.cantidadBasePedida),
+    cantidadBaseServida: numeroONull(f.cantidadBaseServida),
+  };
+}
+
+function normalizarIncidencia(i: Partial<IncidenciaAlbaran>): IncidenciaAlbaran | null {
+  const n = numeroONull(i.n);
+  if (n == null) return null;
+  const tipo = TIPOS_INCIDENCIA.includes(i.tipoIncidencia as TipoIncidencia)
+    ? (i.tipoIncidencia as TipoIncidencia)
+    : 'otro';
+  const estadoTxt = String(i.estado ?? '').toLowerCase();
+  return {
+    n,
+    tipoIncidencia: tipo,
+    lineaIndice: numeroONull(i.lineaIndice),
+    productId: textoONull(i.productId),
+    comentario: typeof i.comentario === 'string' ? i.comentario : '',
+    estado: estadoTxt === 'cerrada' || estadoTxt === 'cerrado' ? 'cerrada' : 'abierta',
+    supplierId: textoONull(i.supplierId),
+    warehouseId: textoONull(i.warehouseId),
+    albaranFecha: textoONull(i.albaranFecha),
+    creadoPor: textoONull(i.creadoPor),
+    creadoEn: textoONull(i.creadoEn),
+    cerradoPor: textoONull(i.cerradoPor),
+    cerradoEn: textoONull(i.cerradoEn),
+  };
+}
+
+function normalizarAvisoPrecio(a: Partial<AvisoPrecio>): AvisoPrecio {
+  const variacionPct = numeroONull(a.variacionPct);
+  const nivel = a.nivel === 'info' || a.nivel === 'aviso' ? a.nivel : variacionPct != null && variacionPct < 0 ? 'info' : 'aviso';
+  const motivo = a.motivo === 'formato' || a.motivo === 'tarifa' ? a.motivo : null;
+  return {
+    productId: textoONull(a.productId),
+    productName: textoONull(a.productName),
+    precioReferenciaBase: numeroONull(a.precioReferenciaBase),
+    precioNuevoBase: numeroONull(a.precioNuevoBase),
+    variacionPct,
+    referencia: textoONull(a.referencia),
+    motivo,
+    nivel,
+    texto: textoONull(a.texto),
+  };
+}
+
+function normalizarAvisoTotal(v: unknown): AvisoTotal | null {
+  if (!v || typeof v !== 'object') return null;
+  const a = v as Partial<AvisoTotal>;
+  return {
+    suma: numeroONull(a.suma),
+    impreso: numeroONull(a.impreso),
+    diferencia: numeroONull(a.diferencia),
+    texto: textoONull(a.texto),
+  };
+}
+
+function normalizarAvisoFecha(v: unknown): AvisoFecha | null {
+  if (!v || typeof v !== 'object') return null;
+  const a = v as Partial<AvisoFecha>;
+  const texto = textoONull(a.texto);
+  if (!texto && numeroONull(a.dias) == null) return null;
+  return { dias: numeroONull(a.dias), texto };
+}
+
+function normalizarComparacion(v: unknown): ComparacionAlbaran {
+  if (!v || typeof v !== 'object') return comparacionVacia();
+  const c = v as Partial<ComparacionAlbaran>;
+  return {
+    avisosPrecio: (Array.isArray(c.avisosPrecio) ? c.avisosPrecio : []).map((a) => normalizarAvisoPrecio(a ?? {})),
+    avisoTotal: normalizarAvisoTotal(c.avisoTotal),
+    avisoFecha: normalizarAvisoFecha(c.avisoFecha),
+    puedeListo: c.puedeListo === true,
+    motivosNoListo: (Array.isArray(c.motivosNoListo) ? c.motivosNoListo : []).map((m) => String(m)).filter(Boolean),
   };
 }
 
@@ -468,6 +764,9 @@ export function normalizarAlbaran<T extends Partial<AlbaranDetalle>>(a: T): T & 
     vinculoCalculadoEn: a.vinculoCalculadoEn ?? null,
     lineasPrecargadas: a.lineasPrecargadas ?? null,
     comprobacion: Array.isArray(a.comprobacion) ? a.comprobacion : [],
+    revisadoPor: a.revisadoPor ?? null,
+    numIncidencias: Number(a.numIncidencias) || 0,
+    faltas: (Array.isArray(a.faltas) ? a.faltas : []).map(normalizarFalta).filter((f): f is FaltaPedido => f != null),
   } as T & AlbaranDetalle;
 }
 
@@ -480,6 +779,11 @@ function normalizarRespuestaAlbaran(data: Partial<RespuestaAlbaran>): RespuestaA
     paginas: Array.isArray(data.paginas) ? data.paginas : [],
     lote: data.lote ?? { loteId: data.albaran.loteId ?? '', estado: null },
     pedidoVinculado: pv ? { ...pv, lineas: Array.isArray(pv.lineas) ? pv.lineas : [] } : null,
+    incidencias: (Array.isArray(data.incidencias) ? data.incidencias : [])
+      .map(normalizarIncidencia)
+      .filter((i): i is IncidenciaAlbaran => i != null),
+    faltas: (Array.isArray(data.faltas) ? data.faltas : []).map(normalizarFalta).filter((f): f is FaltaPedido => f != null),
+    comparacion: normalizarComparacion(data.comparacion),
   };
 }
 
@@ -542,6 +846,113 @@ export async function buscarPedidosAgora(
     dia: data.dia ?? dia,
     filtradoPorProveedor: data.filtradoPorProveedor === true,
     pedidos: Array.isArray(data.pedidos) ? data.pedidos : [],
+  };
+}
+
+export type LineaRevisionEnvio = {
+  descripcionLeida: string | null;
+  cantidadLeida: number | null;
+  precioLeido: number | null;
+  importeLeido: number | null;
+  productId: string | null;
+  purchaseUnitId: string | null;
+  cantidad: number;
+  precio: number;
+  descuentoPct: number;
+  pedidoLineIndex: number | null;
+  decisionFalta: DecisionFalta | null;
+  precargada: boolean;
+};
+
+export type FaltaEnvio = {
+  pedidoLineIndex: number;
+  decisionFalta: DecisionFalta;
+  sustituye: boolean;
+};
+
+export type CuerpoRevision = {
+  version: string;
+  fechaAlbaran: string;
+  numeroProveedor: string;
+  lineas: LineaRevisionEnvio[];
+  faltas: FaltaEnvio[];
+};
+
+/**
+ * Albaranes cuyo último `PUT /revision` respondió 500 (guardado largo a medias,
+ * con `revisionMarca`). Solo entonces el siguiente intento lleva `reintentar`.
+ * Cualquier otra respuesta (200, 409, 400…) lo olvida.
+ */
+const revisionAMedias = new Set<string>();
+
+/** `PUT /revision`. `version` es el `actualizadoEn` del albarán visto. */
+export async function guardarRevision(albaranId: string, cuerpo: CuerpoRevision): Promise<RespuestaAlbaran> {
+  const reintentar = revisionAMedias.has(albaranId);
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/revision`, {
+    method: 'PUT',
+    body: JSON.stringify(reintentar ? { ...cuerpo, reintentar: true } : cuerpo),
+  });
+  if (res.status === 500) revisionAMedias.add(albaranId);
+  else revisionAMedias.delete(albaranId);
+  return respuestaAlbaran(res, 'No se pudo guardar la revisión');
+}
+
+export type CuerpoIncidencia = {
+  version: string;
+  tipoIncidencia: TipoIncidencia;
+  comentario: string;
+  lineaIndice?: number | null;
+  productId?: string | null;
+};
+
+export async function crearIncidencia(albaranId: string, cuerpo: CuerpoIncidencia): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/incidencias`, {
+    method: 'POST',
+    body: JSON.stringify(cuerpo),
+  });
+  return respuestaAlbaran(res, 'No se pudo anotar la incidencia');
+}
+
+export async function actualizarIncidencia(
+  albaranId: string,
+  n: number,
+  cuerpo: { version: string; tipoIncidencia?: TipoIncidencia; comentario?: string; estado?: EstadoIncidencia },
+): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/incidencias/${encodeURIComponent(String(n))}`, {
+    method: 'PATCH',
+    body: JSON.stringify(cuerpo),
+  });
+  return respuestaAlbaran(res, 'No se pudo actualizar la incidencia');
+}
+
+export async function borrarIncidencia(albaranId: string, n: number, version: string): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/incidencias/${encodeURIComponent(String(n))}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ version }),
+  });
+  return respuestaAlbaran(res, 'No se pudo borrar la incidencia');
+}
+
+/** No usa la versión del albarán. */
+export async function guardarEquivalencia(
+  albaranId: string,
+  cuerpo: { descripcion: string; productId: string; purchaseUnitId: string },
+): Promise<EquivalenciaGuardada> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/equivalencia`, {
+    method: 'PUT',
+    body: JSON.stringify(cuerpo),
+  });
+  const data = await leerJson<{ equivalencia?: Partial<EquivalenciaGuardada> }>(res);
+  const eq = data.equivalencia;
+  if (!res.ok || !eq?.productId || !eq.purchaseUnitId) {
+    throw new ErrorApiAlbaranes(data.error || 'No se pudo recordar la equivalencia', res.status);
+  }
+  return {
+    descripcion: eq.descripcion ?? cuerpo.descripcion,
+    productId: String(eq.productId),
+    productName: eq.productName ?? null,
+    purchaseUnitId: String(eq.purchaseUnitId),
+    purchaseUnitName: eq.purchaseUnitName ?? null,
   };
 }
 
@@ -678,4 +1089,273 @@ export async function subirLoteAlbaranes(
   const data = await leerJson<{ ok: boolean; loteId: string }>(res);
   if (!res.ok || !data.loteId) throw new Error(data.error || 'No se pudieron subir los albaranes');
   return { loteId: data.loteId };
+}
+
+// ── Borrador de revisión (se edita en cliente; el servidor recalcula al guardar) ──
+
+export type BorradorLinea = {
+  clave: string;
+  indice: number | null;
+  descripcionLeida: string | null;
+  cantidadLeida: number | null;
+  precioLeido: number | null;
+  importeLeido: number | null;
+  productId: string | null;
+  productName: string | null;
+  purchaseUnitId: string | null;
+  purchaseUnitName: string | null;
+  cantidad: string;
+  precio: string;
+  descuentoPct: string;
+  pedidoLineIndex: number | null;
+  decisionFalta: DecisionFalta | null;
+  precargada: boolean;
+  diferencia: DiferenciaLinea | null;
+  bloqueada: boolean;
+  equivalenciaAplicada: boolean;
+  pedirEquivalencia: boolean;
+  comparacion: ComparacionLinea | null;
+  cantidadBase: number | null;
+  precioBase: number | null;
+};
+
+export type DecisionFaltaBorrador = { decisionFalta: DecisionFalta; sustituye: boolean };
+
+export type BorradorRevision = {
+  fechaAlbaran: string;
+  numeroProveedor: string;
+  lineas: BorradorLinea[];
+  decisionesFalta: Record<number, DecisionFaltaBorrador>;
+};
+
+export type FaltaVisible = FaltaPedido & {
+  purchaseUnitName: string | null;
+  pendienteQuantity: number | null;
+};
+
+export function fechaIsoValida(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+/** Acepta `1,5`, `1.5` y miles `1.234,56`. Vacío → null. */
+export function parseImporte(s: string): number | null {
+  const t = s.trim().replace(/\s/g, '');
+  if (!t) return null;
+  let norm = t;
+  if (t.includes(',') && t.includes('.')) {
+    norm = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  } else if (t.includes(',')) {
+    norm = t.replace(',', '.');
+  }
+  if (!/^-?\d+(\.\d+)?$/.test(norm)) return null;
+  const n = Number(norm);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function textoNumero(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(Number(n))) return '';
+  return String(n).replace('.', ',');
+}
+
+let claveNueva = 0;
+
+export function lineaNueva(): BorradorLinea {
+  claveNueva += 1;
+  return {
+    clave: `nueva-${Date.now()}-${claveNueva}`,
+    indice: null,
+    descripcionLeida: null,
+    cantidadLeida: null,
+    precioLeido: null,
+    importeLeido: null,
+    productId: null,
+    productName: null,
+    purchaseUnitId: null,
+    purchaseUnitName: null,
+    cantidad: '',
+    precio: '',
+    descuentoPct: '',
+    pedidoLineIndex: null,
+    decisionFalta: null,
+    precargada: false,
+    diferencia: null,
+    bloqueada: false,
+    equivalenciaAplicada: false,
+    pedirEquivalencia: false,
+    comparacion: null,
+    cantidadBase: null,
+    precioBase: null,
+  };
+}
+
+function lineaABorrador(l: LineaRevision, i: number): BorradorLinea {
+  return {
+    clave: `srv-${i}-${l.indice}`,
+    indice: l.indice,
+    descripcionLeida: l.descripcionLeida,
+    cantidadLeida: l.cantidadLeida,
+    precioLeido: l.precioLeido,
+    importeLeido: l.importeLeido,
+    productId: l.productId,
+    productName: l.productName,
+    purchaseUnitId: l.purchaseUnitId,
+    purchaseUnitName: l.purchaseUnitName,
+    cantidad: textoNumero(l.cantidad),
+    precio: textoNumero(l.precio),
+    descuentoPct: l.descuentoPct == null ? '' : textoNumero(l.descuentoPct),
+    pedidoLineIndex: l.pedidoLineIndex,
+    decisionFalta: l.decisionFalta,
+    precargada: l.precargada,
+    diferencia: l.diferencia,
+    bloqueada: l.bloqueada,
+    equivalenciaAplicada: l.equivalenciaAplicada,
+    pedirEquivalencia: l.pedirEquivalencia,
+    comparacion: l.comparacion,
+    cantidadBase: l.cantidadBase,
+    precioBase: l.precioBase,
+  };
+}
+
+export function borradorDesde(r: RespuestaAlbaran): BorradorRevision {
+  const decisionesFalta: Record<number, DecisionFaltaBorrador> = {};
+  for (const f of r.faltas) {
+    decisionesFalta[f.pedidoLineIndex] = {
+      decisionFalta: f.decisionFalta === 'servida' ? 'servida' : 'pendiente',
+      sustituye: f.sustituye === true,
+    };
+  }
+  return {
+    fechaAlbaran: r.albaran.fechaAlbaran ?? '',
+    numeroProveedor: r.albaran.numeroProveedor ?? '',
+    lineas: r.lineas.map(lineaABorrador),
+    decisionesFalta,
+  };
+}
+
+function pendientePedido(pl: LineaPedidoVista): number {
+  const p = Number(pl.pendienteQuantity);
+  if (Number.isFinite(p)) return p;
+  return Math.max(0, (Number(pl.orderedQuantity) || 0) - (Number(pl.deliveredQuantity) || 0));
+}
+
+/**
+ * Conserva el índice si el producto sigue siendo el de esa línea del pedido.
+ * Si no hay índice, el mismo orden que el servidor: misma unidad con pendiente,
+ * mismo producto con pendiente, y solo después las ya servidas.
+ */
+export function enlazarPedido(lineas: BorradorLinea[], pedido: PedidoVista | null): BorradorLinea[] {
+  if (!pedido) return lineas.map((l) => ({ ...l, pedidoLineIndex: null }));
+  const porIndice = new Map(pedido.lineas.map((pl) => [pl.lineIndex, pl]));
+  const usadas = new Set<number>();
+  const out = lineas.map((l) => ({ ...l, pedidoLineIndex: null as number | null }));
+
+  out.forEach((l, i) => {
+    const original = lineas[i].pedidoLineIndex;
+    if (original == null || !l.productId || usadas.has(original)) return;
+    const pl = porIndice.get(original);
+    if (!pl || pl.productId !== l.productId) return;
+    usadas.add(original);
+    l.pedidoLineIndex = original;
+  });
+
+  const pases: Array<(l: BorradorLinea, pl: LineaPedidoVista) => boolean> = [
+    (l, pl) => pl.productId === l.productId && pl.purchaseUnitId === l.purchaseUnitId && pendientePedido(pl) > 0,
+    (l, pl) => pl.productId === l.productId && pendientePedido(pl) > 0,
+    (l, pl) => pl.productId === l.productId && pl.purchaseUnitId === l.purchaseUnitId,
+    (l, pl) => pl.productId === l.productId,
+  ];
+  for (const pasa of pases) {
+    for (const l of out) {
+      if (l.pedidoLineIndex != null || !l.productId) continue;
+      const elegido = pedido.lineas.find((pl) => !usadas.has(pl.lineIndex) && pasa(l, pl));
+      if (!elegido) continue;
+      usadas.add(elegido.lineIndex);
+      l.pedidoLineIndex = elegido.lineIndex;
+    }
+  }
+  return out;
+}
+
+/** Líneas de pedido con pendiente y sin línea de albarán. Por defecto pendiente y sin sustituir. */
+export function faltasVisibles(
+  lineas: BorradorLinea[],
+  pedido: PedidoVista | null,
+  servidor: FaltaPedido[],
+  decisiones: Record<number, DecisionFaltaBorrador>,
+): FaltaVisible[] {
+  if (!pedido) return [];
+  const cubiertas = new Set(lineas.map((l) => l.pedidoLineIndex).filter((n): n is number => n != null));
+  const porServidor = new Map(servidor.map((f) => [f.pedidoLineIndex, f]));
+  const out: FaltaVisible[] = [];
+  for (const pl of pedido.lineas) {
+    if (!(Number(pl.pendienteQuantity) > 0) || cubiertas.has(pl.lineIndex)) continue;
+    const srv = porServidor.get(pl.lineIndex);
+    const dec = decisiones[pl.lineIndex];
+    out.push({
+      pedidoLineIndex: pl.lineIndex,
+      decisionFalta: dec?.decisionFalta ?? srv?.decisionFalta ?? 'pendiente',
+      sustituye: dec?.sustituye ?? srv?.sustituye ?? false,
+      diferencia: srv?.diferencia ?? null,
+      productId: srv?.productId ?? pl.productId,
+      productName: srv?.productName ?? pl.productName,
+      cantidadBasePedida: srv?.cantidadBasePedida ?? null,
+      cantidadBaseServida: srv?.cantidadBaseServida ?? null,
+      purchaseUnitName: pl.purchaseUnitName,
+      pendienteQuantity: pl.pendienteQuantity,
+    });
+  }
+  return out;
+}
+
+export function prepararRevision(
+  borrador: BorradorRevision,
+  pedido: PedidoVista | null,
+  faltasServidor: FaltaPedido[],
+): { ok: true; fechaAlbaran: string; numeroProveedor: string; lineas: LineaRevisionEnvio[]; faltas: FaltaEnvio[] } | { ok: false; error: string } {
+  if (!fechaIsoValida(borrador.fechaAlbaran)) return { ok: false, error: 'Indica una fecha válida (dd/mm/aaaa)' };
+  if (borrador.lineas.length > MAX_LINEAS_ALBARAN) {
+    return { ok: false, error: 'El albarán admite como máximo 999 líneas.' };
+  }
+  const enlazadas = enlazarPedido(borrador.lineas, pedido);
+  const lineas: LineaRevisionEnvio[] = [];
+  for (const l of enlazadas) {
+    const cantidad = parseImporte(l.cantidad);
+    const precio = parseImporte(l.precio);
+    const dto = l.descuentoPct.trim() === '' ? 0 : parseImporte(l.descuentoPct);
+    if (cantidad == null || precio == null || dto == null) {
+      return { ok: false, error: 'Revisa cantidad, precio y descuento.' };
+    }
+    if (cantidad < 0 || precio < 0 || dto < 0 || dto > 100) {
+      return { ok: false, error: 'Cantidad y precio no pueden ser negativos. El descuento va de 0 a 100.' };
+    }
+    lineas.push({
+      descripcionLeida: l.descripcionLeida,
+      cantidadLeida: l.cantidadLeida,
+      precioLeido: l.precioLeido,
+      importeLeido: l.importeLeido,
+      productId: l.productId,
+      purchaseUnitId: l.purchaseUnitId,
+      cantidad,
+      precio,
+      descuentoPct: dto,
+      pedidoLineIndex: l.pedidoLineIndex,
+      decisionFalta: l.decisionFalta,
+      precargada: l.precargada,
+    });
+  }
+  const faltas = faltasVisibles(enlazadas, pedido, faltasServidor, borrador.decisionesFalta).map((f) => ({
+    pedidoLineIndex: f.pedidoLineIndex,
+    decisionFalta: f.decisionFalta,
+    sustituye: f.sustituye,
+  }));
+  return {
+    ok: true,
+    fechaAlbaran: borrador.fechaAlbaran,
+    numeroProveedor: borrador.numeroProveedor.trim(),
+    lineas,
+    faltas,
+  };
 }
