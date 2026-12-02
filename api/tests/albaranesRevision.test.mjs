@@ -261,3 +261,83 @@ test('una línea «Del pedido» no cubre hasta indicar la cantidad o marcarla re
   assert.equal(indicada.lineas[0].decisionFalta, 'pendiente');
   assert.equal(indicada.faltas.length, 0);
 });
+
+test('8 UDS a 2,10 € cruzan con 1 Caja 8 a 16,80 €; sin ese formato, bloqueada', () => {
+  const formatos = new Map([['100', {
+    nombre: 'Burratina',
+    formatos: [
+      { id: 'ud', nombre: 'UDS', ratio: 1 },
+      { id: 'caja', nombre: 'Caja 8', ratio: 8 },
+    ],
+  }]]);
+  const pedido = [{
+    lineIndex: 0,
+    productId: '100',
+    productName: 'Burratina',
+    purchaseUnitId: 'caja',
+    purchaseUnitName: 'Caja 8',
+    orderedQuantity: 1,
+    deliveredQuantity: 0,
+    price: 16.8,
+  }];
+  const linea = {
+    descripcionLeida: 'Burratina 125g x8',
+    unidadLeida: 'UDS',
+    cantidad: 8,
+    precio: 2.1,
+  };
+  const r = revisar({ formatos, pedidoLineas: pedido, lineas: [linea] });
+  assert.equal(r.error, null);
+  const l = r.lineas[0];
+  assert.equal(l.productId, '100');
+  assert.equal(l.purchaseUnitId, 'ud');
+  assert.equal(l.pedidoLineIndex, 0);
+  assert.equal(l.cantidadBase, 8);
+  assert.equal(l.pedidoCantidadBase, 8);
+  assert.equal(l.precioBase, 2.1);
+  assert.equal(l.pedidoPrecioBase, 2.1);
+  assert.equal(l.diferencia, 'ninguna');
+  assert.equal(l.bloqueada, false);
+  assert.equal(r.estado, 'listo_confirmar');
+
+  const sinUnidad = revisar({
+    formatos: new Map([['100', { nombre: 'Burratina', formatos: [{ id: 'caja', nombre: 'Caja 8', ratio: 8 }] }]]),
+    pedidoLineas: pedido,
+    lineas: [linea],
+  });
+  assert.equal(sinUnidad.lineas[0].bloqueada, true);
+  assert.equal(sinUnidad.lineas[0].diferencia, 'formato_inexistente');
+  assert.equal(sinUnidad.lineas[0].comparacion.texto, 'El formato no existe en Ágora');
+  assert.equal(sinUnidad.comparacion.puedeListo, false);
+});
+
+test('dos líneas del mismo producto sirven la misma del pedido, sumando', () => {
+  const r = revisar({
+    pedidoLineas: [{ ...PEDIDO_LATA, orderedQuantity: 7, price: 2.5 }],
+    lineas: [
+      { descripcionLeida: 'Tomate triturado 1kg', cantidad: 4, precio: 2.5 },
+      { descripcionLeida: 'Tomate triturado 1kg', cantidad: 3, precio: 2.5 },
+    ],
+  });
+  assert.equal(r.error, null);
+  assert.equal(r.lineas[0].pedidoLineIndex, 0);
+  assert.equal(r.lineas[1].pedidoLineIndex, 0);
+  assert.equal(r.lineas[0].diferencia, 'ninguna');
+  assert.equal(r.lineas[1].diferencia, 'ninguna');
+  assert.equal(r.lineas[0].purchaseUnitId, '33');
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.equal(r.faltas.length, 0);
+});
+
+test('el código de proveedor rellena el producto de la equivalencia', () => {
+  const r = revisar({
+    equivalencias: [{ codigo: '1001340', descripcion: 'Burratina 125g x8', productId: '1721', purchaseUnitId: '33' }],
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ codigoProveedor: '1001340', descripcionLeida: 'Burratina 125g x8', cantidad: 3, precio: 2.5 }],
+  });
+  assert.equal(r.lineas[0].productId, '1721');
+  assert.equal(r.lineas[0].purchaseUnitId, '33');
+  assert.equal(r.lineas[0].equivalenciaAplicada, true);
+  assert.equal(r.lineas[0].pedidoLineIndex, 0);
+  assert.equal(r.lineas[0].diferencia, 'ninguna');
+});

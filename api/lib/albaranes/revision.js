@@ -15,9 +15,12 @@ import { diaIso } from '../clavesIndice.js';
 import { batchGetTodos } from '../dynamo/lotes.js';
 import { queryUltimaCompraPorProductos } from '../dynamo/comprasProveedor.js';
 import { leerConfigAlbaranes } from './config.js';
+import { proponerLineas } from './cruce.js';
 import { comprobarDuplicado } from './duplicados.js';
+import { equivalenciasParaLineas } from './equivalencias.js';
 import {
   clavesAlbaranMeta,
+  codigoProveedor,
   normalizarDescripcion,
   normalizeProductId,
   normalizeSupplierId,
@@ -243,6 +246,11 @@ export function calcularRevision(input) {
     });
   }
 
+  if (enlazar) {
+    aplicarEquivalencias(lineas, input.equivalencias);
+    proponerLineas(lineas, pedido, input.formatos);
+  }
+
   const usados = new Set();
   if (pedidoNoEncontrado && estricto && lineas.some((l) => l.pedidoLineIndex != null)) {
     return fallo(400, 'No se encuentra el pedido vinculado');
@@ -270,6 +278,10 @@ export function calcularRevision(input) {
       continue;
     }
     if (usados.has(ped.lineIndex)) {
+      if (l.productId === ped.productId) {
+        l.pedido = ped;
+        continue;
+      }
       if (estricto) return fallo(400, 'Esa línea del pedido ya está en otra línea');
       l.pedidoLineIndex = null;
       continue;
@@ -297,6 +309,15 @@ export function calcularRevision(input) {
         l.pedido = ped;
         l.pedidoLineIndex = ped.lineIndex;
       }
+    }
+    for (const l of sinIndice) {
+      if (l.pedido || !l.productId) continue;
+      const ped = pedido.find((p) => p.productId === l.productId && pendienteDe(p) > 0)
+        || pedido.find((p) => p.productId === l.productId);
+      if (!ped) continue;
+      usados.add(ped.lineIndex);
+      l.pedido = ped;
+      l.pedidoLineIndex = ped.lineIndex;
     }
   }
 
@@ -340,6 +361,14 @@ export function calcularRevision(input) {
   const vistas = [];
   const persistir = [];
   const cubre = new Set();
+  const sumaPorIndice = new Map();
+  for (const l of lineas) {
+    if (!l.pedido) continue;
+    const formato = formatoConRatio(productoDe(input.formatos, l.productId), l.purchaseUnitId);
+    if (!formato) continue;
+    const base = red(l.cantidad * formato.ratio, 6);
+    sumaPorIndice.set(l.pedido.lineIndex, red((sumaPorIndice.get(l.pedido.lineIndex) || 0) + base, 6));
+  }
   let algunaBloqueada = false;
   for (const l of lineas) {
     const producto = productoDe(input.formatos, l.productId);
@@ -363,6 +392,7 @@ export function calcularRevision(input) {
       pedido: l.pedido,
       cantidadBase,
       precioBase,
+      sumaBase: l.pedido ? (sumaPorIndice.get(l.pedido.lineIndex) ?? null) : null,
       pedidoCantidadBase,
       pedidoPrecioBase,
       formatoInexistente,
@@ -372,13 +402,16 @@ export function calcularRevision(input) {
     if (l.pedido && pendienteDe(l.pedido) > 0 && lineaConfirmada(l, cantidadBase, pedidoCantidadBase)) {
       cubre.add(l.pedido.lineIndex);
     }
-    const corta = cantidadBase != null && pedidoCantidadBase != null && cantidadBase < pedidoCantidadBase - EPS_CANTIDAD;
+    const suma = l.pedido ? (sumaPorIndice.get(l.pedido.lineIndex) ?? null) : null;
+    const corta = suma != null && pedidoCantidadBase != null && suma < pedidoCantidadBase - EPS_CANTIDAD;
     const decisionFalta = corta ? (l.decisionPedida || 'pendiente') : null;
     const equivalenciaAplicada = l.equivalenciaAplicada || equivalenciaPrevia(l, previas);
     const manual = respetarManual ? l.manual : true;
     const productName = nombreProducto(producto) || l.pedido?.productName || '';
     const purchaseUnitName = formato?.nombre || '';
-    const deltaCantidadBase = cantidadBase != null && pedidoCantidadBase != null ? red(cantidadBase - pedidoCantidadBase, 6) : null;
+    const deltaCantidadBase = suma != null && pedidoCantidadBase != null
+      ? red(suma - pedidoCantidadBase, 6)
+      : null;
     const deltaPrecioPctRaw = variacion(precioBase, pedidoPrecioBase);
     const deltaPrecioPct = deltaPrecioPctRaw == null ? null : red(deltaPrecioPctRaw, 2);
     const pedirEquivalencia = Boolean(normalizarDescripcion(l.descripcionLeida)) && Boolean(l.productId) && ratioOk && !equivalenciaAplicada;
@@ -429,6 +462,7 @@ export function calcularRevision(input) {
           delta: deltaCantidadBase,
           deltaPct: deltaPrecioPct,
           pedidoLineIndex: l.pedidoLineIndex,
+          unidadSinFormato: l.unidadSinFormato === true,
         }),
       },
     };
@@ -541,21 +575,49 @@ function lineaConfirmada(l, cantidadBase, pedidoCantidadBase) {
   return false;
 }
 
+function aplicarEquivalencias(lineas, lista) {
+  const porCodigo = new Map();
+  const porDesc = new Map();
+  for (const e of lista || []) {
+    if (!e?.productId) continue;
+    const cod = codigoProveedor(e.codigo || e.codigoProveedor);
+    if (cod && !porCodigo.has(cod)) porCodigo.set(cod, e);
+    const desc = normalizarDescripcion(e.descripcion);
+    if (desc && !porDesc.has(desc)) porDesc.set(desc, e);
+  }
+  for (const l of lineas) {
+    if (l.productId) continue;
+    const eq = (l.codigoProveedor && porCodigo.get(codigoProveedor(l.codigoProveedor)))
+      || porDesc.get(normalizarDescripcion(l.descripcionLeida));
+    if (!eq) continue;
+    l.productId = normalizeProductId(eq.productId) || texto(eq.productId);
+    if (eq.purchaseUnitId) l.purchaseUnitId = texto(eq.purchaseUnitId);
+    l.equivalenciaAplicada = true;
+  }
+}
+
 function clasificar(l, hayPedido, tolPct) {
   if (l.formatoInexistente || l.pedidoSinRatio) return { diferencia: 'formato_inexistente', bloqueada: true };
   if (!l.productId) return { diferencia: 'no_pedido', bloqueada: true };
   if (!hayPedido) return { diferencia: 'ninguna', bloqueada: false };
   if (!l.pedido) return { diferencia: 'no_pedido', bloqueada: false };
-  if (l.purchaseUnitId !== l.pedido.purchaseUnitId) return { diferencia: 'formato', bloqueada: false };
-  if (l.cantidadBase != null && l.pedidoCantidadBase != null && Math.abs(l.cantidadBase - l.pedidoCantidadBase) > EPS_CANTIDAD) {
-    return { diferencia: 'cantidad', bloqueada: false };
+  const suma = l.sumaBase != null ? l.sumaBase : l.cantidadBase;
+  const qtyDistinta = suma != null && l.pedidoCantidadBase != null && Math.abs(suma - l.pedidoCantidadBase) > EPS_CANTIDAD;
+  const precioDistinto = seSale(variacion(l.precioBase, l.pedidoPrecioBase), tolPct);
+  if (l.purchaseUnitId !== l.pedido.purchaseUnitId) {
+    if (l.cantidadBase == null || l.pedidoCantidadBase == null || qtyDistinta) return { diferencia: 'formato', bloqueada: false };
+    if (precioDistinto) return { diferencia: 'precio', bloqueada: false };
+    return { diferencia: 'ninguna', bloqueada: false };
   }
-  if (seSale(variacion(l.precioBase, l.pedidoPrecioBase), tolPct)) return { diferencia: 'precio', bloqueada: false };
+  if (qtyDistinta) return { diferencia: 'cantidad', bloqueada: false };
+  if (precioDistinto) return { diferencia: 'precio', bloqueada: false };
   return { diferencia: 'ninguna', bloqueada: false };
 }
 
 function textoLinea(l) {
-  if (l.bloqueada && l.diferencia === 'formato_inexistente') return 'El formato no existe o no tiene ratio';
+  if (l.bloqueada && l.diferencia === 'formato_inexistente') {
+    return l.unidadSinFormato ? 'El formato no existe en Ágora' : 'El formato no existe o no tiene ratio';
+  }
   if (!l.productId) return 'Falta el producto';
   if (l.diferencia === 'no_pedido') return 'No está en el pedido';
   if (l.diferencia === 'formato' && l.cantidadBase != null && l.pedidoCantidadBase != null) {
@@ -805,9 +867,11 @@ export async function calcularVista(meta, lineasGuardadas, ctx = {}) {
   const entrada = (lineasGuardadas || []).map(entradaDeGuardada);
   const pedidoLineas = ctx.pedido?.lineas || [];
   const formatos = await cargarProductos(idsProducto(entrada, ctx.pedidoNoEncontrado ? [] : pedidoLineas));
+  const equivalencias = await equivalenciasParaLineas(meta.supplierId, entrada);
   const calc = await conUltimas(meta, null, (ultimas) => calcularRevision({
     ...datosRevision(meta, { config, formatos, ultimas, pedido: ctx.pedido, pedidoNoEncontrado: ctx.pedidoNoEncontrado }),
     lineas: entrada,
+    equivalencias,
     faltas: Array.isArray(meta.faltas) ? meta.faltas : [],
     estricto: false,
     respetarManual: true,
@@ -861,6 +925,7 @@ export async function aplicarRevision(meta, body, usuarioId) {
   }
   const previas = await getLineas(meta.albaranId);
   const formatos = await cargarProductos(idsProducto(parsed.lineas, pedidoNoEncontrado ? [] : pedido?.lineas));
+  const equivalencias = await equivalenciasParaLineas(meta.supplierId, parsed.lineas);
   const calc = await conUltimas(meta, null, (ultimas) => calcularRevision({
     ...datosRevision(meta, {
       config,
@@ -872,6 +937,7 @@ export async function aplicarRevision(meta, body, usuarioId) {
       fechaAlbaran: parsed.fechaAlbaran,
     }),
     lineas: parsed.lineas,
+    equivalencias,
     faltas: parsed.faltas,
     estricto: true,
     respetarManual: false,

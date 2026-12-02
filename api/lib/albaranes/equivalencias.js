@@ -5,6 +5,7 @@
  */
 
 import { GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { batchGetTodos } from '../dynamo/lotes.js';
 import { docClient, tables } from '../db.js';
 import { esConflicto, expresionUpdate } from './estados.js';
 import {
@@ -130,4 +131,28 @@ async function escribirClave(pk, sk, campos, { descripcion, usuarioId }) {
     return escribirClave(pk, sk, campos, { descripcion, usuarioId });
   }
   return null;
+}
+
+/** Equivalencias de este proveedor que casan con el código o la descripción de las líneas. */
+export async function equivalenciasParaLineas(supplierId, lineas) {
+  const pk = pkEquivalencia(supplierId);
+  if (!pk) return [];
+  const sks = new Set();
+  for (const l of lineas || []) {
+    const cod = skEquivalenciaCodigo(l?.codigoProveedor);
+    const desc = skEquivalencia(l?.descripcionLeida);
+    if (cod) sks.add(cod);
+    if (desc) sks.add(desc);
+  }
+  if (!sks.size) return [];
+  const items = await batchGetTodos(
+    tables.equivalenciasProveedor,
+    [...sks].map((SK) => ({ PK: pk, SK })),
+  );
+  return items.filter((it) => it?.productId).map((it) => ({
+    codigo: String(it.SK).startsWith('COD#') ? String(it.SK).slice(4) : (it.codigoProveedor || ''),
+    descripcion: it.descripcion || (String(it.SK).startsWith('DESC#') ? String(it.SK).slice('DESC#'.length) : ''),
+    productId: String(it.productId),
+    purchaseUnitId: it.purchaseUnitId ? String(it.purchaseUnitId) : '',
+  }));
 }
