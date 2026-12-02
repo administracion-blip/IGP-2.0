@@ -1088,7 +1088,7 @@ test('flujo completo: PDF con 2 albaranes → 2 albaranes para revisar con cabec
   assert.equal(detalle.body.albaran.numeroProveedorNorm, '4410');
   assert.deepEqual(detalle.body.lineas, [{
     indice: 0, descripcionLeida: 'Tomate triturado', cantidadLeida: 2, precioLeido: 6.4, importeLeido: 12.8, cantidad: 2, precio: 6.4,
-    productId: null, productName: null, purchaseUnitId: null, purchaseUnitName: null, pedidoLineIndex: null, precargada: false,
+    productId: null, productName: null, purchaseUnitId: null, purchaseUnitName: null, pedidoLineIndex: null, precargada: false, revisada: false,
     ratioBase: null, cantidadBase: null, precioBase: null, descuentoPct: 0,
     pedidoCantidadBase: null, pedidoPrecioBase: null, pedidoUnidadNombre: null,
     diferencia: 'no_pedido', bloqueada: true, manual: false, decisionFalta: null,

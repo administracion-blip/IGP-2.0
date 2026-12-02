@@ -234,6 +234,7 @@ export function calcularRevision(input) {
       pedidoLineIndex,
       decisionPedida: decision,
       precargada: cruda.precargada === true,
+      revisada: cruda.revisada === true,
       equivalenciaAplicada: cruda.equivalenciaAplicada === true,
       manual: cruda.manual === true,
     });
@@ -335,6 +336,7 @@ export function calcularRevision(input) {
 
   const vistas = [];
   const persistir = [];
+  const cubre = new Set();
   let algunaBloqueada = false;
   for (const l of lineas) {
     const producto = productoDe(input.formatos, l.productId);
@@ -364,6 +366,9 @@ export function calcularRevision(input) {
       pedidoSinRatio,
     }, enlazar || pedidoNoEncontrado, tolPct);
 
+    if (l.pedido && pendienteDe(l.pedido) > 0 && lineaConfirmada(l, cantidadBase, pedidoCantidadBase)) {
+      cubre.add(l.pedido.lineIndex);
+    }
     const corta = cantidadBase != null && pedidoCantidadBase != null && cantidadBase < pedidoCantidadBase - EPS_CANTIDAD;
     const decisionFalta = corta ? (l.decisionPedida || 'pendiente') : null;
     const equivalenciaAplicada = l.equivalenciaAplicada || equivalenciaPrevia(l, previas);
@@ -389,6 +394,7 @@ export function calcularRevision(input) {
       purchaseUnitName: nulo(purchaseUnitName),
       pedidoLineIndex: l.pedidoLineIndex ?? null,
       precargada: l.precargada,
+      revisada: l.revisada === true,
       ratioBase: ratio,
       cantidadBase,
       precioBase,
@@ -467,9 +473,10 @@ export function calcularRevision(input) {
 
   const supplierId = texto(input.supplierId);
   const numero = texto(input.numeroProveedor);
-  const cubiertas = !pedidoNoEncontrado && (!enlazar || pedido
-    .filter((p) => pendienteDe(p) > 0)
-    .every((p) => usados.has(p.lineIndex) || faltasGuardadas.some((f) => f.pedidoLineIndex === p.lineIndex)));
+  const pendientesPedido = enlazar ? pedido.filter((p) => pendienteDe(p) > 0) : [];
+  const sinConfirmar = pendientesPedido.filter((p) => !cubre.has(p.lineIndex)
+    && !faltasGuardadas.some((f) => f.pedidoLineIndex === p.lineIndex));
+  const cubiertas = !pedidoNoEncontrado && sinConfirmar.length === 0;
   const puedeListo = !algunaBloqueada && Boolean(supplierId) && Boolean(numero) && cubiertas;
   const diferenciaMala = vistas.some((l) => l.diferencia !== 'ninguna' && l.diferencia !== 'formato');
   const faltaMala = faltas.some((f) => f.diferencia === 'cantidad' || f.diferencia === 'sustituye');
@@ -484,7 +491,12 @@ export function calcularRevision(input) {
   if (!supplierId) motivosNoListo.push('Falta el proveedor');
   if (!numero) motivosNoListo.push('Falta el número del albarán');
   if (pedidoNoEncontrado) motivosNoListo.push('No se encuentra el pedido vinculado');
-  else if (!cubiertas) motivosNoListo.push('Queda alguna línea del pedido sin cubrir');
+  else if (sinConfirmar.length) {
+    const soloPrecarga = sinConfirmar.every((p) => usados.has(p.lineIndex));
+    motivosNoListo.push(soloPrecarga
+      ? 'Confirma la cantidad recibida de las líneas del pedido'
+      : 'Queda alguna línea del pedido sin cubrir');
+  }
 
   const avisosPrecio = avisosDePrecio(vistas, input, tolPct);
   const avisoTotal = avisoDeTotal(vistas, input.totalesLeidos, tolEur);
@@ -501,6 +513,24 @@ export function calcularRevision(input) {
     avisos,
     comparacion: { avisosPrecio, avisoTotal, avisoFecha, puedeListo, motivosNoListo },
   };
+}
+
+/**
+ * Una línea cargada del pedido no cubre esa línea hasta que el usuario indica
+ * otra cantidad recibida o la marca como revisada. El resto de líneas enlazadas
+ * sí la cubren.
+ */
+function lineaConfirmada(l, cantidadBase, pedidoCantidadBase) {
+  if (l.precargada !== true) return true;
+  if (l.revisada === true) return true;
+  if (!l.pedido) return false;
+  if (l.purchaseUnitId && l.purchaseUnitId === l.pedido.purchaseUnitId) {
+    return Math.abs(Number(l.cantidad) - pendienteDe(l.pedido)) > EPS_CANTIDAD;
+  }
+  if (cantidadBase != null && pedidoCantidadBase != null) {
+    return Math.abs(cantidadBase - pedidoCantidadBase) > EPS_CANTIDAD;
+  }
+  return false;
 }
 
 function clasificar(l, hayPedido, tolPct) {
@@ -570,6 +600,7 @@ function camposLinea(l, c) {
   poner(item, 'purchaseUnitId', l.purchaseUnitId);
   poner(item, 'purchaseUnitName', c.purchaseUnitName);
   if (l.precargada) item.precargada = true;
+  if (l.revisada) item.revisada = true;
   if (c.ratio != null) item.ratioBase = c.ratio;
   if (c.cantidadBase != null) item.cantidadBase = c.cantidadBase;
   if (c.precioBase != null) item.precioBase = c.precioBase;
@@ -677,6 +708,7 @@ function entradaDeGuardada(l) {
     pedidoLineIndex: l.pedidoLineIndex,
     decisionFalta: l.decisionFalta,
     precargada: l.precargada,
+    revisada: l.revisada,
     equivalenciaAplicada: l.equivalenciaAplicada,
     manual: l.manual,
   };

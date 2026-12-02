@@ -249,6 +249,8 @@ export type LineaRevision = LineaLeida & {
   decisionFalta: DecisionFalta | null;
   equivalenciaAplicada: boolean;
   pedirEquivalencia: boolean;
+  /** Línea cargada del pedido que el usuario ya ha confirmado. */
+  revisada: boolean;
   comparacion: ComparacionLinea | null;
 };
 
@@ -862,6 +864,7 @@ export type LineaRevisionEnvio = {
   pedidoLineIndex: number | null;
   decisionFalta: DecisionFalta | null;
   precargada: boolean;
+  revisada: boolean;
 };
 
 export type FaltaEnvio = {
@@ -1110,6 +1113,7 @@ export type BorradorLinea = {
   pedidoLineIndex: number | null;
   decisionFalta: DecisionFalta | null;
   precargada: boolean;
+  revisada: boolean;
   diferencia: DiferenciaLinea | null;
   bloqueada: boolean;
   equivalenciaAplicada: boolean;
@@ -1181,6 +1185,7 @@ export function lineaNueva(): BorradorLinea {
     pedidoLineIndex: null,
     decisionFalta: null,
     precargada: false,
+    revisada: false,
     diferencia: null,
     bloqueada: false,
     equivalenciaAplicada: false,
@@ -1209,6 +1214,7 @@ function lineaABorrador(l: LineaRevision, i: number): BorradorLinea {
     pedidoLineIndex: l.pedidoLineIndex,
     decisionFalta: l.decisionFalta,
     precargada: l.precargada,
+    revisada: l.revisada === true,
     diferencia: l.diferencia,
     bloqueada: l.bloqueada,
     equivalenciaAplicada: l.equivalenciaAplicada,
@@ -1344,6 +1350,7 @@ export function prepararRevision(
       pedidoLineIndex: l.pedidoLineIndex,
       decisionFalta: l.decisionFalta,
       precargada: l.precargada,
+      revisada: l.revisada === true,
     });
   }
   const faltas = faltasVisibles(enlazadas, pedido, faltasServidor, borrador.decisionesFalta).map((f) => ({

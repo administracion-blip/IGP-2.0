@@ -190,6 +190,24 @@ test('umbral y margen: ≥ 0,60 y 0,15 por encima del segundo, o único; solo fe
   assert.equal(elegirPropuesta([cand(1, soloFecha), cand(0.1, soloFecha)]), null);
 });
 
+test('los umbrales de autovinculación se leen de albaranes_config', async () => {
+  const { sanearConfig } = await import('../lib/albaranes/config.js');
+  const def = sanearConfig(null);
+  assert.equal(def.umbralPropuesta, 0.6);
+  assert.equal(def.margenPropuesta, 0.15);
+  const bajo = sanearConfig({ umbralPropuesta: 0.5, margenPropuesta: 0.1 });
+  assert.equal(bajo.umbralPropuesta, 0.5);
+  assert.equal(bajo.margenPropuesta, 0.1);
+  const mal = sanearConfig({ umbralPropuesta: 2, margenPropuesta: -1 });
+  assert.equal(mal.umbralPropuesta, 0.6);
+  assert.equal(mal.margenPropuesta, 0.15);
+
+  assert.equal(elegirPropuesta([cand(0.5)]), null);
+  assert.equal(elegirPropuesta([cand(0.5)], bajo).puntuacion, 0.5);
+  assert.equal(elegirPropuesta([cand(0.8), cand(0.7)], def), null);
+  assert.equal(elegirPropuesta([cand(0.8), cand(0.7)], bajo).puntuacion, 0.8);
+});
+
 test('comprobación de los datos leídos y texto del duplicado', () => {
   const ok = comprobacionAlbaran({
     supplierId: '412', proveedorNombre: 'SUR', cifLeido: 'B18123455', numeroProveedor: 'A-1',

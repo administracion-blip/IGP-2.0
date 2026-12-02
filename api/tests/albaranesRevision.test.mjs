@@ -230,3 +230,34 @@ test('cantidad corta: decisionFalta por defecto y listo si hay número', () => {
     lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5, decisionFalta: 'servida' }],
   }).lineas[0].decisionFalta, 'servida');
 });
+
+test('una línea «Del pedido» no cubre hasta indicar la cantidad o marcarla revisada', () => {
+  const linea = {
+    productId: '1721',
+    purchaseUnitId: '33',
+    cantidad: 3,
+    precio: 2.5,
+    precargada: true,
+    pedidoLineIndex: 0,
+    descripcionLeida: 'Tomate triturado',
+  };
+  const base = { pedidoLineas: [PEDIDO_LATA], lineas: [linea] };
+  const sin = revisar(base);
+  assert.equal(sin.comparacion.puedeListo, false);
+  assert.equal(sin.estado, 'para_revisar');
+  assert.equal(sin.faltas.length, 0);
+  assert.equal(sin.lineas[0].revisada, false);
+  assert.ok(sin.comparacion.motivosNoListo.includes('Confirma la cantidad recibida de las líneas del pedido'));
+
+  const marcada = revisar({ ...base, lineas: [{ ...linea, revisada: true }] });
+  assert.equal(marcada.comparacion.puedeListo, true);
+  assert.equal(marcada.estado, 'listo_confirmar');
+  assert.equal(marcada.lineas[0].revisada, true);
+  assert.equal(marcada.persistir[0].revisada, true);
+
+  const indicada = revisar({ ...base, lineas: [{ ...linea, cantidad: 2 }] });
+  assert.equal(indicada.comparacion.puedeListo, true);
+  assert.equal(indicada.estado, 'listo_confirmar');
+  assert.equal(indicada.lineas[0].decisionFalta, 'pendiente');
+  assert.equal(indicada.faltas.length, 0);
+});

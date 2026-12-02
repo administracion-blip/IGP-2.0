@@ -323,19 +323,29 @@ export function ordenarCandidatos(candidatos) {
     || a.numero - b.numero);
 }
 
+function entreCeroYUno(valor, defecto) {
+  const n = Number(valor);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : defecto;
+}
+
 /**
- * Mejor candidato si supera el umbral: ≥ 0,60 y (único o 0,15 por encima del
- * segundo). Si solo cuenta la fecha, además debe ser único.
+ * Mejor candidato si supera el umbral (por defecto 0,60, leído de
+ * `albaranes_config`) y es el único o queda por encima del segundo al menos
+ * el margen (por defecto 0,15). Si solo cuenta la fecha, además debe ser único.
+ * @param {object[] | null | undefined} candidatos
+ * @param {{ umbralPropuesta?: number, margenPropuesta?: number }} [config]
  * @returns {object | null}
  */
-export function elegirPropuesta(candidatos) {
+export function elegirPropuesta(candidatos, config) {
+  const umbral = entreCeroYUno(config?.umbralPropuesta, UMBRAL_PROPUESTA);
+  const margen = entreCeroYUno(config?.margenPropuesta, MARGEN_PROPUESTA);
   const lista = ordenarCandidatos(candidatos);
   const mejor = lista[0];
-  if (!mejor || mejor.puntuacion < UMBRAL_PROPUESTA - EPS) return null;
+  if (!mejor || mejor.puntuacion < umbral - EPS) return null;
   const unico = lista.length === 1;
   const soloFecha = mejor.desglose?.productos == null && mejor.desglose?.importe == null;
   if (soloFecha && !unico) return null;
-  if (!unico && mejor.puntuacion - lista[1].puntuacion < MARGEN_PROPUESTA - EPS) return null;
+  if (!unico && mejor.puntuacion - lista[1].puntuacion < margen - EPS) return null;
   return mejor;
 }
 

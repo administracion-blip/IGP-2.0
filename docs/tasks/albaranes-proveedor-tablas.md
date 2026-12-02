@@ -389,6 +389,8 @@ Si alguien llegara a crear un albarán a mano en MIAAL antes del primer envío, 
 | `toleranciaLevePct` | N | `1` | Diferencia «leve», en %. |
 | `diasVentana` | N | `21` | Días hacia atrás de pedidos abiertos que se copian y se proponen. |
 | `diasAvisoFecha` | N | `7` | Días entre fecha impresa y fecha elegida a partir de los que sale el aviso ámbar. |
+| `umbralPropuesta` | N | `0.6` | Puntuación mínima del mejor candidato para autovincularlo. De 0 a 1. |
+| `margenPropuesta` | N | `0.15` | Ventaja mínima de ese candidato sobre el segundo. De 0 a 1. |
 
 ### 5.3 Tarjeta de sincronización — `PK sincronizaciones`, `SK pedidos_proveedor`
 

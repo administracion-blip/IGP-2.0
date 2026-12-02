@@ -117,6 +117,11 @@ export function LineasRevision({
                       <Text style={styles.chipPedidoText}>Del pedido</Text>
                     </View>
                   ) : null}
+                  {l.precargada && l.revisada ? (
+                    <View style={styles.chipRevisada}>
+                      <Text style={styles.chipRevisadaText}>Revisada</Text>
+                    </View>
+                  ) : null}
                   {dif ? (
                     <View style={styles.chipDif}>
                       <Text style={styles.chipDifText}>{dif}</Text>
@@ -154,12 +159,26 @@ export function LineasRevision({
               ) : null}
             </View>
 
+            {l.precargada && !l.revisada ? (
+              <View style={styles.decision}>
+                <Text style={styles.decisionLabel}>Indica la cantidad recibida o márcala para contarla.</Text>
+                {editable ? (
+                  <TouchableOpacity
+                    style={[styles.btnDec, isPhone && styles.tactil]}
+                    onPress={() => onCambio(l.clave, { revisada: true })}
+                  >
+                    <Text style={styles.btnDecText}>Marcar revisada</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : null}
+
             <View style={[styles.numeros, apilar && styles.numerosCol]}>
               <CampoNumero
                 label="Cant."
                 value={l.cantidad}
                 editable={editable}
-                onChangeText={(cantidad) => onCambio(l.clave, { cantidad })}
+                onChangeText={(cantidad) => onCambio(l.clave, l.precargada ? { cantidad, revisada: true } : { cantidad })}
               />
               <CampoNumero
                 label="Precio"
@@ -326,6 +345,8 @@ const styles = StyleSheet.create({
   chipBloqueoText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: statusColors.danger.text },
   chipPedido: { backgroundColor: statusColors.info.bg, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
   chipPedidoText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: statusColors.info.text },
+  chipRevisada: { backgroundColor: statusColors.success.bg, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
+  chipRevisadaText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: statusColors.success.text },
   chipDif: { backgroundColor: statusColors.warning.bg, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
   chipDifText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: statusColors.warning.text },
   iconBtn: { minWidth: 28, minHeight: 28, alignItems: 'center', justifyContent: 'center' },

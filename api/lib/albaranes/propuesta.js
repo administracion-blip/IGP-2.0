@@ -265,7 +265,7 @@ export async function calcularVinculo(meta, lineas, ctx = {}) {
   const metaActual = await metaPedidoDe(meta.pedido, pedidos);
   return {
     candidatos,
-    propuesta: elegirPropuesta(candidatos),
+    propuesta: elegirPropuesta(candidatos, config),
     duplicado,
     duplicadoComprobado,
     avisos: avisosVinculo(meta.avisos, meta.pedido || null, metaActual, estadoSync),

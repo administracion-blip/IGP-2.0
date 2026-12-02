@@ -17,6 +17,10 @@ export const CONFIG_POR_DEFECTO = Object.freeze({
   toleranciaLevePct: 1,
   diasVentana: 21,
   diasAvisoFecha: 7,
+  /** Puntuación mínima para autovincular el mejor candidato. */
+  umbralPropuesta: 0.6,
+  /** Ventaja mínima del mejor candidato sobre el segundo. */
+  margenPropuesta: 0.15,
 });
 
 /** Tope de días de la ventana: cada día es una llamada a Ágora. */
@@ -43,6 +47,12 @@ function serieValida(valor, defecto) {
   return /^[A-Z0-9._-]{1,20}$/.test(s) ? s : defecto;
 }
 
+/** Número entre 0 y 1, ambos inclusive. Si falta o no es válido, el defecto. */
+function unidad(valor, defecto) {
+  const n = Number(valor);
+  return Number.isFinite(n) && n >= 0 && n <= 1 ? n : defecto;
+}
+
 /** Sanea un ítem leído (o `null`) a la configuración efectiva. */
 export function sanearConfig(item) {
   const d = CONFIG_POR_DEFECTO;
@@ -53,6 +63,8 @@ export function sanearConfig(item) {
     toleranciaLevePct: positivo(it.toleranciaLevePct, d.toleranciaLevePct),
     diasVentana: enteroPositivo(it.diasVentana, d.diasVentana, MAX_DIAS_VENTANA),
     diasAvisoFecha: enteroPositivo(it.diasAvisoFecha, d.diasAvisoFecha, 365),
+    umbralPropuesta: unidad(it.umbralPropuesta, d.umbralPropuesta),
+    margenPropuesta: unidad(it.margenPropuesta, d.margenPropuesta),
   };
 }
 
@@ -62,7 +74,7 @@ export function invalidarConfigAlbaranes() {
 
 /**
  * @param {{ forzar?: boolean }} [opts]
- * @returns {Promise<{ serie: string, toleranciaCuadraEur: number, toleranciaLevePct: number, diasVentana: number, diasAvisoFecha: number }>}
+ * @returns {Promise<{ serie: string, toleranciaCuadraEur: number, toleranciaLevePct: number, diasVentana: number, diasAvisoFecha: number, umbralPropuesta: number, margenPropuesta: number }>}
  */
 export async function leerConfigAlbaranes({ forzar = false } = {}) {
   if (!forzar && cache && cache.expira > Date.now()) return cache.valor;
