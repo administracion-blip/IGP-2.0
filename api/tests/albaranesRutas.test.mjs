@@ -30,7 +30,7 @@ const { invalidarConfigAlbaranes } = await import('../lib/albaranes/config.js');
 const { GSI_ALMACEN_CREADO, GSI_DOC_PROVEEDOR, GSI_PROVEEDOR_FECHA } = await import('../lib/albaranes/keys.js');
 const { fijarFuentesDuplicados } = await import('../lib/albaranes/duplicados.js');
 const { fijarDependenciasBusqueda, reiniciarBusquedaAgora } = await import('../lib/albaranes/busquedaAgora.js');
-const { GSI_COMPRAS_MES_FECHA } = await import('../lib/dynamo/comprasProveedor.js');
+const { GSI_COMPRAS_MES_FECHA, GSI_COMPRAS_NAME } = await import('../lib/dynamo/comprasProveedor.js');
 const { GSI_EMPRESAS_CIF, fijarFuentesProveedor } = await import('../lib/albaranes/proveedor.js');
 const { fijarS3Albaranes } = await import('../lib/albaranes/s3.js');
 const { fijarIaLineas } = await import('../lib/albaranes/lineasIa.js');
@@ -75,10 +75,14 @@ function montar({ ia = true, paginaTam = 0 } = {}) {
     hashKey: 'id_empresa',
     indices: { [GSI_EMPRESAS_CIF]: { hashKey: 'gsi_cif' } },
   });
+  db.crearTabla(tables.agoraProducts, { hashKey: 'PK', rangeKey: 'SK' });
   db.crearTabla(tables.comprasProveedor, {
     hashKey: 'PK',
     rangeKey: 'SK',
-    indices: { [GSI_COMPRAS_MES_FECHA]: { hashKey: 'gsi_mes', rangeKey: 'gsi_fecha' } },
+    indices: {
+      [GSI_COMPRAS_MES_FECHA]: { hashKey: 'gsi_mes', rangeKey: 'gsi_fecha' },
+      [GSI_COMPRAS_NAME]: { hashKey: 'ProductId', rangeKey: 'AlbaranFecha' },
+    },
   });
   db.crearTabla(tables.albaranesProveedor, {
     hashKey: 'PK',
@@ -1085,7 +1089,14 @@ test('flujo completo: PDF con 2 albaranes → 2 albaranes para revisar con cabec
   assert.deepEqual(detalle.body.lineas, [{
     indice: 0, descripcionLeida: 'Tomate triturado', cantidadLeida: 2, precioLeido: 6.4, importeLeido: 12.8, cantidad: 2, precio: 6.4,
     productId: null, productName: null, purchaseUnitId: null, purchaseUnitName: null, pedidoLineIndex: null, precargada: false,
+    ratioBase: null, cantidadBase: null, precioBase: null, descuentoPct: 0,
+    pedidoCantidadBase: null, pedidoPrecioBase: null, pedidoUnidadNombre: null,
+    diferencia: 'no_pedido', bloqueada: true, manual: false, decisionFalta: null,
+    equivalenciaAplicada: false, pedirEquivalencia: false,
+    comparacion: { deltaCantidadBase: null, deltaPrecioPct: null, texto: 'Falta el producto' },
   }]);
+  assert.ok(detalle.body.comparacion);
+  assert.deepEqual(detalle.body.incidencias, []);
   assert.deepEqual(detalle.body.lote, { loteId, estado: 'separado' });
   assert.equal(detalle.body.paginas.length, 1);
   assert.equal(detalle.body.pedidoVinculado, null);
@@ -1113,6 +1124,233 @@ test('flujo completo sin IA: sin pedido con aviso ia_no_disponible y 0 líneas',
     const d = await api('GET', `/api/albaranes-proveedor/albaranes/${a.albaranId}`);
     assert.deepEqual(d.body.lineas, []);
   }
+});
+
+// ─── Revisión (checkpoint E) ───
+
+const V = '2026-11-29T10:00:00.000Z';
+const MENSAJE_REVISION = 'El albarán ha cambiado mientras lo editabas: recárgalo';
+
+function sembrarTomate() {
+  db.sembrar(tables.agoraProducts, {
+    PK: 'GLOBAL', SK: '1721', Name: 'Tomate triturado',
+    Formatos: [
+      { id: '33', nombre: 'Lata 1 kg', ratio: 1 },
+      { id: '34', nombre: 'Caja', ratio: 2 },
+      { id: '99', nombre: 'Sin ratio' },
+    ],
+  });
+}
+
+test('revisión: 403 sin permiso y por almacén ajeno', async () => {
+  montar();
+  sembrarLote({ warehouseId: '000202', albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412' } }] });
+  sembrarLote({ loteId: 'lote-2', albaranes: [{ albaranId: 'b1', paginas: [pag(1)], mas: { supplierId: '412' } }] });
+  const cuerpo = { version: V, fechaAlbaran: '2026-11-29', numeroProveedor: 'A-1', lineas: [] };
+  for (const [usuario, id] of [[ENCARGADO, 'a1'], [CAMARERO, 'b1']]) {
+    assert.equal((await api('PUT', `/api/albaranes-proveedor/albaranes/${id}/revision`, cuerpo, usuario)).status, 403);
+    assert.equal((await api('POST', `/api/albaranes-proveedor/albaranes/${id}/incidencias`, { ...cuerpo, tipoIncidencia: 'otro', comentario: 'x' }, usuario)).status, 403);
+    assert.equal((await api('PUT', `/api/albaranes-proveedor/albaranes/${id}/equivalencia`, { descripcion: 'TOMATE', productId: '1721', purchaseUnitId: '33' }, usuario)).status, 403);
+  }
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).actualizadoEn, V);
+  assert.equal(db.listar(tables.equivalenciasProveedor).length, 0);
+});
+
+test('revisión: 409 por versión y por estado cerrado', async () => {
+  montar();
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412' } },
+      { albaranId: 'a2', paginas: [pag(1)], estado: 'creado_en_agora', mas: { supplierId: '412' } },
+      { albaranId: 'a3', paginas: [pag(1)], estado: 'error_lectura', mas: { supplierId: '412' } },
+    ],
+  });
+  const cuerpo = { fechaAlbaran: '2026-11-29', numeroProveedor: 'A-1', lineas: [] };
+  const vieja = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', { ...cuerpo, version: 'vieja' }, ENCARGADO);
+  assert.equal(vieja.status, 409);
+  assert.equal(vieja.body.error, MENSAJE_REVISION);
+  const cerrado = await api('PUT', '/api/albaranes-proveedor/albaranes/a2/revision', { ...cuerpo, version: V }, ENCARGADO);
+  assert.equal(cerrado.status, 409);
+  assert.equal(cerrado.body.error, MENSAJE_REVISION);
+  const lectura = await api('PUT', '/api/albaranes-proveedor/albaranes/a3/revision', { ...cuerpo, version: V }, ENCARGADO);
+  assert.equal(lectura.status, 409);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).revisadoPor, undefined);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a2', SK: 'META' }).estado, 'creado_en_agora');
+});
+
+test('PUT revisión: revisadoPor, duplicado, sin PRECIO#; el GET trae comparacion', async () => {
+  montar();
+  sembrarTomate();
+  sembrarLote({
+    albaranes: [
+      { albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412', proveedorNombre: 'SUR', fechaProveedor: '2026-11-20' } },
+      {
+        albaranId: 'dup', paginas: [pag(1)],
+        mas: { supplierId: '412', numeroProveedor: 'A-1', numeroProveedorNorm: 'A1', gsi_doc_proveedor: '412#A1' },
+      },
+    ],
+  });
+  const guardado = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', {
+    version: V,
+    fechaAlbaran: '2026-11-29',
+    numeroProveedor: 'A-1',
+    lineas: [{ descripcionLeida: 'Tomate', productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5 }],
+    faltas: [],
+  }, ENCARGADO);
+  assert.equal(guardado.status, 200);
+  assert.equal(guardado.body.albaran.revisadoPor, '000080');
+  assert.equal(guardado.body.albaran.estado, 'listo_confirmar');
+  assert.equal(guardado.body.comparacion.puedeListo, true);
+  assert.equal(guardado.body.albaran.numeroProveedor, 'A-1');
+  assert.equal(guardado.body.albaran.duplicado.en, 'igp');
+  assert.equal(guardado.body.albaran.duplicado.albaranId, 'dup');
+  assert.equal(guardado.body.lineas[0].manual, true);
+  assert.equal(guardado.body.lineas[0].productName, 'Tomate triturado');
+  assert.equal(guardado.body.lineas[0].ratioBase, 1);
+  assert.ok(guardado.body.comparacion);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).revisadoPor, '000080');
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).gsi_doc_proveedor, '412#A1');
+  assert.equal(db.listar(tables.albaranesProveedor).some((it) => String(it.SK).startsWith('PRECIO#')), false);
+
+  const get = await api('GET', '/api/albaranes-proveedor/albaranes/a1', undefined, ENCARGADO);
+  assert.equal(get.status, 200);
+  assert.deepEqual(Object.keys(get.body.comparacion).sort(), ['avisoFecha', 'avisoTotal', 'avisosPrecio', 'motivosNoListo', 'puedeListo']);
+  assert.equal(get.body.albaran.faltas.length, 0);
+
+  const quitado = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', {
+    version: get.body.albaran.actualizadoEn,
+    fechaAlbaran: '2026-11-29',
+    numeroProveedor: '',
+    lineas: [{ descripcionLeida: 'Tomate', productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5 }],
+  }, ENCARGADO);
+  assert.equal(quitado.status, 200);
+  assert.equal(quitado.body.albaran.numeroProveedor, null);
+  assert.equal(quitado.body.albaran.duplicado, null);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).gsi_doc_proveedor, undefined);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' }).numeroProveedor, undefined);
+});
+
+test('guardado largo: un corte a mitad no cambia la versión y el reintento la termina', async () => {
+  montar();
+  sembrarTomate();
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412' } }] });
+  db.sembrar(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#100', indice: 100, cantidad: 9, precio: 9 });
+  db.sembrar(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#101', indice: 101, cantidad: 9, precio: 9 });
+  const lineas = Array.from({ length: 100 }, () => ({
+    descripcionLeida: 'Tomate', productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 1,
+  }));
+  const cuerpo = { version: V, fechaAlbaran: '2026-11-29', numeroProveedor: 'B-9', lineas };
+  const enviar = docClient.send.bind(docClient);
+  let lotes = 0;
+  docClient.send = async (cmd) => {
+    if (cmd?.constructor?.name === 'BatchWriteCommand') {
+      lotes += 1;
+      if (lotes === 2) throw new Error('corte de prueba');
+    }
+    return enviar(cmd);
+  };
+  let primero;
+  try {
+    primero = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', cuerpo, ENCARGADO);
+  } finally {
+    docClient.send = enviar;
+  }
+  assert.equal(primero.status, 500);
+  const meta = () => db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' });
+  assert.equal(meta().actualizadoEn, V);
+  assert.equal(meta().estado, 'para_revisar');
+  assert.equal(meta().numeroProveedor, undefined);
+  assert.ok(meta().revisionMarca);
+  assert.ok(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#000' }));
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#025' }), null);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#100' }).cantidad, 9);
+
+  const ocupado = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', cuerpo, ENCARGADO);
+  assert.equal(ocupado.status, 409);
+  assert.equal(ocupado.body.error, 'Hay un guardado en curso');
+  assert.equal(meta().actualizadoEn, V);
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#100' }).cantidad, 9);
+
+  const segundo = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', { ...cuerpo, reintentar: true }, ENCARGADO);
+  assert.equal(segundo.status, 200);
+  assert.equal(segundo.body.lineas.length, 100);
+  assert.notEqual(meta().actualizadoEn, V);
+  assert.equal(meta().revisionMarca, undefined);
+  assert.equal(meta().revisadoPor, '000080');
+  assert.equal(meta().estado, 'listo_confirmar');
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#100' }), null);
+  assert.equal(db.listar(tables.albaranesProveedor).filter((it) => it.PK === 'ALB#a1' && String(it.SK).startsWith('LINEA#')).length, 100);
+});
+
+test('guardado largo: más de 100 operaciones, sin revisionMarca y sin PRECIO#', async () => {
+  montar();
+  sembrarTomate();
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412' } }] });
+  const lineas = Array.from({ length: 100 }, () => ({
+    descripcionLeida: 'Tomate', productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 1,
+  }));
+  const r = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', {
+    version: V, fechaAlbaran: '2026-11-29', numeroProveedor: 'B-9', lineas,
+  }, ENCARGADO);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.lineas.length, 100);
+  const items = db.listar(tables.albaranesProveedor).filter((it) => it.PK === 'ALB#a1');
+  assert.equal(items.filter((it) => String(it.SK).startsWith('LINEA#')).length, 100);
+  assert.equal(items.some((it) => String(it.SK).startsWith('PRECIO#')), false);
+  assert.equal(items.find((it) => it.SK === 'META').revisionMarca, undefined);
+  assert.equal(items.find((it) => it.SK === 'META').revisadoPor, '000080');
+});
+
+test('incidencia sin comentario 400; equivalencia sin ratio 400', async () => {
+  montar();
+  sembrarTomate();
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412', fechaAlbaran: '2026-11-29' } }] });
+  const sin = await api('POST', '/api/albaranes-proveedor/albaranes/a1/incidencias', {
+    version: V, tipoIncidencia: 'otro', comentario: '   ',
+  }, ENCARGADO);
+  assert.equal(sin.status, 400);
+  assert.equal(db.listar(tables.albaranesProveedor).some((it) => String(it.SK).startsWith('INC#')), false);
+
+  const creada = await api('POST', '/api/albaranes-proveedor/albaranes/a1/incidencias', {
+    version: V, tipoIncidencia: 'producto_defectuoso', comentario: 'Latas abolladas', lineaIndice: 0, productId: '1721',
+  }, ENCARGADO);
+  assert.equal(creada.status, 200);
+  assert.equal(creada.body.incidencias.length, 1);
+  assert.equal(creada.body.incidencias[0].estado, 'abierta');
+  assert.equal(creada.body.incidencias[0].n, 1);
+  assert.equal(creada.body.albaran.numIncidencias, 1);
+  const inc = db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'INC#001' });
+  assert.equal(inc.gsi_proveedor, 'INC#412');
+  assert.equal(inc.gsi_fecha, '2026-11-29#a1#001');
+  assert.equal(db.listar(tables.albaranesProveedor).some((it) => String(it.SK).startsWith('PRECIO#')), false);
+
+  const sinRatio = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/equivalencia', {
+    descripcion: 'Tomate triturado', productId: '1721', purchaseUnitId: '99',
+  }, ENCARGADO);
+  assert.equal(sinRatio.status, 400);
+  assert.equal(db.listar(tables.equivalenciasProveedor).length, 0);
+
+  const eq = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/equivalencia', {
+    descripcion: 'Tomate triturado', productId: '1721', purchaseUnitId: '33',
+  }, ENCARGADO);
+  assert.equal(eq.status, 200);
+  assert.equal(eq.body.equivalencia.productName, 'Tomate triturado');
+  assert.equal(eq.body.equivalencia.purchaseUnitName, 'Lata 1 kg');
+  const guardada = db.listar(tables.equivalenciasProveedor)[0];
+  assert.equal(guardada.creadoPor, '000080');
+  assert.equal(guardada.PK.startsWith('SUPPLIER#'), true);
+  assert.equal(String(guardada.SK).startsWith('DESC#'), true);
+
+  const cambiada = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/equivalencia', {
+    descripcion: 'tomate, triturado', productId: '1721', purchaseUnitId: '34',
+  }, ENCARGADO);
+  assert.equal(cambiada.status, 200);
+  assert.equal(cambiada.body.equivalencia.purchaseUnitId, '34');
+  assert.equal(cambiada.body.equivalencia.descripcion, 'Tomate triturado');
+  const tras = db.listar(tables.equivalenciasProveedor);
+  assert.equal(tras.length, 1);
+  assert.equal(tras[0].creadoEn, guardada.creadoEn);
+  assert.equal(tras[0].usos, undefined);
 });
 
 // ─── Transversales ───

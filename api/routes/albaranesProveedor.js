@@ -1,7 +1,7 @@
 /**
- * Albaranes de proveedor (subida, lectura, vínculo con pedido y envío a Ágora).
- * Contrato en docs/tasks/albaranes-proveedor-plan-c.md y, para el vínculo con
- * el pedido y los duplicados, en docs/tasks/albaranes-proveedor-plan-d.md.
+ * Albaranes de proveedor (subida, lectura, vínculo con pedido, revisión y envío a Ágora).
+ * Contrato en docs/tasks/albaranes-proveedor-plan-c.md, el vínculo en el plan D
+ * y la revisión frente al pedido en docs/tasks/albaranes-proveedor-plan-e.md.
  *
  * Permisos:
  *  - albaranes.ver
@@ -80,7 +80,6 @@ import {
 } from '../lib/albaranes/separacion.js';
 import {
   aDetalle,
-  aLinea,
   aLoteResumen,
   aResumen,
   aplicarSeparacion,
@@ -90,6 +89,7 @@ import {
   borrarLineas,
   crearLote,
   getAlbaran,
+  getIncidencias,
   getLineas,
   getLote,
   itemAlbaranMeta,
@@ -104,6 +104,19 @@ import {
   reintentarAtascados,
 } from '../lib/albaranes/lectura.js';
 import { empresaPorCif, proveedoresAgora, resolverProveedor } from '../lib/albaranes/proveedor.js';
+import { guardarEquivalencia } from '../lib/albaranes/equivalencias.js';
+import {
+  actualizarIncidencia,
+  aIncidencia,
+  borrarIncidencia,
+  crearIncidencia,
+} from '../lib/albaranes/incidencias.js';
+import {
+  ESTADOS_REVISION,
+  MENSAJE_REVISION,
+  aplicarRevision,
+  calcularVista,
+} from '../lib/albaranes/revision.js';
 
 const router = Router();
 
@@ -526,32 +539,58 @@ router.put(`${BASE}/lotes/:loteId/separacion`, requirePermission('albaranes.subi
 // ─── Albarán ───
 
 /** Pedido vinculado tal como está en la copia; `null` si no hay o no se encuentra. */
-async function pedidoVinculadoVista(meta) {
-  if (!meta.pedido?.serie) return null;
+async function datosPedido(meta) {
+  if (!meta.pedido?.serie) return { vista: null, pedido: null, noEncontrado: false };
   try {
     const [p, estadoSync] = await Promise.all([getPedido(meta.pedido.serie, meta.pedido.numero), leerEstadoSync()]);
-    return p ? aPedidoVista(p.meta, p.lineas, estadoSync) : null;
+    return {
+      vista: p ? aPedidoVista(p.meta, p.lineas, estadoSync) : null,
+      pedido: p,
+      noEncontrado: !p,
+    };
   } catch (err) {
     console.warn('[albaranes-proveedor] No se pudo leer el pedido vinculado de', meta.albaranId, ':', err?.message || err);
-    return null;
+    return { vista: null, pedido: null, noEncontrado: true };
   }
 }
 
-/** Cuerpo de `GET /albaranes/:albaranId` (también la respuesta de los cambios de vínculo). */
+/** Cuerpo de `GET /albaranes/:albaranId` (también la respuesta de la revisión y del vínculo). */
 async function vistaAlbaran(meta) {
-  const [lote, lineas, config, pedidoVinculado] = await Promise.all([
+  const [lote, lineas, config, incidencias, pedido] = await Promise.all([
     getLote(meta.loteId),
     getLineas(meta.albaranId),
     leerConfigAlbaranes(),
-    pedidoVinculadoVista(meta),
+    getIncidencias(meta.albaranId),
+    datosPedido(meta),
   ]);
+  const revision = await calcularVista(meta, lineas, {
+    config,
+    pedido: pedido.pedido,
+    pedidoNoEncontrado: pedido.noEncontrado && meta.sinPedido !== true,
+  });
   return {
     albaran: aDetalle(meta, { config }),
-    lineas: lineas.map(aLinea),
+    lineas: revision.lineas,
     paginas: lote ? await paginasVista(lote, meta.paginas || []) : [],
     lote: { loteId: meta.loteId, estado: lote?.estado ?? null },
-    pedidoVinculado,
+    pedidoVinculado: pedido.vista,
+    incidencias: incidencias.map(aIncidencia),
+    faltas: revision.faltas,
+    comparacion: revision.comparacion,
   };
+}
+
+/** 400 si falta la versión; 409 si no coincide o el estado no es editable. `true` si ya respondió. */
+function conflictoRevision(meta, version, res) {
+  if (typeof version !== 'string' || !version) {
+    res.status(400).json({ error: 'Falta la versión del albarán' });
+    return true;
+  }
+  if (version !== meta.actualizadoEn || !ESTADOS_REVISION.includes(meta.estado)) {
+    res.status(409).json({ error: MENSAJE_REVISION });
+    return true;
+  }
+  return false;
 }
 
 router.get(`${BASE}/albaranes/:albaranId`, requirePermission('albaranes.ver'), async (req, res) => {
@@ -774,6 +813,77 @@ router.post(`${BASE}/albaranes/:albaranId/reintentar`, requirePermission('albara
   } catch (err) {
     if (esConflicto(err)) return res.status(409).json({ error: 'El albarán ha cambiado: recárgalo' });
     return responderError(res, err, { mensaje: 'Error reintentando la lectura' });
+  }
+});
+
+// ─── Revisión (checkpoint E) ───
+
+router.put(`${BASE}/albaranes/:albaranId/revision`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    if (conflictoRevision(meta, req.body?.version, res)) return undefined;
+    const r = await aplicarRevision(meta, req.body, usuarioId(req));
+    if (!r.ok) return res.status(409).json({ error: MENSAJE_REVISION });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error guardando la revisión' });
+  }
+});
+
+router.post(`${BASE}/albaranes/:albaranId/incidencias`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    if (conflictoRevision(meta, req.body?.version, res)) return undefined;
+    const ok = await crearIncidencia(meta, req.body, usuarioId(req), ESTADOS_REVISION);
+    if (!ok) return res.status(409).json({ error: MENSAJE_REVISION });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error guardando la incidencia' });
+  }
+});
+
+router.patch(`${BASE}/albaranes/:albaranId/incidencias/:n`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    if (conflictoRevision(meta, req.body?.version, res)) return undefined;
+    const ok = await actualizarIncidencia(meta, req.params.n, req.body, usuarioId(req), ESTADOS_REVISION);
+    if (!ok) return res.status(409).json({ error: MENSAJE_REVISION });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error guardando la incidencia' });
+  }
+});
+
+router.delete(`${BASE}/albaranes/:albaranId/incidencias/:n`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    if (conflictoRevision(meta, req.body?.version, res)) return undefined;
+    const ok = await borrarIncidencia(meta, req.params.n, ESTADOS_REVISION);
+    if (!ok) return res.status(409).json({ error: MENSAJE_REVISION });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error borrando la incidencia' });
+  }
+});
+
+router.put(`${BASE}/albaranes/:albaranId/equivalencia`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const equivalencia = await guardarEquivalencia({
+      supplierId: meta.supplierId,
+      descripcion: req.body?.descripcion,
+      productId: req.body?.productId,
+      purchaseUnitId: req.body?.purchaseUnitId,
+      usuarioId: usuarioId(req),
+    });
+    return res.json({ equivalencia });
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error guardando la equivalencia' });
   }
 });
 

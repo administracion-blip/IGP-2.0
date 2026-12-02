@@ -1,0 +1,232 @@
+/**
+ * Revisión del albarán (pura): unidad base, avisos y estado. Sin DynamoDB.
+ * Contrato en docs/tasks/albaranes-proveedor-plan-e.md.
+ */
+
+import test from 'node:test';
+import { strict as assert } from 'node:assert';
+
+process.env.AWS_REGION = process.env.AWS_REGION || 'eu-west-3';
+
+const { calcularRevision } = await import('../lib/albaranes/revision.js');
+
+const CONFIG = { toleranciaLevePct: 1, toleranciaCuadraEur: 5, diasAvisoFecha: 7 };
+
+const TOMATE = {
+  nombre: 'Tomate triturado',
+  formatos: [
+    { id: '31', nombre: 'Lata 3,2 kg', ratio: 3.2 },
+    { id: '33', nombre: 'Lata 1 kg', ratio: 1 },
+  ],
+};
+const OTRO = { nombre: 'Otro', formatos: [{ id: '33', nombre: 'Lata 1 kg', ratio: 1 }] };
+
+function mapa(extra = {}) {
+  return new Map([['1721', TOMATE], ...Object.entries(extra)]);
+}
+
+function revisar(extra = {}) {
+  return calcularRevision({
+    config: CONFIG,
+    formatos: mapa(),
+    supplierId: '412',
+    numeroProveedor: 'A-1',
+    hayPedido: true,
+    fechaAlbaran: '2026-12-08',
+    fechaProveedor: '2026-12-08',
+    lineas: [],
+    pedidoLineas: [],
+    ...extra,
+  });
+}
+
+const PEDIDO_LATA = {
+  lineIndex: 0,
+  productId: '1721',
+  productName: 'Tomate triturado',
+  purchaseUnitId: '33',
+  purchaseUnitName: 'Lata 1 kg',
+  orderedQuantity: 3,
+  deliveredQuantity: 0,
+  price: 2.5,
+  vatId: 4,
+  vatRate: 0.1,
+  surchargeRate: 0.014,
+};
+
+test('1 × Lata 3,2 kg a 6,40 € contra 3 × Lata 1 kg a 2,50 €: formato y aviso', () => {
+  const r = revisar({
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '1721', purchaseUnitId: '31', cantidad: 1, precio: 6.4, descripcionLeida: 'TOMATE' }],
+  });
+  assert.equal(r.error, null);
+  const l = r.lineas[0];
+  assert.equal(l.diferencia, 'formato');
+  assert.equal(l.bloqueada, false);
+  assert.equal(l.cantidadBase, 3.2);
+  assert.equal(l.precioBase, 2);
+  assert.equal(l.pedidoCantidadBase, 3);
+  assert.equal(l.pedidoPrecioBase, 2.5);
+  assert.equal(l.pedidoUnidadNombre, 'Lata 1 kg');
+  assert.equal(r.comparacion.avisosPrecio.length, 1);
+  const a = r.comparacion.avisosPrecio[0];
+  assert.equal(a.motivo, 'formato');
+  assert.equal(a.nivel, 'info');
+  assert.equal(a.referencia, 'pedido');
+  assert.equal(a.variacionPct, -20);
+  assert.equal(a.precioNuevoBase, 2);
+  assert.equal(a.precioReferenciaBase, 2.5);
+  // Solo formato, cubierto, con proveedor y número: listo, no con_diferencias.
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.equal(r.persistir[0].vatRate, 0.1);
+
+  const sinNumero = revisar({
+    numeroProveedor: '',
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '1721', purchaseUnitId: '31', cantidad: 1, precio: 6.4 }],
+  });
+  assert.equal(sinNumero.estado, 'para_revisar');
+  assert.equal(sinNumero.comparacion.puedeListo, false);
+});
+
+test('misma unidad: +1 % no avisa; por encima, subida aviso y bajada info', () => {
+  const misma = (precio, extra = {}) => revisar({
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 3, precio, descripcionLeida: 'TOMATE' }],
+    ...extra,
+  });
+  const justo = misma(2.525);
+  assert.equal(justo.lineas[0].diferencia, 'ninguna');
+  assert.deepEqual(justo.comparacion.avisosPrecio, []);
+
+  const sube = misma(2.55);
+  assert.equal(sube.lineas[0].diferencia, 'precio');
+  assert.equal(sube.comparacion.avisosPrecio[0].nivel, 'aviso');
+  assert.equal(sube.comparacion.avisosPrecio[0].motivo, 'tarifa');
+  assert.equal(sube.estado, 'listo_confirmar');
+
+  const baja = misma(2.45);
+  assert.equal(baja.lineas[0].diferencia, 'precio');
+  assert.equal(baja.comparacion.avisosPrecio[0].nivel, 'info');
+  assert.ok(baja.comparacion.avisosPrecio[0].variacionPct < 0);
+
+  const sinNumero = misma(2.55, { numeroProveedor: '' });
+  assert.equal(sinNumero.estado, 'con_diferencias');
+  assert.equal(sinNumero.comparacion.puedeListo, false);
+});
+
+test('total a 5 € no avisa; a 5,01 sí. Fecha a 7 días no; a 8 sí', () => {
+  const total = (base) => revisar({
+    hayPedido: false,
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 10 }],
+    totalesLeidos: { base },
+  });
+  assert.equal(total(15).comparacion.avisoTotal, null);
+  const mal = total(15.01);
+  assert.equal(mal.comparacion.avisoTotal.texto, 'Posible lectura errónea');
+  assert.equal(mal.comparacion.avisoTotal.diferencia, -5.01);
+
+  const avisos = [
+    { tipo: 'pedido_no_visto', nivel: 'ambar', texto: 'no visto' },
+    { tipo: 'pedido_cerrado', nivel: 'ambar', texto: 'cerrado' },
+    { tipo: 'fecha_separada', nivel: 'ambar', texto: 'viejo' },
+  ];
+  const siete = revisar({ hayPedido: false, lineas: [], fechaProveedor: '2026-12-01', avisos });
+  assert.equal(siete.comparacion.avisoFecha, null);
+  assert.equal(siete.avisos.some((a) => a.tipo === 'fecha_separada'), false);
+  assert.deepEqual(siete.avisos.map((a) => a.tipo), ['pedido_no_visto', 'pedido_cerrado']);
+
+  const ocho = revisar({ hayPedido: false, lineas: [], fechaProveedor: '2026-11-30', avisos });
+  assert.equal(ocho.comparacion.avisoFecha.dias, 8);
+  assert.equal(ocho.avisos.filter((a) => a.tipo === 'fecha_separada').length, 1);
+  assert.ok(ocho.avisos.some((a) => a.tipo === 'pedido_no_visto'));
+  assert.ok(ocho.avisos.some((a) => a.tipo === 'pedido_cerrado'));
+});
+
+test('sin ratio: bloqueada y no listo', () => {
+  const r = revisar({
+    formatos: new Map([['1721', { nombre: 'Tomate', formatos: [{ id: '33', nombre: 'Lata', ratio: 0 }] }]]),
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 2 }],
+  });
+  assert.equal(r.lineas[0].bloqueada, true);
+  assert.equal(r.lineas[0].diferencia, 'formato_inexistente');
+  assert.equal(r.comparacion.puedeListo, false);
+  assert.equal(r.estado, 'con_diferencias');
+  assert.ok(r.comparacion.motivosNoListo.includes('Hay una línea bloqueada'));
+});
+
+test('sustitución: la falta es sustituye y la línea nueva, no_pedido', () => {
+  const base = {
+    formatos: mapa({ 2000: OTRO }),
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '2000', purchaseUnitId: '33', cantidad: 3, precio: 2.5, descripcionLeida: 'OTRO' }],
+    faltas: [{ pedidoLineIndex: 0, sustituye: true, decisionFalta: 'pendiente' }],
+  };
+  const r = revisar(base);
+  assert.equal(r.lineas[0].diferencia, 'no_pedido');
+  assert.equal(r.lineas[0].bloqueada, false);
+  assert.equal(r.faltas[0].diferencia, 'sustituye');
+  assert.equal(r.faltas[0].cantidadBaseServida, 0);
+  assert.equal(r.faltas[0].productId, '1721');
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.deepEqual(r.faltasGuardadas, [{ pedidoLineIndex: 0, decisionFalta: 'pendiente', sustituye: true }]);
+
+  const sinNumero = revisar({ ...base, numeroProveedor: '' });
+  assert.equal(sinNumero.estado, 'con_diferencias');
+});
+
+test('índice de otro producto es 400; sin pedido un producto identificado no es no_pedido', () => {
+  const mal = revisar({
+    formatos: mapa({ 2000: OTRO }),
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '2000', purchaseUnitId: '33', cantidad: 1, precio: 1, pedidoLineIndex: 0 }],
+  });
+  assert.equal(mal.error.status, 400);
+
+  const suelto = revisar({
+    hayPedido: false,
+    sinPedido: true,
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 2, descripcionLeida: 'TOMATE' }],
+  });
+  assert.equal(suelto.lineas[0].diferencia, 'ninguna');
+  assert.equal(suelto.lineas[0].bloqueada, false);
+
+  const sinProducto = revisar({
+    hayPedido: false,
+    lineas: [{ cantidad: 1, precio: 2, descripcionLeida: 'TOMATE' }],
+  });
+  assert.equal(sinProducto.lineas[0].diferencia, 'no_pedido');
+  assert.equal(sinProducto.lineas[0].bloqueada, true);
+});
+
+test('sin enlace, el aviso sale de la última compra', () => {
+  const r = revisar({
+    hayPedido: false,
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 12, descripcionLeida: 'TOMATE' }],
+    ultimas: new Map([['1721', { Price: 10, PurchaseUnitId: '33' }]]),
+  });
+  const a = r.comparacion.avisosPrecio[0];
+  assert.equal(a.referencia, 'ultima_compra');
+  assert.equal(a.motivo, 'tarifa');
+  assert.equal(a.nivel, 'aviso');
+  assert.equal(a.variacionPct, 20);
+  assert.equal(a.precioReferenciaBase, 10);
+});
+
+test('cantidad corta: decisionFalta por defecto y listo si hay número', () => {
+  const r = revisar({
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5 }],
+  });
+  assert.equal(r.lineas[0].diferencia, 'cantidad');
+  assert.equal(r.lineas[0].decisionFalta, 'pendiente');
+  assert.equal(r.lineas[0].pedidoCantidadBase, 3);
+  assert.equal(r.lineas[0].cantidadBase, 2);
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.equal(revisar({
+    numeroProveedor: '',
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5, decisionFalta: 'servida' }],
+  }).lineas[0].decisionFalta, 'servida');
+});

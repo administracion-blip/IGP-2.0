@@ -6,6 +6,7 @@
  * blancas: nunca `PK`, `SK` ni atributos `gsi_*`.
  */
 
+import { randomUUID } from 'node:crypto';
 import {
   DeleteCommand,
   GetCommand,
@@ -26,6 +27,7 @@ import { aplicarClavesGsi } from '../clavesIndice.js';
 import { comprobacionAlbaran } from './vinculo.js';
 import {
   GSI_ALMACEN_CREADO,
+  PREFIJO_INCIDENCIA,
   PREFIJO_LINEA,
   SK_META,
   TIPO_ALBARAN,
@@ -92,6 +94,14 @@ export async function getLineas(albaranId) {
   const pk = pkAlbaran(albaranId);
   if (!pk) return [];
   const items = await queryPk(pk, { prefijo: PREFIJO_LINEA });
+  return items.sort((a, b) => String(a.SK).localeCompare(String(b.SK)));
+}
+
+/** Incidencias `INC#nnn` del albarán, en orden. */
+export async function getIncidencias(albaranId) {
+  const pk = pkAlbaran(albaranId);
+  if (!pk) return [];
+  const items = await queryPk(pk, { prefijo: PREFIJO_INCIDENCIA });
   return items.sort((a, b) => String(a.SK).localeCompare(String(b.SK)));
 }
 
@@ -285,6 +295,170 @@ export async function reemplazarLineas(albaranId, condicion, lineas, meta = {}) 
     remove: meta.remove || [],
     claves: meta.claves,
   });
+}
+
+function fecharLineas(lineas, ahora) {
+  return lineas.map((l) => {
+    const item = {};
+    for (const [k, v] of Object.entries(l)) if (v !== undefined) item[k] = v;
+    item.actualizadoEn = ahora;
+    return item;
+  });
+}
+
+function condicionEstados(estados, nombres, valores, extra) {
+  const lista = (estados || []).map((e, i) => {
+    valores[`:d${i}`] = e;
+    return `:d${i}`;
+  });
+  nombres['#estado'] = 'estado';
+  const estado = lista.length === 1 ? '#estado = :d0' : `#estado IN (${lista.join(', ')})`;
+  return extra ? `${extra} AND ${estado}` : estado;
+}
+
+/** Una marca más vieja que esto se puede retomar: el guardado que la puso ya no está. */
+const VIGENCIA_MARCA_MS = 2 * 60 * 1000;
+
+function marcaNueva() {
+  return `${new Date().toISOString()}#${randomUUID()}`;
+}
+
+/** `false` si no se puede leer la fecha: se trata como vieja para poder retomarla. */
+function marcaReciente(marca, ahora = Date.now()) {
+  const corte = String(marca ?? '').indexOf('#');
+  const t = Date.parse(corte > 0 ? String(marca).slice(0, corte) : '');
+  if (!Number.isFinite(t)) return false;
+  return ahora - t < VIGENCIA_MARCA_MS;
+}
+
+async function leerMetaFuerte(albaranId) {
+  const r = await docClient.send(new GetCommand({
+    TableName: TABLA(),
+    Key: { PK: pkAlbaran(albaranId), SK: SK_META },
+    ConsistentRead: true,
+  }));
+  return r.Item || null;
+}
+
+/**
+ * Pone `revisionMarca` sin tocar `actualizadoEn`. No usa `transicionAlbaran`:
+ * esa función publica siempre una versión nueva.
+ * @returns {Promise<boolean>} `false` si la versión, el estado o la marca previa no cuadran.
+ */
+async function ponerMarca(pk, version, estados, marca, marcaPrevia) {
+  const nombres = { '#act': 'actualizadoEn', '#marca': 'revisionMarca' };
+  const valores = { ':ver': version, ':marca': marca };
+  const extra = marcaPrevia
+    ? '#act = :ver AND #marca = :previa'
+    : '#act = :ver AND attribute_not_exists(#marca)';
+  if (marcaPrevia) valores[':previa'] = marcaPrevia;
+  const cond = condicionEstados(estados, nombres, valores, extra);
+  try {
+    await docClient.send(new UpdateCommand({
+      TableName: TABLA(),
+      Key: { PK: pk, SK: SK_META },
+      UpdateExpression: 'SET #marca = :marca',
+      ConditionExpression: cond,
+      ExpressionAttributeNames: nombres,
+      ExpressionAttributeValues: valores,
+    }));
+    return true;
+  } catch (err) {
+    if (esConflicto(err)) return false;
+    throw err;
+  }
+}
+
+/**
+ * Guarda las líneas de la revisión sin borrar antes de escribir.
+ *
+ * Si cabe en 100 operaciones: una TransactWrite (META + un Put por línea nueva
+ * + un Delete de cada `LINEA#` que sobre), condicionada a `actualizadoEn`.
+ * Si no cabe: cerrojo `revisionMarca` que no cambia `actualizadoEn`, BatchWrite
+ * de las nuevas, borrado de las que sobran y cierre condicionado a esa marca
+ * y a la misma versión. Si el BatchWrite falla, las viejas se quedan.
+ *
+ * @returns {Promise<boolean>} `false` si la condición no se cumple.
+ * @throws 409 «Hay un guardado en curso» si la marca es reciente y no es un reintento.
+ */
+export async function guardarRevision(albaranId, { version, estados, set, remove = [], claves, lineas, reintentar = false }) {
+  const pk = pkAlbaran(albaranId);
+  const viejas = await getLineas(albaranId);
+  const nuevas = new Set(lineas.map((l) => l.SK));
+  const sobran = viejas.filter((v) => !nuevas.has(v.SK));
+  const quitar = [...new Set([...(remove || []), ...(claves?.remove || [])])];
+  const poner = { ...(set || {}), ...(claves?.set || {}) };
+  if (1 + lineas.length + sobran.length <= MAX_TRANSACCION) {
+    const ahora = new Date().toISOString();
+    return transaccionRevision(pk, version, estados, { ...poner, actualizadoEn: ahora }, quitar, fecharLineas(lineas, ahora), sobran);
+  }
+  const visto = await leerMetaFuerte(albaranId);
+  const previa = visto?.revisionMarca || null;
+  if (previa && marcaReciente(previa) && !reintentar) throw error(409, 'Hay un guardado en curso');
+  const marca = marcaNueva();
+  const tomado = await ponerMarca(pk, version, estados, marca, previa);
+  if (!tomado) {
+    const otra = await leerMetaFuerte(albaranId);
+    const ajena = otra?.revisionMarca;
+    const sigue = otra?.actualizadoEn === version && (estados || []).includes(otra?.estado);
+    if (ajena && sigue && marcaReciente(ajena) && !reintentar) throw error(409, 'Hay un guardado en curso');
+    return false;
+  }
+  const ahora = new Date().toISOString();
+  const escritas = fecharLineas(lineas, ahora);
+  if (escritas.length) await batchWriteTodos(TABLA(), escritas);
+  for (const s of sobran) {
+    await docClient.send(new DeleteCommand({ TableName: TABLA(), Key: { PK: s.PK, SK: s.SK } }));
+  }
+  return cerrarRevision(pk, marca, version, estados, { ...poner, actualizadoEn: ahora }, quitar);
+}
+
+async function transaccionRevision(pk, version, estados, set, remove, lineas, sobran) {
+  const u = expresionUpdate(set, remove);
+  const nombres = { ...u.nombres };
+  const valores = { ...u.valores, ':ver': version };
+  nombres['#act'] = 'actualizadoEn';
+  const cond = condicionEstados(estados, nombres, valores, '#act = :ver');
+  const ops = [{
+    Update: {
+      TableName: TABLA(),
+      Key: { PK: pk, SK: SK_META },
+      UpdateExpression: u.expr,
+      ConditionExpression: cond,
+      ExpressionAttributeNames: nombres,
+      ExpressionAttributeValues: valores,
+    },
+  }];
+  for (const Item of lineas) ops.push({ Put: { TableName: TABLA(), Item } });
+  for (const s of sobran) ops.push({ Delete: { TableName: TABLA(), Key: { PK: s.PK, SK: s.SK } } });
+  try {
+    await docClient.send(new TransactWriteCommand({ TransactItems: ops }));
+    return true;
+  } catch (err) {
+    if (esConflicto(err)) return false;
+    throw err;
+  }
+}
+
+async function cerrarRevision(pk, marca, version, estados, set, remove) {
+  const u = expresionUpdate(set, remove);
+  const nombres = { ...u.nombres, '#marca': 'revisionMarca', '#act': 'actualizadoEn' };
+  const valores = { ...u.valores, ':marca': marca, ':ver': version };
+  const cond = condicionEstados(estados, nombres, valores, '#marca = :marca AND #act = :ver');
+  try {
+    await docClient.send(new UpdateCommand({
+      TableName: TABLA(),
+      Key: { PK: pk, SK: SK_META },
+      UpdateExpression: u.expr,
+      ConditionExpression: cond,
+      ExpressionAttributeNames: nombres,
+      ExpressionAttributeValues: valores,
+    }));
+    return true;
+  } catch (err) {
+    if (esConflicto(err)) return false;
+    throw err;
+  }
 }
 
 /**
@@ -492,6 +666,13 @@ export function aDetalle(meta, { config } = {}) {
     candidatos: (Array.isArray(meta.candidatos) ? meta.candidatos : []).map(aCandidato),
     vinculoCalculadoEn: nulo(meta.vinculoCalculadoEn),
     lineasPrecargadas: nulo(meta.lineasPrecargadas),
+    revisadoPor: nulo(meta.revisadoPor),
+    numIncidencias: Number.isFinite(meta.numIncidencias) ? meta.numIncidencias : 0,
+    faltas: (Array.isArray(meta.faltas) ? meta.faltas : []).map((f) => ({
+      pedidoLineIndex: Number(f?.pedidoLineIndex),
+      decisionFalta: f?.decisionFalta === 'servida' ? 'servida' : 'pendiente',
+      sustituye: f?.sustituye === true,
+    })),
     comprobacion: comprobacionAlbaran(meta, config),
   };
 }
