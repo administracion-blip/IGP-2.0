@@ -156,6 +156,8 @@ Quién escribe los contadores y la separación (checkpoint C2):
 | `avisos` | L | no | lectura, vínculo, revisión | `[{ "tipo": "fecha_separada", "nivel": "ambar", "texto": "…" }]`. El vínculo añade `pedido_no_visto` (el pedido vinculado no se ve en la última sync completa) y `pedido_cerrado` (el pedido pasó a `Delivered`). |
 | `numAvisos` | N | no | lectura, vínculo, revisión | `2` |
 | `numIncidencias` | N | no | revisión | `1` |
+| `faltas` | L | no | revisión | `[{ "pedidoLineIndex": 1, "decisionFalta": "pendiente", "sustituye": false }]`. Líneas del pedido con pendiente que ninguna línea del albarán cubre. |
+| `revisionMarca` | S | no | revisión | `<ISO>#<uuid>` solo mientras dura un guardado que no cabe en una transacción. Ponerla no cambia `actualizadoEn`. Se quita al cerrarlo. No sale en la API. |
 | `duplicado` | M | no | vínculo | `{ "en": "agora", "referencia": "A-2026/01234", "albaranId": null, "estado": null, "serie": "AC", "numero": 6250, "fecha": "2026-11-20", "warehouseId": "000001", "comprobadoEn": "…" }` (con `en: "igp"` lleva `albaranId` y `estado` del otro albarán). Bloquea confirmar. Se quita (`REMOVE`) si ya no hay coincidencia. |
 | `duplicadoComprobadoEn` | S | no | vínculo | instante de la última comprobación completa (IGP y Ágora) |
 | `agoraSerie` | S | no | confirmación | `MIAAL` |
