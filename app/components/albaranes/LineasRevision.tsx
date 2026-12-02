@@ -21,6 +21,7 @@ type Props = {
   lineas: BorradorLinea[];
   avisosPrecio: AvisoPrecio[];
   catalogo: ProductoCatalogo[];
+  productosPedido?: string[];
   cargandoCatalogo?: boolean;
   editable: boolean;
   recordadas: ReadonlySet<string>;
@@ -42,6 +43,7 @@ export function LineasRevision({
   lineas,
   avisosPrecio,
   catalogo,
+  productosPedido,
   cargandoCatalogo,
   editable,
   recordadas,
@@ -120,6 +122,11 @@ export function LineasRevision({
                   {l.precargada && l.revisada ? (
                     <View style={styles.chipRevisada}>
                       <Text style={styles.chipRevisadaText}>Revisada</Text>
+                    </View>
+                  ) : null}
+                  {l.lecturaErronea ? (
+                    <View style={styles.chipDif}>
+                      <Text style={styles.chipDifText}>Posible lectura errónea</Text>
                     </View>
                   ) : null}
                   {dif ? (
@@ -201,6 +208,7 @@ export function LineasRevision({
                 purchaseUnitId={l.purchaseUnitId}
                 purchaseUnitName={l.purchaseUnitName}
                 catalogo={catalogo}
+                primero={productosPedido}
                 cargando={cargandoCatalogo}
                 disabled={!editable}
                 apilar={apilar}

@@ -503,9 +503,12 @@ export default function AlbaranProveedorScreen() {
     if (!linea || !descripcion || !linea.productId || !linea.purchaseUnitId) return;
     const nombre = linea.productName || 'este producto';
     const formato = linea.purchaseUnitName ? ` (${linea.purchaseUnitName})` : '';
+    const codigo = linea.codigoProveedor?.trim();
     const ok = await confirmar(
       'Recordar equivalencia',
-      `La próxima vez, «${descripcion}» se asociará a ${nombre}${formato}.`,
+      codigo
+        ? `La próxima vez, el código ${codigo} y «${descripcion}» se asociarán a ${nombre}${formato}.`
+        : `La próxima vez, «${descripcion}» se asociará a ${nombre}${formato}.`,
       { confirmarLabel: 'Recordar' },
     );
     if (!ok) return;
@@ -514,6 +517,7 @@ export default function AlbaranProveedorScreen() {
     try {
       await guardarEquivalencia(albaranId, {
         descripcion,
+        codigo,
         productId: linea.productId,
         purchaseUnitId: linea.purchaseUnitId,
       });
@@ -768,6 +772,7 @@ export default function AlbaranProveedorScreen() {
               lineas={lineasVista}
               avisosPrecio={datos.comparacion.avisosPrecio}
               catalogo={catalogo}
+              productosPedido={datos.pedidoVinculado?.lineas.map((pl) => pl.productId).filter((id): id is string => Boolean(id)) ?? []}
               cargandoCatalogo={cargandoCatalogo}
               editable={puedeEditar && !guardando}
               recordadas={recordadas}

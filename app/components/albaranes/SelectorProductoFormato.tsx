@@ -46,6 +46,8 @@ type Props = {
   purchaseUnitId: string | null;
   purchaseUnitName: string | null;
   catalogo: ProductoCatalogo[];
+  /** Productos del pedido: salen los primeros en el selector. */
+  primero?: string[];
   cargando?: boolean;
   disabled?: boolean;
   /** En vertical los dos selectores van uno bajo el otro. */
@@ -64,6 +66,7 @@ export function SelectorProductoFormato({
   purchaseUnitId,
   purchaseUnitName,
   catalogo,
+  primero,
   cargando,
   disabled,
   apilar,
@@ -75,12 +78,15 @@ export function SelectorProductoFormato({
   );
 
   const opcionesProducto = useMemo(() => {
-    const base = catalogo.map((p) => ({ id: p.id, titulo: p.nombre }));
+    const ids = new Set((primero ?? []).filter(Boolean));
+    const delPedido = catalogo.filter((p) => ids.has(p.id));
+    const resto = catalogo.filter((p) => !ids.has(p.id));
+    const base = [...delPedido, ...resto].map((p) => ({ id: p.id, titulo: p.nombre }));
     if (productId && !base.some((o) => o.id === productId)) {
       base.unshift({ id: productId, titulo: productName || productId });
     }
     return base;
-  }, [catalogo, productId, productName]);
+  }, [catalogo, primero, productId, productName]);
 
   const opcionesFormato = useMemo(() => {
     const formatos = producto?.formatos ?? [];

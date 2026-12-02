@@ -216,6 +216,11 @@ export type LineaLeida = {
   purchaseUnitName: string | null;
   pedidoLineIndex: number | null;
   precargada: boolean;
+  codigoProveedor: string | null;
+  unidadLeida: string | null;
+  precioNetoLeido: number | null;
+  ivaPctLeido: number | null;
+  lecturaErronea: boolean;
 };
 
 export type DiferenciaLinea =
@@ -648,6 +653,11 @@ function normalizarLinea(l: Partial<LineaRevision>): LineaRevision {
     purchaseUnitName: l.purchaseUnitName ?? null,
     pedidoLineIndex: numeroONull(l.pedidoLineIndex),
     precargada: l.precargada === true,
+    codigoProveedor: textoONull(l.codigoProveedor),
+    unidadLeida: textoONull(l.unidadLeida),
+    precioNetoLeido: numeroONull(l.precioNetoLeido),
+    ivaPctLeido: numeroONull(l.ivaPctLeido),
+    lecturaErronea: l.lecturaErronea === true,
     descuentoPct: numeroONull(l.descuentoPct),
     ratioBase: numeroONull(l.ratioBase),
     cantidadBase: numeroONull(l.cantidadBase),
@@ -865,6 +875,11 @@ export type LineaRevisionEnvio = {
   decisionFalta: DecisionFalta | null;
   precargada: boolean;
   revisada: boolean;
+  codigoProveedor: string | null;
+  unidadLeida: string | null;
+  precioNetoLeido: number | null;
+  ivaPctLeido: number | null;
+  lecturaErronea: boolean;
 };
 
 export type FaltaEnvio = {
@@ -939,7 +954,7 @@ export async function borrarIncidencia(albaranId: string, n: number, version: st
 /** No usa la versión del albarán. */
 export async function guardarEquivalencia(
   albaranId: string,
-  cuerpo: { descripcion: string; productId: string; purchaseUnitId: string },
+  cuerpo: { descripcion: string; productId: string; purchaseUnitId: string; codigo?: string | null },
 ): Promise<EquivalenciaGuardada> {
   const res = await apiFetch(`${urlAlbaran(albaranId)}/equivalencia`, {
     method: 'PUT',
@@ -1111,10 +1126,15 @@ export type BorradorLinea = {
   precio: string;
   descuentoPct: string;
   pedidoLineIndex: number | null;
-  decisionFalta: DecisionFalta | null;
-  precargada: boolean;
-  revisada: boolean;
-  diferencia: DiferenciaLinea | null;
+    decisionFalta: DecisionFalta | null;
+    precargada: boolean;
+    revisada: boolean;
+    codigoProveedor: string | null;
+    unidadLeida: string | null;
+    precioNetoLeido: number | null;
+    ivaPctLeido: number | null;
+    lecturaErronea: boolean;
+    diferencia: DiferenciaLinea | null;
   bloqueada: boolean;
   equivalenciaAplicada: boolean;
   pedirEquivalencia: boolean;
@@ -1186,6 +1206,11 @@ export function lineaNueva(): BorradorLinea {
     decisionFalta: null,
     precargada: false,
     revisada: false,
+    codigoProveedor: null,
+    unidadLeida: null,
+    precioNetoLeido: null,
+    ivaPctLeido: null,
+    lecturaErronea: false,
     diferencia: null,
     bloqueada: false,
     equivalenciaAplicada: false,
@@ -1215,6 +1240,11 @@ function lineaABorrador(l: LineaRevision, i: number): BorradorLinea {
     decisionFalta: l.decisionFalta,
     precargada: l.precargada,
     revisada: l.revisada === true,
+    codigoProveedor: l.codigoProveedor,
+    unidadLeida: l.unidadLeida,
+    precioNetoLeido: l.precioNetoLeido,
+    ivaPctLeido: l.ivaPctLeido,
+    lecturaErronea: l.lecturaErronea === true,
     diferencia: l.diferencia,
     bloqueada: l.bloqueada,
     equivalenciaAplicada: l.equivalenciaAplicada,
@@ -1260,11 +1290,11 @@ export function enlazarPedido(lineas: BorradorLinea[], pedido: PedidoVista | nul
 
   out.forEach((l, i) => {
     const original = lineas[i].pedidoLineIndex;
-    if (original == null || !l.productId || usadas.has(original)) return;
+    if (original == null || !l.productId) return;
     const pl = porIndice.get(original);
     if (!pl || pl.productId !== l.productId) return;
-    usadas.add(original);
     l.pedidoLineIndex = original;
+    usadas.add(original);
   });
 
   const pases: Array<(l: BorradorLinea, pl: LineaPedidoVista) => boolean> = [
@@ -1351,6 +1381,11 @@ export function prepararRevision(
       decisionFalta: l.decisionFalta,
       precargada: l.precargada,
       revisada: l.revisada === true,
+      codigoProveedor: l.codigoProveedor,
+      unidadLeida: l.unidadLeida,
+      precioNetoLeido: l.precioNetoLeido,
+      ivaPctLeido: l.ivaPctLeido,
+      lecturaErronea: l.lecturaErronea === true,
     });
   }
   const faltas = faltasVisibles(enlazadas, pedido, faltasServidor, borrador.decisionesFalta).map((f) => ({
