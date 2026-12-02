@@ -18,11 +18,16 @@ const MAX_TEXTO_APOYO = 8000;
 
 const SISTEMA = [
   'Lees albaranes de proveedores de hostelería en España a partir de las imágenes de sus páginas.',
-  'Extrae cada línea de producto tal como está impresa: descripción, cantidad, precio unitario e importe de la línea.',
-  'No inventes líneas ni valores. Si un valor no se lee, pon null. Los números con punto decimal, sin símbolo de moneda.',
+  'Cada línea de producto lleva, si están impresos: código de artículo del proveedor, descripción, cantidad total con su unidad, precio bruto, porcentaje de descuento, precio neto, importe de la línea e IVA %.',
+  'La cantidad es la de la columna CANTIDAD, con su unidad (UDS, KG u otra). No uses las cajas enteras ni las unidades sueltas como cantidad.',
+  'El precio bruto es el de tarifa, antes del descuento. El precio neto es el que queda después del descuento. No los mezcles. Si hay un porcentaje de descuento, ponlo; no lo dejes a cero.',
+  'No inventes líneas ni valores. Si un valor no se lee, pon null. Los números con punto decimal, sin símbolo de moneda. El código, tal cual, con sus ceros.',
   'Extrae también los totales impresos: base imponible, IVA y total. Si no aparecen, null.',
-  'Responde solo JSON: {"lineas":[{"descripcion":"","cantidad":null,"precio":null,"importe":null}],"totales":{"base":null,"iva":null,"total":null}}',
+  'Responde solo JSON: {"lineas":[{"codigo":"","descripcion":"","cantidad":null,"unidad":"","precioBruto":null,"descuentoPct":null,"precioNeto":null,"importe":null,"ivaPct":null}],"totales":{"base":null,"iva":null,"total":null}}',
 ].join(' ');
+
+/** Por encima de esto, cantidad × neto no cuadra con el importe. */
+export const TOLERANCIA_LINEA_EUR = 0.02;
 
 let deps = { chat: chatCompletion, disponible: iaDisponible };
 
@@ -59,11 +64,31 @@ function numeroLeido(valor) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Código de artículo del proveedor: texto, con ceros, sin espacios. */
+function codigoLeido(valor) {
+  if (valor == null || typeof valor === 'boolean') return null;
+  const s = String(valor).trim().replace(/\s+/g, '').toUpperCase();
+  if (!/^[A-Z0-9._-]{1,40}$/.test(s)) return null;
+  return s;
+}
+
+function textoCorto(valor, max) {
+  if (typeof valor !== 'string') return null;
+  const s = valor.replace(/\s+/g, ' ').trim().slice(0, max);
+  return s || null;
+}
+
+/** `true` solo cuando hay cantidad, neto e importe y no cuadran a ±0,02. */
+export function lecturaNoCuadra(cantidad, neto, importe) {
+  if (cantidad == null || neto == null || importe == null) return false;
+  return Math.abs(cantidad * neto - importe) > TOLERANCIA_LINEA_EUR + 1e-9;
+}
+
 /**
  * @param {string} texto respuesta del modelo.
  * @returns {{
  *   ok: boolean,
- *   lineas: Array<{ descripcionLeida: string|null, cantidadLeida: number|null, precioLeido: number|null, importeLeido: number|null }>,
+ *   lineas: object[],
  *   totales: { base: number|null, iva: number|null, total: number|null } | null,
  *   error: string|null,
  * }}
@@ -82,16 +107,26 @@ export function validarRespuestaLineas(texto) {
   const lineas = [];
   for (const bruta of datos.lineas) {
     if (!bruta || typeof bruta !== 'object' || Array.isArray(bruta)) continue;
-    const descripcion = typeof bruta.descripcion === 'string'
-      ? bruta.descripcion.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPCION)
-      : '';
+    const descripcion = textoCorto(bruta.descripcion, MAX_DESCRIPCION) || '';
+    const bruto = numeroLeido(bruta.precioBruto) ?? numeroLeido(bruta.precio);
+    const neto = numeroLeido(bruta.precioNeto);
+    let descuento = numeroLeido(bruta.descuentoPct);
+    if (descuento != null && (descuento < 0 || descuento > 100)) descuento = null;
+    const cantidad = numeroLeido(bruta.cantidad);
+    const importe = numeroLeido(bruta.importe);
     const linea = {
+      codigoProveedor: codigoLeido(bruta.codigo),
       descripcionLeida: descripcion || null,
-      cantidadLeida: numeroLeido(bruta.cantidad),
-      precioLeido: numeroLeido(bruta.precio),
-      importeLeido: numeroLeido(bruta.importe),
+      cantidadLeida: cantidad,
+      unidadLeida: textoCorto(typeof bruta.unidad === 'string' ? bruta.unidad.toUpperCase() : '', 20),
+      precioLeido: bruto,
+      descuentoPctLeido: descuento,
+      precioNetoLeido: neto,
+      importeLeido: importe,
+      ivaPctLeido: numeroLeido(bruta.ivaPct),
+      lecturaErronea: lecturaNoCuadra(cantidad, neto, importe),
     };
-    const hayNumero = linea.cantidadLeida != null || linea.precioLeido != null || linea.importeLeido != null;
+    const hayNumero = cantidad != null || bruto != null || neto != null || importe != null;
     if (!linea.descripcionLeida && !hayNumero) continue;
     lineas.push(linea);
     if (lineas.length >= MAX_LINEAS) break;

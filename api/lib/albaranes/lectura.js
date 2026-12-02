@@ -519,12 +519,17 @@ function totalesNoCuadran(totales, lineas, toleranciaEur) {
 function itemLinea(pk, indice, l, ahora) {
   const cantidad = l.cantidadLeida ?? 0;
   const precio = l.precioLeido
+    ?? l.precioNetoLeido
     ?? (l.importeLeido != null && cantidad ? redondear2(l.importeLeido / cantidad) : null)
     ?? 0;
   const item = { PK: pk, SK: skLineaAlbaran(indice), indice, cantidad, precio, actualizadoEn: ahora };
-  for (const k of ['descripcionLeida', 'cantidadLeida', 'precioLeido', 'importeLeido']) {
+  for (const k of ['descripcionLeida', 'cantidadLeida', 'precioLeido', 'importeLeido', 'precioNetoLeido', 'ivaPctLeido']) {
     if (l[k] != null) item[k] = l[k];
   }
+  if (l.codigoProveedor) item.codigoProveedor = l.codigoProveedor;
+  if (l.unidadLeida) item.unidadLeida = l.unidadLeida;
+  if (l.descuentoPctLeido != null) item.descuentoPct = l.descuentoPctLeido;
+  if (l.lecturaErronea) item.lecturaErronea = true;
   return item;
 }
 

@@ -46,11 +46,14 @@ test('validador: normaliza números con coma y descarta líneas vacías', () => 
     totales: { base: '37,80', iva: 3.78, total: '41.58' },
   }));
   assert.equal(r.ok, true);
+  const vacios = {
+    codigoProveedor: null, unidadLeida: null, descuentoPctLeido: null, precioNetoLeido: null, ivaPctLeido: null, lecturaErronea: false,
+  };
   assert.deepEqual(r.lineas, [
-    { descripcionLeida: 'Tomate triturado', cantidadLeida: 2, precioLeido: 6.4, importeLeido: 12.8 },
-    { descripcionLeida: 'Aceite', cantidadLeida: 1, precioLeido: 25, importeLeido: 25 },
-    { descripcionLeida: null, cantidadLeida: 3, precioLeido: null, importeLeido: null },
-    { descripcionLeida: 'Caja', cantidadLeida: 1234.5, precioLeido: null, importeLeido: null },
+    { ...vacios, descripcionLeida: 'Tomate triturado', cantidadLeida: 2, precioLeido: 6.4, importeLeido: 12.8 },
+    { ...vacios, descripcionLeida: 'Aceite', cantidadLeida: 1, precioLeido: 25, importeLeido: 25 },
+    { ...vacios, descripcionLeida: null, cantidadLeida: 3, precioLeido: null, importeLeido: null },
+    { ...vacios, descripcionLeida: 'Caja', cantidadLeida: 1234.5, precioLeido: null, importeLeido: null },
   ]);
   assert.deepEqual(r.totales, { base: 37.8, iva: 3.78, total: 41.58 });
 });
@@ -97,6 +100,44 @@ test('IA disponible: manda como mucho 4 imágenes JPEG con el modelo de lectura'
   assert.equal(peticiones[0].responseFormat, 'json_object');
   assert.ok(peticiones[0].model);
   assert.match(peticiones[0].user, /Aceite 1 25,00/);
+  assert.match(peticiones[0].system, /precio bruto/i);
+  assert.match(peticiones[0].system, /descuento/i);
+  assert.match(peticiones[0].system, /CANTIDAD/);
+});
+
+const NEGRINI = [
+  ['1001340', 'Burratina 125g x8', 8, 'UDS', 2.1, 15, 1.785, 14.28, 4],
+  ['1002692', 'Pinsa romana 230g x18', 36, 'UDS', 2.2, 15, 1.87, 67.32, 10],
+  ['0202016', 'Mozzarella julienne 2kg x4', 4, 'KG', 8.55, 15, 7.268, 29.07, 4],
+  ['1000929', 'Crema gorgonzola 500g x8', 1, 'UDS', 11.55, 15, 9.818, 9.82, 10],
+  ['1000925', 'Crema tiramisú 1kg x4', 4, 'UDS', 12.99, 15, 11.042, 44.17, 10],
+  ['1000925', 'Crema tiramisú 1kg x4', 3, 'UDS', 12.99, 15, 11.042, 33.12, 10],
+  ['1001790', 'Crema carbonara 1kg x6', 6, 'UDS', 18.65, 15, 15.853, 95.11, 10],
+  ['1001790', 'Crema carbonara 1kg x6', 2, 'UDS', 18.65, 15, 15.853, 31.7, 10],
+  ['1000962', 'Crema pistacho 500g x8', 2, 'UDS', 7.15, 15, 6.078, 12.15, 10],
+];
+
+test('Negrini: bruto, 15 % y neto; cantidad × neto cuadra a ±0,02', () => {
+  const lineas = NEGRINI.map(([codigo, descripcion, cantidad, unidad, precioBruto, descuentoPct, precioNeto, importe, ivaPct]) => ({
+    codigo, descripcion, cantidad, unidad, precioBruto, descuentoPct, precioNeto, importe, ivaPct,
+  }));
+  const r = validarRespuestaLineas(JSON.stringify({ lineas, totales: null }));
+  assert.equal(r.ok, true);
+  assert.equal(r.lineas.length, 9);
+  assert.equal(r.lineas.every((l) => l.lecturaErronea === false), true);
+  assert.equal(r.lineas[0].codigoProveedor, '1001340');
+  assert.equal(r.lineas[0].precioLeido, 2.1);
+  assert.equal(r.lineas[0].descuentoPctLeido, 15);
+  assert.equal(r.lineas[0].precioNetoLeido, 1.785);
+  assert.equal(r.lineas[0].unidadLeida, 'UDS');
+  assert.equal(r.lineas[2].codigoProveedor, '0202016');
+  assert.equal(r.lineas[2].unidadLeida, 'KG');
+  assert.equal(r.lineas[2].importeLeido, 29.07);
+  const mal = validarRespuestaLineas(JSON.stringify({
+    lineas: [{ ...lineas[0], importe: 99 }],
+  }));
+  assert.equal(mal.lineas[0].lecturaErronea, true);
+  assert.equal(mal.lineas[0].precioLeido, 2.1);
 });
 
 test('IA que falla o responde mal: fallo, sin lanzar', async () => {

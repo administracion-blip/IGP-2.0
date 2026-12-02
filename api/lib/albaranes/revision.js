@@ -212,7 +212,7 @@ export function calcularRevision(input) {
       if (estricto) return fallo(400, 'La decisión de la falta no es válida');
       decision = null;
     }
-    const leidos = ['cantidadLeida', 'precioLeido', 'importeLeido'];
+    const leidos = ['cantidadLeida', 'precioLeido', 'importeLeido', 'precioNetoLeido', 'ivaPctLeido'];
     const lectura = {};
     for (const k of leidos) {
       if (cruda[k] == null || cruda[k] === '') continue;
@@ -233,8 +233,11 @@ export function calcularRevision(input) {
       descuentoPct: descuento,
       pedidoLineIndex,
       decisionPedida: decision,
+      codigoProveedor: texto(cruda.codigoProveedor).replace(/\s+/g, '').toUpperCase().slice(0, 40),
+      unidadLeida: texto(cruda.unidadLeida).toUpperCase().slice(0, 20),
       precargada: cruda.precargada === true,
       revisada: cruda.revisada === true,
+      lecturaErronea: cruda.lecturaErronea === true,
       equivalenciaAplicada: cruda.equivalenciaAplicada === true,
       manual: cruda.manual === true,
     });
@@ -386,6 +389,11 @@ export function calcularRevision(input) {
       cantidadLeida: l.cantidadLeida ?? null,
       precioLeido: l.precioLeido ?? null,
       importeLeido: l.importeLeido ?? null,
+      precioNetoLeido: l.precioNetoLeido ?? null,
+      ivaPctLeido: l.ivaPctLeido ?? null,
+      codigoProveedor: nulo(l.codigoProveedor),
+      unidadLeida: nulo(l.unidadLeida),
+      lecturaErronea: l.lecturaErronea === true,
       cantidad: l.cantidad,
       precio: l.precio,
       productId: nulo(l.productId),
@@ -595,6 +603,11 @@ function camposLinea(l, c) {
   if (l.cantidadLeida != null) item.cantidadLeida = l.cantidadLeida;
   if (l.precioLeido != null) item.precioLeido = l.precioLeido;
   if (l.importeLeido != null) item.importeLeido = l.importeLeido;
+  if (l.precioNetoLeido != null) item.precioNetoLeido = l.precioNetoLeido;
+  if (l.ivaPctLeido != null) item.ivaPctLeido = l.ivaPctLeido;
+  poner(item, 'codigoProveedor', l.codigoProveedor);
+  poner(item, 'unidadLeida', l.unidadLeida);
+  if (l.lecturaErronea) item.lecturaErronea = true;
   poner(item, 'productId', l.productId);
   poner(item, 'productName', c.productName);
   poner(item, 'purchaseUnitId', l.purchaseUnitId);
@@ -700,6 +713,11 @@ function entradaDeGuardada(l) {
     cantidadLeida: l.cantidadLeida,
     precioLeido: l.precioLeido,
     importeLeido: l.importeLeido,
+    precioNetoLeido: l.precioNetoLeido,
+    ivaPctLeido: l.ivaPctLeido,
+    codigoProveedor: l.codigoProveedor,
+    unidadLeida: l.unidadLeida,
+    lecturaErronea: l.lecturaErronea,
     productId: l.productId,
     purchaseUnitId: l.purchaseUnitId,
     cantidad: l.cantidad,
