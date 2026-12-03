@@ -234,7 +234,7 @@ export function calcularRevision(input) {
       if (estricto) return fallo(400, 'La decisión de la falta no es válida');
       decision = null;
     }
-    const leidos = ['cantidadLeida', 'precioLeido', 'importeLeido', 'precioNetoLeido', 'ivaPctLeido'];
+    const leidos = ['cantidadLeida', 'precioLeido', 'importeLeido', 'precioNetoLeido', 'ivaPctLeido', 'descuentoPctLeido'];
     const lectura = {};
     for (const k of leidos) {
       if (cruda[k] == null || cruda[k] === '') continue;
@@ -443,6 +443,7 @@ export function calcularRevision(input) {
       importeLeido: l.importeLeido ?? null,
       precioNetoLeido: l.precioNetoLeido ?? null,
       ivaPctLeido: l.ivaPctLeido ?? null,
+      descuentoPctLeido: l.descuentoPctLeido ?? null,
       codigoProveedor: nulo(l.codigoProveedor),
       unidadLeida: nulo(l.unidadLeida),
       lecturaErronea: l.lecturaErronea === true,
@@ -578,13 +579,13 @@ export function calcularRevision(input) {
 }
 
 /**
- * Una línea cargada del pedido no cubre esa línea hasta que el usuario indica
- * otra cantidad recibida o la marca como revisada. El resto de líneas enlazadas
- * sí la cubren.
+ * Una línea cargada del pedido no cubre hasta que el usuario indica otra
+ * cantidad o la marca como revisada. Una propuesta de cruce tampoco cubre
+ * hasta que se acepta (`revisada`).
  */
 function lineaConfirmada(l, cantidadBase, pedidoCantidadBase) {
-  if (l.precargada !== true) return true;
   if (l.revisada === true) return true;
+  if (l.precargada !== true) return false;
   if (!l.pedido) return false;
   if (l.purchaseUnitId && l.purchaseUnitId === l.pedido.purchaseUnitId) {
     return Math.abs(Number(l.cantidad) - pendienteDe(l.pedido)) > EPS_CANTIDAD;
@@ -687,6 +688,7 @@ function camposLinea(l, c) {
   if (l.importeLeido != null) item.importeLeido = l.importeLeido;
   if (l.precioNetoLeido != null) item.precioNetoLeido = l.precioNetoLeido;
   if (l.ivaPctLeido != null) item.ivaPctLeido = l.ivaPctLeido;
+  if (l.descuentoPctLeido != null) item.descuentoPctLeido = l.descuentoPctLeido;
   poner(item, 'codigoProveedor', l.codigoProveedor);
   poner(item, 'unidadLeida', l.unidadLeida);
   if (l.lecturaErronea) item.lecturaErronea = true;
@@ -797,6 +799,7 @@ function entradaDeGuardada(l) {
     importeLeido: l.importeLeido,
     precioNetoLeido: l.precioNetoLeido,
     ivaPctLeido: l.ivaPctLeido,
+    descuentoPctLeido: l.descuentoPctLeido,
     codigoProveedor: l.codigoProveedor,
     unidadLeida: l.unidadLeida,
     lecturaErronea: l.lecturaErronea,

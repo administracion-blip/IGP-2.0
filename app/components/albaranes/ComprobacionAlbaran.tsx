@@ -1,11 +1,13 @@
-import type { ComponentProps, ReactNode } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextStyle } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, fontFamily, fontSizes, radius, SPACING, statusColors } from '../../constants/theme';
+import { colors, fontFamily, fontSizes, inputCursorProps, inputCursorStyle, radius, SPACING, statusColors } from '../../constants/theme';
 import { MIN_TOUCH } from '../../constants/layout';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { formatFecha } from '../../utils/formatFecha';
 import { formatMoneda } from '../../utils/formatMoneda';
+import { InputFecha } from '../InputFecha';
+import { estiloCampoFechaCompacto } from '../RangoFechas';
 import {
   textoDuplicado,
   type AlbaranDetalle,
@@ -15,92 +17,100 @@ import {
   type EstadoComprobacion,
 } from '../../lib/albaranesProveedor';
 
-type IconoMaterial = ComponentProps<typeof MaterialIcons>['name'];
-
-const ICONO: Record<EstadoComprobacion, { name: IconoMaterial; color: string }> = {
-  ok: { name: 'check-circle', color: colors.success },
-  aviso: { name: 'warning-amber', color: colors.warning },
-  error: { name: 'error', color: colors.danger },
-};
-
 type Props = {
   albaran: AlbaranDetalle;
   comprobacion: Comprobacion[];
   /** Sustituye el nombre del proveedor por el selector cuando se puede cambiar. */
   editorProveedor?: ReactNode;
+  numero?: string;
+  fechaAlbaran?: string;
+  editable?: boolean;
+  onNumero?: (valor: string) => void;
+  onFecha?: (iso: string) => void;
+  onTerminarCampo?: () => void;
+  onAbrirDuplicado?: (albaranId: string) => void;
 };
 
-/** Datos leídos del albarán con el resultado de la comprobación de cada uno. */
-export function ComprobacionAlbaran({ albaran, comprobacion, editorProveedor }: Props) {
+/** Cabecera en una fila de chips. Nº y fecha se editan en el propio chip. */
+export function ComprobacionAlbaran({
+  albaran,
+  comprobacion,
+  editorProveedor,
+  numero,
+  fechaAlbaran,
+  editable,
+  onNumero,
+  onFecha,
+  onTerminarCampo,
+  onAbrirDuplicado,
+}: Props) {
   const porClave = new Map<ClaveComprobacion, Comprobacion>(comprobacion.map((c) => [c.clave, c]));
   const t = albaran.totalesLeidos;
-
-  const leidoProveedor = [albaran.proveedorNombreLeido, albaran.cifLeido ? `CIF ${albaran.cifLeido}` : null]
-    .filter(Boolean)
-    .join(' · ');
-
-  const filas: { clave: ClaveComprobacion; label: string; valor: string; extra?: string | null }[] = [
-    {
-      clave: 'proveedor',
-      label: 'Proveedor',
-      valor: albaran.proveedorNombre || 'Sin proveedor',
-      extra: leidoProveedor ? `Leído: ${leidoProveedor}` : null,
-    },
-    { clave: 'numero', label: 'Nº albarán', valor: albaran.numeroProveedor || '—' },
-    {
-      clave: 'fecha',
-      label: 'Fecha',
-      valor: formatFecha(albaran.fechaProveedor),
-      extra: albaran.fechaProveedor ? null : `Fecha del albarán en IGP: ${formatFecha(albaran.fechaAlbaran)}`,
-    },
-    {
-      clave: 'totales',
-      label: 'Totales',
-      valor: `Base ${formatMoneda(t?.base)} · IVA ${formatMoneda(t?.iva)} · Total ${formatMoneda(t?.total)}`,
-    },
-  ];
-
+  const [proveedorAbierto, setProveedorAbierto] = useState(false);
+  const [duplicadoAbierto, setDuplicadoAbierto] = useState(false);
   const dup = porClave.get('duplicado');
+  const puedeEditar = editable === true;
 
   return (
     <View style={styles.wrap}>
-      {filas.map((f) => {
-        const c = porClave.get(f.clave);
-        const editor = f.clave === 'proveedor' ? editorProveedor : null;
-        return (
-          <View key={f.clave} style={styles.fila}>
-            <IconoComprobacion estado={c?.estado} />
-            <View style={styles.cuerpo}>
-              {editor ?? (
-                <>
-                  <Text style={styles.label}>{f.label}</Text>
-                  <Text style={styles.valor}>{f.valor}</Text>
-                </>
-              )}
-              {f.extra ? <Text style={styles.extra}>{f.extra}</Text> : null}
-              {c?.texto ? <Text style={[styles.texto, textoColor(c.estado)]}>{c.texto}</Text> : null}
-            </View>
-          </View>
-        );
-      })}
-      {dup ? (
-        <View style={styles.fila}>
-          <IconoComprobacion estado={dup.estado} />
-          <View style={styles.cuerpo}>
-            <Text style={styles.label}>Duplicado</Text>
-            <Text style={[styles.texto, textoColor(dup.estado)]}>{dup.texto}</Text>
-          </View>
-        </View>
-      ) : null}
-    </View>
-  );
-}
+      <View style={styles.chips}>
+        <TouchableOpacity
+          style={styles.chip}
+          onPress={() => editorProveedor && setProveedorAbierto((v) => !v)}
+          disabled={!editorProveedor}
+        >
+          <Text style={styles.chipLabel}>Proveedor</Text>
+          <Text style={styles.chipValor} numberOfLines={1}>{albaran.proveedorNombre || 'Sin proveedor'}</Text>
+        </TouchableOpacity>
 
-function IconoComprobacion({ estado }: { estado?: EstadoComprobacion }) {
-  const i = estado ? ICONO[estado] : null;
-  return (
-    <View style={styles.icono}>
-      <MaterialIcons name={i?.name ?? 'radio-button-unchecked'} size={18} color={i?.color ?? colors.borderStrong} />
+        <View style={styles.chip}>
+          <Text style={styles.chipLabel}>Nº</Text>
+          <TextInput
+            style={[styles.chipInput, Platform.OS === 'web' ? (inputCursorStyle as TextStyle) : null]}
+            value={numero ?? albaran.numeroProveedor ?? ''}
+            editable={puedeEditar && !!onNumero}
+            onChangeText={onNumero}
+            onBlur={onTerminarCampo}
+            placeholder="Sin número"
+            placeholderTextColor={colors.textMuted}
+            autoCorrect={false}
+            {...inputCursorProps}
+          />
+        </View>
+
+        <View style={styles.chip}>
+          <Text style={styles.chipLabel}>Fecha</Text>
+          <InputFecha
+            compact
+            editable={puedeEditar && !!onFecha}
+            valueIso={fechaAlbaran ?? albaran.fechaAlbaran ?? ''}
+            onChangeIso={(iso) => {
+              onFecha?.(iso);
+              onTerminarCampo?.();
+            }}
+            style={estiloCampoFechaCompacto}
+          />
+          <Text style={styles.chipExtra}>Impresa {formatFecha(albaran.fechaProveedor)}</Text>
+        </View>
+
+        <View style={styles.chip}>
+          <Text style={styles.chipLabel}>Totales</Text>
+          <Text style={styles.chipValor}>
+            {`Base ${formatMoneda(t?.base)} · IVA ${formatMoneda(t?.iva)} · ${formatMoneda(t?.total)}`}
+          </Text>
+        </View>
+
+        {dup ? (
+          <TouchableOpacity style={styles.chip} onPress={() => setDuplicadoAbierto((v) => !v)}>
+            <Text style={styles.chipLabel}>Duplicado</Text>
+            <Text style={[styles.chipValor, textoColor(dup.estado)]}>{dup.texto || '—'}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      {proveedorAbierto && editorProveedor ? <View style={styles.editor}>{editorProveedor}</View> : null}
+      {duplicadoAbierto && albaran.duplicado ? (
+        <BannerDuplicado duplicado={albaran.duplicado} onAbrir={onAbrirDuplicado} />
+      ) : null}
     </View>
   );
 }
@@ -138,6 +148,29 @@ export function BannerDuplicado({ duplicado, onAbrir }: { duplicado: Duplicado; 
 
 const styles = StyleSheet.create({
   wrap: { gap: SPACING.sm },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs },
+  chip: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: colors.bg,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    minWidth: 88,
+    maxWidth: 280,
+    gap: 2,
+  },
+  chipLabel: { fontSize: 10, color: colors.textMuted, fontFamily: fontFamily.semibold, letterSpacing: 0.3 },
+  chipValor: { fontSize: fontSizes[13], color: colors.textStrong, fontFamily: fontFamily.medium },
+  chipExtra: { fontSize: 11, color: colors.textMuted },
+  chipInput: {
+    minHeight: 28,
+    paddingVertical: 0,
+    fontSize: fontSizes[13],
+    color: colors.textStrong,
+    fontFamily: fontFamily.medium,
+  },
+  editor: { position: 'relative', zIndex: 3 },
   fila: { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm },
   icono: { width: 22, paddingTop: 1, alignItems: 'center' },
   cuerpo: { flex: 1, minWidth: 0, gap: 2 },

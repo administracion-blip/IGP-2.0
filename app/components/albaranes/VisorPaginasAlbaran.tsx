@@ -25,10 +25,15 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
   const { isPhone } = useBreakpoint();
   const [actual, setActual] = useState(0);
   const [grande, setGrande] = useState(false);
+  const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
     setActual((i) => (i < paginas.length ? i : 0));
   }, [paginas.length]);
+
+  useEffect(() => {
+    setZoom(1);
+  }, [actual]);
 
   const variosArchivos = useMemo(() => new Set(paginas.map((p) => p.archivo)).size > 1, [paginas]);
   const etiqueta = (p: PaginaVista) => (variosArchivos ? `Arch. ${p.archivo + 1} · pág. ${p.pagina}` : `Pág. ${p.pagina}`);
@@ -92,11 +97,20 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
             setGrande(true);
           }}
           accessibilityLabel="Ver a pantalla completa"
+          {...(Platform.OS === 'web'
+            ? {
+                onWheel: (e: { preventDefault?: () => void; deltaY?: number }) => {
+                  e.preventDefault?.();
+                  const delta = Number(e.deltaY) || 0;
+                  setZoom((z) => Math.min(3, Math.max(1, Math.round((z + (delta < 0 ? 0.25 : -0.25)) * 4) / 4)));
+                },
+              }
+            : null)}
         >
           {pagina?.imagenUrl ? (
             <Image
               source={{ uri: pagina.imagenUrl }}
-              style={styles.imagen}
+              style={[styles.imagen, { transform: [{ scale: zoom }] }]}
               resizeMode="contain"
               onError={() => fallo(pagina.imagenUrl)}
             />
@@ -113,6 +127,23 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
         <Text style={styles.etiqueta}>
           {pagina ? etiqueta(pagina) : ''} · {actual + 1} de {paginas.length}
         </Text>
+        <View style={styles.zoom}>
+          <TouchableOpacity
+            onPress={() => setZoom((z) => Math.max(1, Math.round((z - 0.25) * 4) / 4))}
+            style={[styles.btnZoom, isPhone && styles.btnTactil]}
+            accessibilityLabel="Alejar"
+          >
+            <MaterialIcons name="remove" size={18} color={colors.accent} />
+          </TouchableOpacity>
+          <Text style={styles.etiqueta}>{Math.round(zoom * 100)} %</Text>
+          <TouchableOpacity
+            onPress={() => setZoom((z) => Math.min(3, Math.round((z + 0.25) * 4) / 4))}
+            style={[styles.btnZoom, isPhone && styles.btnTactil]}
+            accessibilityLabel="Acercar"
+          >
+            <MaterialIcons name="add" size={18} color={colors.accent} />
+          </TouchableOpacity>
+        </View>
         <TouchableOpacity
           onPress={() => {
             onAbrirGrande?.();
@@ -203,7 +234,8 @@ const styles = StyleSheet.create({
   flecha: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
   deshabilitado: { opacity: 0.3 },
   btnTactil: { minHeight: MIN_TOUCH, minWidth: MIN_TOUCH },
-  pie: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  pie: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.xs },
+  zoom: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   etiqueta: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: colors.textMuted },
   btnZoom: { alignItems: 'center', justifyContent: 'center', minWidth: 32, minHeight: 32 },
   minis: { flexDirection: 'row', gap: SPACING.xs, paddingVertical: 2 },

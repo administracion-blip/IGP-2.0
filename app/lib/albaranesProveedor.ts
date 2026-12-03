@@ -220,6 +220,7 @@ export type LineaLeida = {
   unidadLeida: string | null;
   precioNetoLeido: number | null;
   ivaPctLeido: number | null;
+  descuentoPctLeido: number | null;
   lecturaErronea: boolean;
 };
 
@@ -659,6 +660,7 @@ function normalizarLinea(l: Partial<LineaRevision>): LineaRevision {
     unidadLeida: textoONull(l.unidadLeida),
     precioNetoLeido: numeroONull(l.precioNetoLeido),
     ivaPctLeido: numeroONull(l.ivaPctLeido),
+    descuentoPctLeido: numeroONull(l.descuentoPctLeido),
     lecturaErronea: l.lecturaErronea === true,
     descuentoPct: numeroONull(l.descuentoPct),
     ratioBase: numeroONull(l.ratioBase),
@@ -883,6 +885,7 @@ export type LineaRevisionEnvio = {
   unidadLeida: string | null;
   precioNetoLeido: number | null;
   ivaPctLeido: number | null;
+  descuentoPctLeido: number | null;
   lecturaErronea: boolean;
 };
 
@@ -1149,6 +1152,7 @@ export type BorradorLinea = {
     unidadLeida: string | null;
     precioNetoLeido: number | null;
     ivaPctLeido: number | null;
+    descuentoPctLeido: number | null;
     lecturaErronea: boolean;
     diferencia: DiferenciaLinea | null;
   bloqueada: boolean;
@@ -1228,6 +1232,7 @@ export function lineaNueva(): BorradorLinea {
     unidadLeida: null,
     precioNetoLeido: null,
     ivaPctLeido: null,
+    descuentoPctLeido: null,
     lecturaErronea: false,
     diferencia: null,
     bloqueada: false,
@@ -1263,6 +1268,7 @@ function lineaABorrador(l: LineaRevision, i: number): BorradorLinea {
     unidadLeida: l.unidadLeida,
     precioNetoLeido: l.precioNetoLeido,
     ivaPctLeido: l.ivaPctLeido,
+    descuentoPctLeido: l.descuentoPctLeido,
     lecturaErronea: l.lecturaErronea === true,
     diferencia: l.diferencia,
     bloqueada: l.bloqueada,
@@ -1405,6 +1411,7 @@ export function prepararRevision(
       unidadLeida: l.unidadLeida,
       precioNetoLeido: l.precioNetoLeido,
       ivaPctLeido: l.ivaPctLeido,
+      descuentoPctLeido: l.descuentoPctLeido,
       lecturaErronea: l.lecturaErronea === true,
     });
   }

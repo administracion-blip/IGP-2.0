@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextStyle } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuth } from '../../../../contexts/AuthContext';
@@ -10,13 +10,11 @@ import { errorMessage } from '../../../../utils/api';
 import { formatCreadoEn, formatFecha } from '../../../../utils/formatFecha';
 import { formatMoneda } from '../../../../utils/formatMoneda';
 import { fechaJornadaNegocioIso } from '../../../../lib/jornadaNegocio';
-import { InputFecha } from '../../../../components/InputFecha';
-import { estiloCampoFechaCompacto } from '../../../../components/RangoFechas';
 import { AyudaDesplegable } from '../../../../components/ui/AyudaDesplegable';
 import { EstadoAlbaranBadge } from '../../../../components/albaranes/EstadoAlbaranBadge';
 import { SelectorProveedorAlbaran } from '../../../../components/albaranes/SelectorProveedorAlbaran';
 import { VisorPaginasAlbaran } from '../../../../components/albaranes/VisorPaginasAlbaran';
-import { BannerDuplicado, ComprobacionAlbaran } from '../../../../components/albaranes/ComprobacionAlbaran';
+import { ComprobacionAlbaran } from '../../../../components/albaranes/ComprobacionAlbaran';
 import {
   VinculoPedido,
   claveAccionPedido,
@@ -28,9 +26,8 @@ import {
 } from '../../../../components/albaranes/BuscarPedidoAgoraModal';
 import { catalogoProductos, type SeleccionProducto } from '../../../../components/albaranes/SelectorProductoFormato';
 import { LineasRevision } from '../../../../components/albaranes/LineasRevision';
-import { FaltasPedido } from '../../../../components/albaranes/FaltasPedido';
 import { IncidenciasAlbaran } from '../../../../components/albaranes/IncidenciasAlbaran';
-import { colors, fontFamily, fontSizes, inputCursorProps, inputCursorStyle, radius, statusColors, typography } from '../../../../constants/theme';
+import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../../constants/layout';
 import {
   ESTADOS_PROVEEDOR,
@@ -107,8 +104,8 @@ export default function AlbaranProveedorScreen() {
 
   const [datos, setDatos] = useState<RespuestaAlbaran | null>(null);
   const [borrador, setBorrador] = useState<BorradorRevision | null>(null);
-  const [sucio, setSucio] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  const [avisoGuardado, setAvisoGuardado] = useState<{ tipo: 'ok' | 'error' | 'guardando'; texto: string } | null>(null);
   const [ocupadoInc, setOcupadoInc] = useState(false);
   const [equivalenciaClave, setEquivalenciaClave] = useState<string | null>(null);
   const [recordadas, setRecordadas] = useState<Set<string>>(new Set());
@@ -126,12 +123,15 @@ export default function AlbaranProveedorScreen() {
   /** URL que ya han fallado y provocado una recarga (una sola vez por URL). */
   const urlsFallidasRef = useRef<Set<string>>(new Set());
   const sucioRef = useRef(false);
+  const borradorRef = useRef<BorradorRevision | null>(null);
+  const datosRef = useRef<RespuestaAlbaran | null>(null);
+  const guardandoRef = useRef(false);
+  const pendienteGuardadoRef = useRef(false);
   const versionRef = useRef<string | null>(null);
   const catalogoPedidoRef = useRef(false);
 
   const marcarSucio = useCallback((valor: boolean) => {
     sucioRef.current = valor;
-    setSucio(valor);
   }, []);
 
   /**
@@ -145,10 +145,13 @@ export default function AlbaranProveedorScreen() {
       const versionCambio = versionRef.current != null && versionRef.current !== version;
       const conservar = modo === 'conservar' || (modo === 'respetar' && sucioRef.current && !versionCambio);
       setDatos(r);
+      datosRef.current = r;
       cargadoEnRef.current = Date.now();
       versionRef.current = version;
       if (!conservar) {
-        setBorrador(borradorDesde(r));
+        const b = borradorDesde(r);
+        borradorRef.current = b;
+        setBorrador(b);
         setRecordadas(new Set());
         marcarSucio(false);
       }
@@ -430,7 +433,11 @@ export default function AlbaranProveedorScreen() {
 
   const tocarBorrador = (fn: (b: BorradorRevision) => BorradorRevision) => {
     marcarSucio(true);
-    setBorrador((prev) => (prev ? fn(prev) : prev));
+    setBorrador((prev) => {
+      const next = prev ? fn(prev) : prev;
+      borradorRef.current = next;
+      return next;
+    });
   };
 
   const cambiarLinea = (clave: string, patch: Partial<BorradorLinea>) => {
@@ -445,12 +452,13 @@ export default function AlbaranProveedorScreen() {
   };
 
   const quitarLinea = async (clave: string) => {
-    const ok = await confirmar('Quitar línea', 'Esta línea desaparecerá al guardar.', {
+    const ok = await confirmar('Quitar línea', 'Se quita esta línea del albarán.', {
       confirmarLabel: 'Quitar',
       variant: 'danger',
     });
     if (!ok) return;
     tocarBorrador((b) => ({ ...b, lineas: b.lineas.filter((l) => l.clave !== clave) }));
+    void guardarAuto();
   };
 
   const anadirLinea = () => {
@@ -486,67 +494,85 @@ export default function AlbaranProveedorScreen() {
     }));
   };
 
-  const guardar = async () => {
-    if (!borrador || !datos || guardando) return;
-    const preparado = prepararRevision(borrador, datos.pedidoVinculado, datos.faltas);
-    if (!preparado.ok) {
-      setMensaje({ tipo: 'error', texto: preparado.error });
+  const guardarAuto = async () => {
+    if (guardandoRef.current) {
+      pendienteGuardadoRef.current = true;
       return;
     }
-    const version = datos.albaran.actualizadoEn;
+    const b = borradorRef.current;
+    const d = datosRef.current;
+    if (!b || !d || !puedeSubir || !ESTADOS_REVISION.includes(d.albaran.estado)) return;
+    const preparado = prepararRevision(b, d.pedidoVinculado, d.faltas);
+    if (!preparado.ok) {
+      setAvisoGuardado({ tipo: 'error', texto: preparado.error });
+      return;
+    }
+    guardandoRef.current = true;
     setGuardando(true);
-    setMensaje(null);
+    marcarSucio(false);
+    setAvisoGuardado({ tipo: 'guardando', texto: 'Guardando…' });
     try {
-      const r = await guardarRevision(albaranId, {
-        version,
+      const r = await guardarRevision(d.albaran.albaranId, {
+        version: d.albaran.actualizadoEn,
         fechaAlbaran: preparado.fechaAlbaran,
         numeroProveedor: preparado.numeroProveedor,
         lineas: preparado.lineas,
         faltas: preparado.faltas,
       });
-      seqRef.current += 1;
-      integrar(r, 'sustituir');
-      setMensaje({ tipo: 'ok', texto: 'Revisión guardada.' });
+      const mas = sucioRef.current;
+      integrar(r, mas ? 'conservar' : 'sustituir');
+      if (!mas) setAvisoGuardado({ tipo: 'ok', texto: 'Guardado' });
     } catch (e) {
-      const texto = errorMessage(e, 'No se pudo guardar la revisión');
-      if (e instanceof ErrorApiAlbaranes && e.status === 409) await recargarTrasConflicto(texto, version);
-      else setMensaje({ tipo: 'error', texto });
+      marcarSucio(true);
+      const texto = errorMessage(e, 'No se pudo guardar');
+      setAvisoGuardado({ tipo: 'error', texto });
+      if (e instanceof ErrorApiAlbaranes && e.status === 409) await recargarTrasConflicto(texto, d.albaran.actualizadoEn);
     } finally {
+      guardandoRef.current = false;
       setGuardando(false);
+      if (pendienteGuardadoRef.current || sucioRef.current) {
+        pendienteGuardadoRef.current = false;
+        void guardarAuto();
+      }
     }
   };
 
-  const recordarEquivalencia = async (clave: string) => {
-    const linea = lineasVista.find((l) => l.clave === clave);
+  const recordarLinea = async (clave: string) => {
+    const linea = borradorRef.current?.lineas.find((l) => l.clave === clave);
     const descripcion = linea?.descripcionLeida?.trim();
     if (!linea || !descripcion || !linea.productId || !linea.purchaseUnitId) return;
-    const nombre = linea.productName || 'este producto';
-    const formato = linea.purchaseUnitName ? ` (${linea.purchaseUnitName})` : '';
-    const codigo = linea.codigoProveedor?.trim();
-    const ok = await confirmar(
-      'Recordar equivalencia',
-      codigo
-        ? `La próxima vez, el código ${codigo} y «${descripcion}» se asociarán a ${nombre}${formato}.`
-        : `La próxima vez, «${descripcion}» se asociará a ${nombre}${formato}.`,
-      { confirmarLabel: 'Recordar' },
-    );
-    if (!ok) return;
     setEquivalenciaClave(clave);
-    setMensaje(null);
     try {
       await guardarEquivalencia(albaranId, {
         descripcion,
-        codigo,
+        codigo: linea.codigoProveedor?.trim() || undefined,
         productId: linea.productId,
         purchaseUnitId: linea.purchaseUnitId,
       });
       setRecordadas((prev) => new Set(prev).add(clave));
-      setMensaje({ tipo: 'ok', texto: 'Equivalencia recordada.' });
     } catch (e) {
-      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo recordar la equivalencia') });
+      setAvisoGuardado({ tipo: 'error', texto: errorMessage(e, 'No se pudo recordar la equivalencia') });
     } finally {
       setEquivalenciaClave(null);
     }
+  };
+
+  const aceptarLinea = async (clave: string, recordar: boolean) => {
+    cambiarLinea(clave, { revisada: true });
+    if (recordar) await recordarLinea(clave);
+    await guardarAuto();
+  };
+
+  const aceptarCuadran = async (lineas: { clave: string; recordar: boolean }[]) => {
+    const set = new Set(lineas.map((l) => l.clave));
+    tocarBorrador((b) => ({
+      ...b,
+      lineas: b.lineas.map((l) => (set.has(l.clave) ? { ...l, revisada: true } : l)),
+    }));
+    for (const linea of lineas) {
+      if (linea.recordar) await recordarLinea(linea.clave);
+    }
+    await guardarAuto();
   };
 
   const actuarIncidencia = async (fn: (version: string) => Promise<RespuestaAlbaran>): Promise<boolean> => {
@@ -722,28 +748,29 @@ export default function AlbaranProveedorScreen() {
         </View>
       ) : null}
 
-      {al.duplicado ? (
-        <BannerDuplicado duplicado={al.duplicado} onAbrir={(id) => router.push(rutaAlbaran(id) as never)} />
-      ) : null}
-
-      <Seccion titulo="Datos leídos">
-        <ComprobacionAlbaran
-          albaran={al}
-          comprobacion={al.comprobacion}
-          editorProveedor={
-            puedeProveedor ? (
-              <SelectorProveedorAlbaran
-                key={al.albaranId}
-                albaranId={al.albaranId}
-                supplierId={al.supplierId}
-                proveedorNombre={al.proveedorNombre}
-                disabled={ocupado != null}
-                onCambiado={proveedorCambiado}
-              />
-            ) : undefined
-          }
-        />
-      </Seccion>
+      <ComprobacionAlbaran
+        albaran={al}
+        comprobacion={al.comprobacion}
+        numero={borrador?.numeroProveedor}
+        fechaAlbaran={borrador?.fechaAlbaran}
+        editable={puedeEditar && !guardando}
+        onNumero={(numeroProveedor) => tocarBorrador((b) => ({ ...b, numeroProveedor }))}
+        onFecha={(fechaAlbaran) => tocarBorrador((b) => ({ ...b, fechaAlbaran }))}
+        onTerminarCampo={() => void guardarAuto()}
+        onAbrirDuplicado={(id) => router.push(rutaAlbaran(id) as never)}
+        editorProveedor={
+          puedeProveedor ? (
+            <SelectorProveedorAlbaran
+              key={al.albaranId}
+              albaranId={al.albaranId}
+              supplierId={al.supplierId}
+              proveedorNombre={al.proveedorNombre}
+              disabled={ocupado != null}
+              onCambiado={proveedorCambiado}
+            />
+          ) : undefined
+        }
+      />
 
       <Seccion
         titulo="Pedido"
@@ -778,60 +805,33 @@ export default function AlbaranProveedorScreen() {
         }
       >
         {borrador ? (
-          <RevisionAlbaran
-            borrador={borrador}
-            fechaProveedor={al.fechaProveedor}
-            avisoFecha={
-              datos.comparacion.avisoFecha?.texto ??
-              (datos.comparacion.avisoFecha?.dias != null ? `Separadas ${datos.comparacion.avisoFecha.dias} días` : null)
-            }
-            avisoTotal={datos.comparacion.avisoTotal?.texto ?? (datos.comparacion.avisoTotal ? 'Posible lectura errónea' : null)}
-            suma={sumaLineas(lineasVista)}
-            impreso={al.totalesLeidos?.base ?? al.totalesLeidos?.total ?? null}
-            motivos={!sucio ? datos.comparacion.motivosNoListo : []}
-            editable={puedeEditar}
-            guardando={guardando}
-            bloqueado={ocupado != null}
-            apilar={shouldStackPanels}
-            onFecha={(fechaAlbaran) => tocarBorrador((b) => ({ ...b, fechaAlbaran }))}
-            onNumero={(numeroProveedor) => tocarBorrador((b) => ({ ...b, numeroProveedor }))}
-            onGuardar={() => void guardar()}
-          >
-            <LineasRevision
-              lineas={lineasVista}
-              avisosPrecio={datos.comparacion.avisosPrecio}
-              catalogo={catalogo}
-              productosPedido={datos.pedidoVinculado?.lineas.map((pl) => pl.productId).filter((id): id is string => Boolean(id)) ?? []}
-              cargandoCatalogo={cargandoCatalogo}
-              editable={puedeEditar && !guardando}
-              recordadas={recordadas}
-              guardandoEquivalencia={equivalenciaClave}
-              onCambio={cambiarLinea}
-              onProducto={cambiarProducto}
-              onQuitar={(clave) => void quitarLinea(clave)}
-              onAnadir={anadirLinea}
-              onDecision={decisionLinea}
-              onRecordar={(clave) => void recordarEquivalencia(clave)}
-            />
-            <FaltasPedido
-              faltas={faltasVista}
-              editable={puedeEditar && !guardando}
-              onDecision={decisionFalta}
-              onSustituye={sustituyeFalta}
-            />
-          </RevisionAlbaran>
-        ) : null}
-        {!puedeEditar ? (
-          <Text style={styles.vacioText}>{puedeSubir ? 'En este estado no se puede editar.' : 'Solo lectura.'}</Text>
-        ) : null}
-        {puedeConfirmar ? (
-          <TouchableOpacity disabled accessibilityState={{ disabled: true }} accessibilityRole="button" style={styles.btnConfirmar}>
-            <Text style={styles.btnConfirmarTitulo}>Confirmar</Text>
-            <Text style={styles.btnConfirmarTexto}>
-              {al.duplicado ? `${textoDuplicado(al.duplicado)}. ` : ''}
-              La confirmación en Ágora llega en el siguiente paso
-            </Text>
-          </TouchableOpacity>
+          <LineasRevision
+            lineas={lineasVista}
+            pedidoLineas={datos.pedidoVinculado?.lineas ?? []}
+            faltas={faltasVista}
+            avisosPrecio={datos.comparacion.avisosPrecio}
+            catalogo={catalogo}
+            productosPedido={datos.pedidoVinculado?.lineas.map((pl) => pl.productId).filter((id): id is string => Boolean(id)) ?? []}
+            cargandoCatalogo={cargandoCatalogo}
+            editable={puedeEditar && !guardando}
+            recordadas={recordadas}
+            guardandoEquivalencia={equivalenciaClave}
+            onCambio={cambiarLinea}
+            onProducto={cambiarProducto}
+            onQuitar={(clave) => void quitarLinea(clave)}
+            onAnadir={anadirLinea}
+            onDecision={(clave, decision) => {
+              decisionLinea(clave, decision);
+              void guardarAuto();
+            }}
+            onDecisionFalta={(indice, decision) => {
+              decisionFalta(indice, decision);
+              void guardarAuto();
+            }}
+            onAceptar={(clave, recordar) => void aceptarLinea(clave, recordar)}
+            onAceptarCuadran={(claves) => void aceptarCuadran(claves)}
+            onTerminarCampo={() => void guardarAuto()}
+          />
         ) : null}
       </Seccion>
 
@@ -890,9 +890,7 @@ export default function AlbaranProveedorScreen() {
               accessibilityLabel={visorAbierto ? 'Ocultar páginas' : 'Ver páginas'}
             >
               <MaterialIcons name="description" size={18} color={colors.textMuted} />
-              <Text style={styles.seccionTitulo}>
-                Páginas ({datos.paginas.length || al.numPaginas})
-              </Text>
+              <Text style={styles.seccionTitulo}>Ver escaneado</Text>
               <View style={styles.flex1} />
               <MaterialIcons name={visorAbierto ? 'expand-less' : 'expand-more'} size={22} color={colors.textMuted} />
             </TouchableOpacity>
@@ -911,6 +909,25 @@ export default function AlbaranProveedorScreen() {
           </ScrollView>
         </View>
       )}
+
+      <View style={styles.pie}>
+        <Text style={styles.pieText}>Líneas {formatMoneda(sumaLineas(lineasVista))}</Text>
+        <Text style={styles.pieText}>Pedido {formatMoneda(datos.pedidoVinculado?.importe)}</Text>
+        <Text style={styles.pieText}>Impreso {formatMoneda(al.totalesLeidos?.total ?? al.totalesLeidos?.base)}</Text>
+        {avisoGuardado ? (
+          <Text style={[styles.pieText, avisoGuardado.tipo === 'error' && styles.errorText]}>{avisoGuardado.texto}</Text>
+        ) : null}
+        <View style={styles.flex1} />
+        {puedeConfirmar ? (
+          <TouchableOpacity disabled accessibilityState={{ disabled: true }} accessibilityRole="button" style={styles.btnConfirmar}>
+            <Text style={styles.btnConfirmarTitulo}>Confirmar</Text>
+            <Text style={styles.btnConfirmarTexto}>
+              {al.duplicado ? `${textoDuplicado(al.duplicado)}. ` : ''}
+              La confirmación en Ágora llega en el siguiente paso
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
 
       {buscarAbierto ? (
         <BuscarPedidoAgoraModal
@@ -938,103 +955,6 @@ function Seccion({ titulo, ayuda, children }: { titulo: string; ayuda?: string |
         {ayuda ? <AyudaDesplegable tipo="info" textos={ayuda} /> : null}
       </View>
       {children}
-    </View>
-  );
-}
-
-function RevisionAlbaran({
-  borrador,
-  fechaProveedor,
-  avisoFecha,
-  avisoTotal,
-  suma,
-  impreso,
-  motivos,
-  editable,
-  guardando,
-  bloqueado,
-  apilar,
-  onFecha,
-  onNumero,
-  onGuardar,
-  children,
-}: {
-  borrador: BorradorRevision;
-  fechaProveedor: string | null;
-  avisoFecha: string | null;
-  avisoTotal: string | null;
-  suma: number | null;
-  impreso: number | null;
-  motivos: string[];
-  editable: boolean;
-  guardando: boolean;
-  bloqueado: boolean;
-  apilar: boolean;
-  onFecha: (iso: string) => void;
-  onNumero: (valor: string) => void;
-  onGuardar: () => void;
-  children: ReactNode;
-}) {
-  const { isPhone } = useBreakpoint();
-  return (
-    <View style={styles.revision}>
-      <View style={[styles.fechas, apilar && styles.fechasCol]}>
-        <View style={styles.fechaCampo}>
-          <Text style={styles.miniLabel}>Fecha del albarán</Text>
-          <InputFecha
-            compact
-            editable={editable && !guardando && !bloqueado}
-            valueIso={borrador.fechaAlbaran}
-            onChangeIso={onFecha}
-            style={estiloCampoFechaCompacto}
-          />
-        </View>
-        <View style={styles.fechaImpresa}>
-          <Text style={styles.miniLabel}>Impresa</Text>
-          <View style={styles.fechaImpresaFila}>
-            <Text style={styles.fechaValor}>{formatFecha(fechaProveedor)}</Text>
-            {avisoFecha ? <AyudaDesplegable tipo="aviso" titulo="Fecha" textos={avisoFecha} /> : null}
-          </View>
-        </View>
-      </View>
-
-      <View style={styles.campoNumero}>
-        <Text style={styles.miniLabel}>Nº proveedor</Text>
-        <TextInput
-          style={[
-            styles.inputNumero,
-            Platform.OS === 'web' ? (inputCursorStyle as TextStyle) : null,
-            (!editable || guardando || bloqueado) && styles.inputOff,
-          ]}
-          value={borrador.numeroProveedor}
-          onChangeText={onNumero}
-          editable={editable && !guardando && !bloqueado}
-          placeholder="Sin número"
-          placeholderTextColor={colors.textMuted}
-          autoCorrect={false}
-          {...inputCursorProps}
-        />
-      </View>
-
-      {children}
-
-      <View style={styles.totalFila}>
-        <Text style={styles.totalText}>Suma {formatMoneda(suma)}</Text>
-        <Text style={styles.totalText}>Impreso {formatMoneda(impreso)}</Text>
-        {avisoTotal ? <AyudaDesplegable tipo="aviso" titulo="Total" textos={avisoTotal} /> : null}
-      </View>
-      {motivos.length > 0 ? <Text style={styles.motivos}>{motivos.join(' · ')}</Text> : null}
-
-      {editable ? (
-        <TouchableOpacity
-          style={[styles.btnPrimario, (guardando || bloqueado) && styles.btnOff, isPhone && styles.btnTactil]}
-          disabled={guardando || bloqueado}
-          onPress={onGuardar}
-        >
-          {guardando ? <ActivityIndicator size="small" color={colors.surface} /> : <MaterialIcons name="save" size={16} color={colors.surface} />}
-          <Text style={styles.btnPrimarioText}>{guardando ? 'Guardando…' : 'Guardar'}</Text>
-        </TouchableOpacity>
-      ) : null}
     </View>
   );
 }
@@ -1081,6 +1001,18 @@ const styles = StyleSheet.create({
   columnaDatos: { borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.bg },
   columnaDatosAncha: { flexGrow: 1.15, flexShrink: 1, flexBasis: 560, minWidth: 420, maxWidth: 820 },
   columnaDatosContent: { padding: SPACING.lg, paddingBottom: SPACING.xl },
+  pie: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  pieText: { fontSize: fontSizes[13], color: colors.textPrimary, fontFamily: fontFamily.medium },
   bloques: { gap: SPACING.md },
   tarjeta: {
     backgroundColor: colors.surface,

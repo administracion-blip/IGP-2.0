@@ -57,7 +57,7 @@ const PEDIDO_LATA = {
 test('1 × Lata 3,2 kg a 6,40 € contra 3 × Lata 1 kg a 2,50 €: formato y aviso', () => {
   const r = revisar({
     pedidoLineas: [PEDIDO_LATA],
-    lineas: [{ productId: '1721', purchaseUnitId: '31', cantidad: 1, precio: 6.4, descripcionLeida: 'TOMATE' }],
+    lineas: [{ productId: '1721', purchaseUnitId: '31', cantidad: 1, precio: 6.4, descripcionLeida: 'TOMATE', revisada: true }],
   });
   assert.equal(r.error, null);
   const l = r.lineas[0];
@@ -92,7 +92,7 @@ test('1 × Lata 3,2 kg a 6,40 € contra 3 × Lata 1 kg a 2,50 €: formato y av
 test('misma unidad: +1 % no avisa; por encima, subida aviso y bajada info', () => {
   const misma = (precio, extra = {}) => revisar({
     pedidoLineas: [PEDIDO_LATA],
-    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 3, precio, descripcionLeida: 'TOMATE' }],
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 3, precio, descripcionLeida: 'TOMATE', revisada: true }],
     ...extra,
   });
   const justo = misma(2.525);
@@ -217,7 +217,7 @@ test('sin enlace, el aviso sale de la última compra', () => {
 test('cantidad corta: decisionFalta por defecto y listo si hay número', () => {
   const r = revisar({
     pedidoLineas: [PEDIDO_LATA],
-    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5 }],
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5, revisada: true }],
   });
   assert.equal(r.lineas[0].diferencia, 'cantidad');
   assert.equal(r.lineas[0].decisionFalta, 'pendiente');
@@ -285,6 +285,7 @@ test('8 UDS a 2,10 € cruzan con 1 Caja 8 a 16,80 €; sin ese formato, bloquea
     unidadLeida: 'UDS',
     cantidad: 8,
     precio: 2.1,
+    revisada: true,
   };
   const r = revisar({ formatos, pedidoLineas: pedido, lineas: [linea] });
   assert.equal(r.error, null);
@@ -315,8 +316,8 @@ test('dos líneas del mismo producto sirven la misma del pedido, sumando', () =>
   const r = revisar({
     pedidoLineas: [{ ...PEDIDO_LATA, orderedQuantity: 7, price: 2.5 }],
     lineas: [
-      { descripcionLeida: 'Tomate triturado 1kg', cantidad: 4, precio: 2.5 },
-      { descripcionLeida: 'Tomate triturado 1kg', cantidad: 3, precio: 2.5 },
+      { descripcionLeida: 'Tomate triturado 1kg', cantidad: 4, precio: 2.5, revisada: true },
+      { descripcionLeida: 'Tomate triturado 1kg', cantidad: 3, precio: 2.5, revisada: true },
     ],
   });
   assert.equal(r.error, null);
@@ -327,6 +328,16 @@ test('dos líneas del mismo producto sirven la misma del pedido, sumando', () =>
   assert.equal(r.lineas[0].purchaseUnitId, '33');
   assert.equal(r.estado, 'listo_confirmar');
   assert.equal(r.faltas.length, 0);
+});
+
+test('una propuesta no cubre el pedido hasta aceptarla', () => {
+  const linea = { productId: '1721', purchaseUnitId: '33', cantidad: 3, precio: 2.5 };
+  const sin = revisar({ pedidoLineas: [PEDIDO_LATA], lineas: [linea] });
+  assert.equal(sin.lineas[0].revisada, false);
+  assert.equal(sin.comparacion.puedeListo, false);
+  assert.notEqual(sin.estado, 'listo_confirmar');
+  const aceptada = revisar({ pedidoLineas: [PEDIDO_LATA], lineas: [{ ...linea, revisada: true }] });
+  assert.equal(aceptada.estado, 'listo_confirmar');
 });
 
 test('el código de proveedor rellena el producto de la equivalencia', () => {

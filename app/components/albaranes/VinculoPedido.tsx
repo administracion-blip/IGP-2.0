@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { AyudaDesplegable } from '../ui/AyudaDesplegable';
@@ -78,6 +78,7 @@ export function VinculoPedido({
   onBuscar,
 }: Props) {
   const { isPhone } = useBreakpoint();
+  const [cambiando, setCambiando] = useState(false);
   const ref = albaran.pedido;
   const candidatos = albaran.candidatos;
   const bloqueado = !puedeVincular || ocupado != null;
@@ -181,8 +182,36 @@ export function VinculoPedido({
     );
   };
 
+  if (!cambiando) {
+    const refTxt = ref
+      ? textoPedido(ref.serie, ref.numero)
+      : albaran.sinPedido
+        ? 'Sin pedido'
+        : 'Sin pedido vinculado';
+    const pv = ref && pedidoVinculado && mismoPedido(pedidoVinculado, ref) ? pedidoVinculado : null;
+    return (
+      <View style={styles.filaCab}>
+        <MaterialIcons name={ref ? 'link' : 'link-off'} size={18} color={colors.accent} />
+        <Text style={styles.pedidoRef}>{refTxt}</Text>
+        {pv?.fecha ? <Text style={styles.muted}>del {formatFecha(pv.fecha)}</Text> : null}
+        {pv?.importe != null ? <Text style={styles.muted}>{formatMoneda(pv.importe)}</Text> : null}
+        <View style={styles.flex1} />
+        {puedeVincular ? (
+          <TouchableOpacity onPress={() => setCambiando(true)} style={[styles.btnSecundario, isPhone && styles.btnTactil]}>
+            <Text style={styles.btnSecundarioText}>Cambiar</Text>
+          </TouchableOpacity>
+        ) : motivoBloqueo ? (
+          <Text style={styles.nota}>{motivoBloqueo}</Text>
+        ) : null}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.wrap}>
+      <TouchableOpacity onPress={() => setCambiando(false)} style={styles.btnTexto}>
+        <Text style={styles.link}>Cerrar</Text>
+      </TouchableOpacity>
       {actual()}
 
       {candidatos.length ? (

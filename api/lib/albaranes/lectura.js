@@ -529,7 +529,10 @@ function itemLinea(pk, indice, l, ahora) {
   }
   if (l.codigoProveedor) item.codigoProveedor = l.codigoProveedor;
   if (l.unidadLeida) item.unidadLeida = l.unidadLeida;
-  if (l.descuentoPctLeido != null) item.descuentoPct = l.descuentoPctLeido;
+  if (l.descuentoPctLeido != null) {
+    item.descuentoPct = l.descuentoPctLeido;
+    item.descuentoPctLeido = l.descuentoPctLeido;
+  }
   if (l.lecturaErronea) item.lecturaErronea = true;
   return item;
 }
