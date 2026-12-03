@@ -18,7 +18,7 @@ import { extraerTextoPdfPorPagina } from '../documentos/pdfTexto.js';
 import { recorrerPaginasPdfPng } from '../documentos/pdfRaster.js';
 import { ocrWithTesseract } from '../documentos/tesseract.js';
 import { leerConfigAlbaranes } from './config.js';
-import { leerCabecera } from './cabecera.js';
+import { completarCabecera, leerCabecera } from './cabecera.js';
 import {
   ESTADOS,
   ESTADOS_LOTE,
@@ -37,6 +37,7 @@ import { bajar, bajarTexto, claveMiniatura, clavePagina, claveTexto, subir } fro
 import { agruparPaginas, datosPagina } from './separacion.js';
 import {
   MAX_TRANSACCION,
+  borrarLineas,
   batchGetAlbaranes,
   batchGetLotes,
   getAlbaran,
@@ -550,16 +551,16 @@ export async function leerAlbaran(albaranId, leyendoDesde) {
     const avisos = [];
     const sinTexto = textos.every((t) => !t.replace(/\s+/g, ''));
     if (sinTexto) avisos.push(aviso('sin_datos'));
-    const cab = leerCabecera(textos);
+    const cabTexto = leerCabecera(textos);
 
     const proveedor = {};
     if (meta.proveedorManual !== true) {
       let r;
       try {
-        r = await resolverProveedor(cab.cifLeido);
+        r = await resolverProveedor(cabTexto.cifLeido);
       } catch (err) {
         console.warn('[albaranes/lectura] No se pudo resolver el proveedor:', err?.message || err);
-        r = { motivo: cab.cifLeido ? 'ninguno' : 'sin_cif' };
+        r = { motivo: cabTexto.cifLeido ? 'ninguno' : 'sin_cif' };
       }
       proveedor.supplierId = r.supplierId ?? null;
       proveedor.proveedorNombre = r.proveedorNombre ?? null;
@@ -568,14 +569,11 @@ export async function leerAlbaran(albaranId, leyendoDesde) {
       else if (r.motivo === 'ninguno') avisos.push(aviso('proveedor_no_encontrado'));
       else if (r.motivo === 'varios') avisos.push(aviso('proveedor_varios'));
     }
-    if (!sinTexto) {
-      if (!cab.numeroProveedor) avisos.push(aviso('numero_no_leido'));
-      if (!cab.fechaProveedor) avisos.push(aviso('fecha_no_leida'));
-    }
 
     let lineas = [];
     let totalesIa = null;
     let iaUsada = false;
+    let cab = cabTexto;
     if (!iaLineasDisponible()) {
       avisos.push(aviso('ia_no_disponible'));
     } else {
@@ -589,9 +587,14 @@ export async function leerAlbaran(albaranId, leyendoDesde) {
         iaUsada = true;
         lineas = ia.lineas.slice(0, MAX_LINEAS);
         totalesIa = ia.totales;
+        cab = completarCabecera(cabTexto, ia.cabecera);
       } else {
         avisos.push(aviso(ia.motivo === 'no_disponible' ? 'ia_no_disponible' : 'ia_fallo'));
       }
+    }
+    if (!sinTexto) {
+      if (!cab.numeroProveedor) avisos.push(aviso('numero_no_leido'));
+      if (!cab.fechaProveedor) avisos.push(aviso('fecha_no_leida'));
     }
 
     const totales = totalesFinales(cab.totalesLeidos, totalesIa);
@@ -737,6 +740,42 @@ export async function reintentarAlbaran(albaranId, meta = null) {
     );
   }
   return estado;
+}
+
+/**
+ * Vuelve a leer un albarán ya revisable. Borra las líneas leídas y los datos
+ * de cabecera leídos. Conserva el proveedor, el pedido (también el elegido a
+ * mano) y «Sin pedido». Las equivalencias viven en otra tabla y no se tocan.
+ * @returns {Promise<'leyendo'>}
+ * @throws 404 si no existe; 409 si el estado no admite la relectura o alguien se adelantó.
+ */
+export async function volverALeer(meta) {
+  if (!meta) throw Object.assign(new Error('Albarán no encontrado'), { status: 404 });
+  if (!['para_revisar', 'con_diferencias', 'sin_pedido', 'listo_confirmar'].includes(meta.estado)) {
+    throw Object.assign(new Error('En este estado no se puede volver a leer'), { status: 409 });
+  }
+  const leyendoDesde = new Date().toISOString();
+  const ok = await transicionAlbaran(meta.albaranId, {
+    desde: meta.estado,
+    actualizadoEn: meta.actualizadoEn,
+    set: { estado: ESTADOS.LEYENDO, leyendoDesde, intentos: 0 },
+    remove: [
+      'cifLeido', 'proveedorNombreLeido',
+      'numeroProveedor', 'numeroProveedorNorm',
+      'fechaProveedor', 'totalesLeidos',
+      'iaUsada', 'avisos', 'numAvisos',
+      'motivoError', 'faseError', 'intentos',
+      'faltas', 'revisadoPor',
+      'duplicado', 'duplicadoComprobadoEn',
+      'lineasPrecargadas', 'vinculoCalculadoEn',
+    ],
+    claves: { remove: ['gsi_doc_proveedor'] },
+  });
+  if (!ok) throw Object.assign(new Error('El albarán ha cambiado: recárgalo'), { status: 409 });
+  await borrarLineas(meta.albaranId);
+  await recalcularContadoresLote(meta.loteId).catch(() => {});
+  lanzarLectura(meta.albaranId, leyendoDesde);
+  return ESTADOS.LEYENDO;
 }
 
 /** Lote que se quedó en `subido`/`separando` sin nadie que lo termine (reinicio a mitad). */

@@ -48,6 +48,7 @@ import {
   faltasVisibles,
   guardarEquivalencia,
   guardarRevision,
+  volverALeerAlbaran,
   guardarVinculo,
   lineaNueva,
   mismoPedido,
@@ -281,6 +282,24 @@ export default function AlbaranProveedorScreen() {
   const volver = () => {
     if (router.canGoBack()) router.back();
     else router.replace(RUTA_BANDEJA as never);
+  };
+
+  const releer = async () => {
+    const actual = datos?.albaran;
+    if (!actual || !puedeSubir || !ESTADOS_REVISION.includes(actual.estado)) return;
+    const ok = await confirmar(
+      'Volver a leer',
+      'Se descartan las líneas leídas y se vuelve a leer el albarán. Se conservan las equivalencias y el pedido elegido a mano.',
+      { confirmarLabel: 'Volver a leer', variant: 'danger' },
+    );
+    if (!ok) return;
+    try {
+      await volverALeerAlbaran(actual.albaranId, actual.actualizadoEn);
+      sucioRef.current = false;
+      await cargar(true);
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo volver a leer') });
+    }
   };
 
   // ── Vínculo ──
@@ -591,6 +610,16 @@ export default function AlbaranProveedorScreen() {
       {al ? (
         <View style={styles.headerDerecha}>
           <EstadoAlbaranBadge estado={al.estado} />
+          {puedeSubir && ESTADOS_REVISION.includes(al.estado) ? (
+            <TouchableOpacity
+              style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+              onPress={() => void releer()}
+              accessibilityLabel="Volver a leer"
+            >
+              <MaterialIcons name="document-scanner" size={16} color={colors.accent} />
+              {isPhone ? null : <Text style={styles.btnSecundarioText}>Volver a leer</Text>}
+            </TouchableOpacity>
+          ) : null}
           <AyudaDesplegable tipo="aviso" titulo="Avisos" textos={textosAvisos(al.avisos)} size={18} />
           <TouchableOpacity
             style={[styles.btnSecundario, isPhone && styles.btnTactil]}

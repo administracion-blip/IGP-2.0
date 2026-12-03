@@ -103,6 +103,8 @@ test('IA disponible: manda como mucho 4 imágenes JPEG con el modelo de lectura'
   assert.match(peticiones[0].system, /precio bruto/i);
   assert.match(peticiones[0].system, /descuento/i);
   assert.match(peticiones[0].system, /CANTIDAD/);
+  assert.match(peticiones[0].system, /Cad:/);
+  assert.match(peticiones[0].system, /cabecera/);
 });
 
 const NEGRINI = [
@@ -116,6 +118,19 @@ const NEGRINI = [
   ['1001790', 'Crema carbonara 1kg x6', 2, 'UDS', 18.65, 15, 15.853, 31.7, 10],
   ['1000962', 'Crema pistacho 500g x8', 2, 'UDS', 7.15, 15, 6.078, 12.15, 10],
 ];
+
+test('validador: cabecera de número y fecha; si falta, null', () => {
+  const con = validarRespuestaLineas(JSON.stringify({
+    cabecera: { numero: ' ALV25247933 ', fecha: '2026-12-01' },
+    lineas: [{ descripcion: 'Burratina', cantidad: 8, precioBruto: 2.1 }],
+  }));
+  assert.equal(con.ok, true);
+  assert.deepEqual(con.cabecera, { numero: 'ALV25247933', fecha: '2026-12-01' });
+  const sin = validarRespuestaLineas(JSON.stringify({
+    lineas: [{ descripcion: 'Burratina', cantidad: 8 }],
+  }));
+  assert.equal(sin.cabecera, null);
+});
 
 test('Negrini: bruto, 15 % y neto; cantidad × neto cuadra a ±0,02', () => {
   const lineas = NEGRINI.map(([codigo, descripcion, cantidad, unidad, precioBruto, descuentoPct, precioNeto, importe, ivaPct]) => ({

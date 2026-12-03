@@ -22,8 +22,10 @@ const SISTEMA = [
   'La cantidad es la de la columna CANTIDAD, con su unidad (UDS, KG u otra). No uses las cajas enteras ni las unidades sueltas como cantidad.',
   'El precio bruto es el de tarifa, antes del descuento. El precio neto es el que queda después del descuento. No los mezcles. Si hay un porcentaje de descuento, ponlo; no lo dejes a cero.',
   'No inventes líneas ni valores. Si un valor no se lee, pon null. Los números con punto decimal, sin símbolo de moneda. El código, tal cual, con sus ceros.',
+  'De la cabecera extrae el número del albarán y la fecha del documento, la de emisión o la que figura en la cabecera, en formato aaaa-mm-dd. Si el número está bajo un título de columna «NÚMERO», «Nº» o «Num.», es ese valor.',
+  'Ignora «Cad», «Cad:», «Lote» y cualquier fecha de caducidad o de consumo preferente: no son la fecha del albarán.',
   'Extrae también los totales impresos: base imponible, IVA y total. Si no aparecen, null.',
-  'Responde solo JSON: {"lineas":[{"codigo":"","descripcion":"","cantidad":null,"unidad":"","precioBruto":null,"descuentoPct":null,"precioNeto":null,"importe":null,"ivaPct":null}],"totales":{"base":null,"iva":null,"total":null}}',
+  'Responde solo JSON: {"cabecera":{"numero":"","fecha":""},"lineas":[{"codigo":"","descripcion":"","cantidad":null,"unidad":"","precioBruto":null,"descuentoPct":null,"precioNeto":null,"importe":null,"ivaPct":null}],"totales":{"base":null,"iva":null,"total":null}}',
 ].join(' ');
 
 /** Por encima de esto, cantidad × neto no cuadra con el importe. */
@@ -94,7 +96,7 @@ export function lecturaNoCuadra(cantidad, neto, importe) {
  * }}
  */
 export function validarRespuestaLineas(texto) {
-  const fallo = (error) => ({ ok: false, lineas: [], totales: null, error });
+  const fallo = (error) => ({ ok: false, lineas: [], totales: null, cabecera: null, error });
   let datos;
   try {
     datos = JSON.parse(String(texto ?? ''));
@@ -141,7 +143,14 @@ export function validarRespuestaLineas(texto) {
     };
     if (t.base != null || t.iva != null || t.total != null) totales = t;
   }
-  return { ok: true, lineas, totales, error: null };
+  const cab = datos.cabecera;
+  let cabecera = null;
+  if (cab && typeof cab === 'object' && !Array.isArray(cab)) {
+    const numero = typeof cab.numero === 'string' ? cab.numero.trim().slice(0, 80) : '';
+    const fecha = typeof cab.fecha === 'string' ? cab.fecha.trim().slice(0, 20) : '';
+    if (numero || fecha) cabecera = { numero: numero || null, fecha: fecha || null };
+  }
+  return { ok: true, lineas, totales, cabecera, error: null };
 }
 
 /** PNG → data URL JPEG de 1600 px como máximo por lado. */
@@ -186,7 +195,7 @@ export async function leerLineasConIa(imagenes, { textoApoyo = '' } = {}) {
       console.warn('[albaranes/lineasIa] Respuesta no válida:', r.error);
       return { ok: false, motivo: 'fallo', recortadas };
     }
-    return { ok: true, lineas: r.lineas, totales: r.totales, modelo: salida?.model || modelo, recortadas };
+    return { ok: true, lineas: r.lineas, totales: r.totales, cabecera: r.cabecera, modelo: salida?.model || modelo, recortadas };
   } catch (err) {
     console.warn('[albaranes/lineasIa] Falló la lectura con IA:', err?.message || err);
     return { ok: false, motivo: 'fallo', recortadas };

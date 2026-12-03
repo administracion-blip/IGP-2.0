@@ -919,6 +919,18 @@ export async function guardarRevision(albaranId: string, cuerpo: CuerpoRevision)
   return respuestaAlbaran(res, 'No se pudo guardar la revisión');
 }
 
+/** `POST /releer`. Descarta las líneas leídas y vuelve a pasar el albarán por la lectura. */
+export async function volverALeerAlbaran(albaranId: string, version: string): Promise<void> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/releer`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as { error?: string }).error || 'No se pudo volver a leer');
+  }
+}
+
 export type CuerpoIncidencia = {
   version: string;
   tipoIncidencia: TipoIncidencia;

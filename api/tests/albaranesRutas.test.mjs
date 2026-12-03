@@ -560,6 +560,40 @@ test('reintentar: 202 desde error_lectura; 409 si está para revisar', async () 
   assert.equal((await api('POST', '/api/albaranes-proveedor/albaranes/a2/reintentar', {})).status, 409);
 });
 
+test('releer: borra las líneas, conserva el pedido manual y 409 si la versión no coincide', async () => {
+  montar();
+  sembrarLote({
+    albaranes: [{
+      albaranId: 'a1',
+      paginas: [pag(1)],
+      mas: {
+        numeroProveedor: 'VIEJO',
+        pedido: { serie: 'PPDI', numero: 895, manual: true },
+        sinPedido: false,
+        revisadoPor: '000001',
+      },
+    }],
+  });
+  db.sembrar(tables.albaranesProveedor, {
+    PK: 'ALB#a1', SK: 'LINEA#000', indice: 0, cantidad: 1, precio: 1.785, descripcionLeida: 'Burratina',
+  });
+  const vieja = await api('POST', '/api/albaranes-proveedor/albaranes/a1/releer', { version: 'otra' });
+  assert.equal(vieja.status, 409);
+  assert.ok(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#000' }));
+
+  const r = await api('POST', '/api/albaranes-proveedor/albaranes/a1/releer', { version: '2026-11-29T10:00:00.000Z' });
+  assert.equal(r.status, 202);
+  assert.equal(r.body.estado, 'leyendo');
+  const meta = db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'META' });
+  assert.equal(meta.estado, 'leyendo');
+  assert.equal(meta.numeroProveedor, undefined);
+  assert.equal(meta.revisadoPor, undefined);
+  assert.equal(meta.sinPedido, false);
+  assert.deepEqual(meta.pedido, { serie: 'PPDI', numero: 895, manual: true });
+  assert.equal(db.obtener(tables.albaranesProveedor, { PK: 'ALB#a1', SK: 'LINEA#000' }), null);
+  assert.equal((await api('POST', '/api/albaranes-proveedor/albaranes/a1/releer', {})).status, 409);
+});
+
 test('reintentar: devuelve el estado real (pendiente_separacion si falló al separar) y el manual no tiene tope', async () => {
   montar();
   sembrarLote({

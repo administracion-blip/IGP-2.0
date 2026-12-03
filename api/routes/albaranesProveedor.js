@@ -102,6 +102,7 @@ import {
   lanzarLote,
   reintentarAlbaran,
   reintentarAtascados,
+  volverALeer,
 } from '../lib/albaranes/lectura.js';
 import { empresaPorCif, proveedoresAgora, resolverProveedor } from '../lib/albaranes/proveedor.js';
 import { guardarEquivalencia } from '../lib/albaranes/equivalencias.js';
@@ -813,6 +814,21 @@ router.post(`${BASE}/albaranes/:albaranId/reintentar`, requirePermission('albara
   } catch (err) {
     if (esConflicto(err)) return res.status(409).json({ error: 'El albarán ha cambiado: recárgalo' });
     return responderError(res, err, { mensaje: 'Error reintentando la lectura' });
+  }
+});
+
+router.post(`${BASE}/albaranes/:albaranId/releer`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    if (typeof req.body?.version === 'string' && req.body.version !== meta.actualizadoEn) {
+      return res.status(409).json({ error: 'El albarán ha cambiado: recárgalo' });
+    }
+    const estado = await volverALeer(meta);
+    return res.status(202).json({ ok: true, albaranId: meta.albaranId, estado });
+  } catch (err) {
+    if (esConflicto(err)) return res.status(409).json({ error: 'El albarán ha cambiado: recárgalo' });
+    return responderError(res, err, { mensaje: 'Error volviendo a leer el albarán' });
   }
 });
 

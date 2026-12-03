@@ -6,6 +6,7 @@
 import test from 'node:test';
 import { strict as assert } from 'node:assert';
 import {
+  completarCabecera,
   extraerFechaAlbaran,
   extraerNumeroAlbaran,
   leerCabecera,
@@ -51,6 +52,29 @@ test('fecha: prefiere «fecha albarán» a vencimiento o pedido', () => {
   assert.equal(extraerFechaAlbaran('Entregado el 5-3-26'), '2026-03-05');
   assert.equal(extraerFechaAlbaran('31/02/2026'), '');
   assert.equal(extraerFechaAlbaran('sin fecha'), '');
+  assert.equal(extraerFechaAlbaran('Cad:12/12/26'), '');
+  assert.equal(extraerFechaAlbaran('Cad:12/12/26\n01/12/26'), '2026-12-01');
+});
+
+test('nº bajo el título de columna NÚMERO, Nº o Num.', () => {
+  assert.equal(extraerNumeroAlbaran('NÚMERO\nALV25247933'), 'ALV25247933');
+  assert.equal(extraerNumeroAlbaran('Nº\nALV25247933'), 'ALV25247933');
+  assert.equal(extraerNumeroAlbaran('Num.\nALV25247933'), 'ALV25247933');
+  assert.equal(extraerNumeroAlbaran('Número\n\nALV25247933'), 'ALV25247933');
+});
+
+test('la IA respalda número y fecha solo cuando el texto no los dio', () => {
+  const vacia = leerCabecera(['DISTRIBUCIONES SUR\nCad:12/12/26']);
+  assert.equal(vacia.numeroProveedor, null);
+  assert.equal(vacia.fechaProveedor, null);
+  const conRespaldo = completarCabecera(vacia, { numero: 'ALV25247933', fecha: '2026-12-01' });
+  assert.equal(conRespaldo.numeroProveedor, 'ALV25247933');
+  assert.equal(conRespaldo.fechaProveedor, '2026-12-01');
+
+  const ya = leerCabecera(['Albarán nº 4410\nFecha albarán: 12/11/2026']);
+  const noPisa = completarCabecera(ya, { numero: 'ALV25247933', fecha: '01/12/26' });
+  assert.equal(noPisa.numeroProveedor, '4410');
+  assert.equal(noPisa.fechaProveedor, '2026-11-12');
 });
 
 test('leerCabecera junta las páginas y deja null lo que no lee', () => {
