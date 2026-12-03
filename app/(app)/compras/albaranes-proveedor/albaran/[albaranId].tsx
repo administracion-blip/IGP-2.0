@@ -422,7 +422,7 @@ export default function AlbaranProveedorScreen() {
   };
 
   const cambiarProducto = (clave: string, sel: SeleccionProducto) => {
-    cambiarLinea(clave, sel);
+    cambiarLinea(clave, { ...sel, motivoPropuesta: null });
   };
 
   const quitarLinea = async (clave: string) => {

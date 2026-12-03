@@ -256,6 +256,8 @@ export type LineaRevision = LineaLeida & {
   pedirEquivalencia: boolean;
   /** Línea cargada del pedido que el usuario ya ha confirmado. */
   revisada: boolean;
+  /** Por qué se propuso el producto del pedido. No es una confirmación. */
+  motivoPropuesta: string | null;
   comparacion: ComparacionLinea | null;
 };
 
@@ -671,6 +673,8 @@ function normalizarLinea(l: Partial<LineaRevision>): LineaRevision {
     decisionFalta,
     equivalenciaAplicada: l.equivalenciaAplicada === true,
     pedirEquivalencia: l.pedirEquivalencia === true,
+    motivoPropuesta: textoONull(l.motivoPropuesta),
+    revisada: l.revisada === true,
     comparacion: normalizarComparacionLinea(l.comparacion),
   };
 }
@@ -1138,6 +1142,8 @@ export type BorradorLinea = {
   bloqueada: boolean;
   equivalenciaAplicada: boolean;
   pedirEquivalencia: boolean;
+  /** Por qué se propuso el producto del pedido. No es una confirmación. */
+  motivoPropuesta: string | null;
   comparacion: ComparacionLinea | null;
   cantidadBase: number | null;
   precioBase: number | null;
@@ -1215,6 +1221,7 @@ export function lineaNueva(): BorradorLinea {
     bloqueada: false,
     equivalenciaAplicada: false,
     pedirEquivalencia: false,
+    motivoPropuesta: null,
     comparacion: null,
     cantidadBase: null,
     precioBase: null,
@@ -1249,6 +1256,7 @@ function lineaABorrador(l: LineaRevision, i: number): BorradorLinea {
     bloqueada: l.bloqueada,
     equivalenciaAplicada: l.equivalenciaAplicada,
     pedirEquivalencia: l.pedirEquivalencia,
+    motivoPropuesta: l.motivoPropuesta,
     comparacion: l.comparacion,
     cantidadBase: l.cantidadBase,
     precioBase: l.precioBase,

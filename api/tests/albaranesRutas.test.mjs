@@ -1093,7 +1093,7 @@ test('flujo completo: PDF con 2 albaranes → 2 albaranes para revisar con cabec
     ratioBase: null, cantidadBase: null, precioBase: null, descuentoPct: 0,
     pedidoCantidadBase: null, pedidoPrecioBase: null, pedidoUnidadNombre: null,
     diferencia: 'no_pedido', bloqueada: true, manual: false, decisionFalta: null,
-    equivalenciaAplicada: false, pedirEquivalencia: false,
+    equivalenciaAplicada: false, pedirEquivalencia: false, motivoPropuesta: null,
     comparacion: { deltaCantidadBase: null, deltaPrecioPct: null, texto: 'Falta el producto' },
   }]);
   assert.ok(detalle.body.comparacion);

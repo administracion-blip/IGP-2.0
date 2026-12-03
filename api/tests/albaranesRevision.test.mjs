@@ -341,3 +341,87 @@ test('el código de proveedor rellena el producto de la equivalencia', () => {
   assert.equal(r.lineas[0].pedidoLineIndex, 0);
   assert.equal(r.lineas[0].diferencia, 'ninguna');
 });
+
+const PPDI_895 = [
+  { lineIndex: 0, productId: '2608', productName: 'queso burrata', purchaseUnitId: '179', purchaseUnitName: 'env. 120gr', orderedQuantity: 7, deliveredQuantity: 0, price: 2.1 },
+  { lineIndex: 1, productId: '6610', productName: 'masa pinsa', purchaseUnitId: '53', purchaseUnitName: 'env. 230gr', orderedQuantity: 21, deliveredQuantity: 0, price: 2.2 },
+  { lineIndex: 2, productId: '6725', productName: 'mozzarella FIOR DI LATTE', purchaseUnitId: '33', purchaseUnitName: 'env. 2kg', orderedQuantity: 2, deliveredQuantity: 0, price: 8.55 },
+  { lineIndex: 3, productId: '6733', productName: 'manga crema gorgonzola', purchaseUnitId: '32', purchaseUnitName: 'env. 500gr', orderedQuantity: 1, deliveredQuantity: 0, price: 11.55 },
+  { lineIndex: 4, productId: '6734', productName: 'manga crema tiramisu', purchaseUnitId: '119', purchaseUnitName: 'env. 1kg', orderedQuantity: 7, deliveredQuantity: 0, price: 12.99 },
+  { lineIndex: 5, productId: '7037', productName: 'manga crema carbonara', purchaseUnitId: '119', purchaseUnitName: 'env. 1kg', orderedQuantity: 8, deliveredQuantity: 0, price: 18.65 },
+  { lineIndex: 6, productId: '7084', productName: 'manga crema pistacho', purchaseUnitId: '32', purchaseUnitName: 'env. 500gr', orderedQuantity: 2, deliveredQuantity: 0, price: 7.15 },
+];
+
+function lineaNegrini(codigo, descripcion, cantidad, unidad, precio) {
+  return { codigoProveedor: codigo, descripcionLeida: descripcion, unidadLeida: unidad, cantidad, precio };
+}
+
+test('Negrini cruza las 9 líneas con los nombres reales de PPDI-895', () => {
+  const formatos = new Map(PPDI_895.map((p) => [p.productId, { nombre: p.productName, formatos: [] }]));
+  const r = revisar({
+    formatos,
+    pedidoLineas: PPDI_895,
+    lineas: [
+      lineaNegrini('1001340', 'Burratina 125g x8', 8, 'UDS', 2.1),
+      lineaNegrini('1002692', 'Pinsa romana 230g x18', 36, 'UDS', 2.2),
+      lineaNegrini('0202016', 'Mozzarella julienne 2kg x4', 4, 'KG', 8.55),
+      lineaNegrini('1000929', 'Crema gorgonzola 500g x8', 1, 'UDS', 11.55),
+      lineaNegrini('1000925', 'Crema tiramisú 1kg x4', 4, 'UDS', 12.99),
+      lineaNegrini('1000925', 'Crema tiramisú 1kg x4', 3, 'UDS', 12.99),
+      lineaNegrini('1001790', 'Crema carbonara 1kg x6', 6, 'UDS', 18.65),
+      lineaNegrini('1001790', 'Crema carbonara 1kg x6', 2, 'UDS', 18.65),
+      lineaNegrini('1000962', 'Crema pistacho 500g x8', 2, 'UDS', 7.15),
+    ],
+  });
+  assert.equal(r.error, null);
+  const esperadas = [
+    ['2608', 0, '179'],
+    ['6610', 1, '53'],
+    ['6725', 2, '33'],
+    ['6733', 3, '32'],
+    ['6734', 4, '119'],
+    ['6734', 4, '119'],
+    ['7037', 5, '119'],
+    ['7037', 5, '119'],
+    ['7084', 6, '32'],
+  ];
+  esperadas.forEach(([productId, indice, unidad], i) => {
+    assert.equal(r.lineas[i].productId, productId, `línea ${i}`);
+    assert.equal(r.lineas[i].pedidoLineIndex, indice, `línea ${i}`);
+    assert.equal(r.lineas[i].purchaseUnitId, unidad, `línea ${i}`);
+    assert.equal(r.lineas[i].bloqueada, false, `línea ${i}`);
+    assert.equal(r.lineas[i].equivalenciaAplicada, false, `línea ${i}`);
+    assert.equal(r.lineas[i].revisada, false, `línea ${i}`);
+    assert.match(r.lineas[i].motivoPropuesta, /precio igual/);
+  });
+  assert.equal(r.lineas[0].motivoPropuesta, 'precio igual');
+  assert.match(r.lineas[1].motivoPropuesta, /nombre 50 %/);
+  assert.match(r.lineas[3].motivoPropuesta, /nombre 100 %/);
+  assert.match(r.lineas[4].motivoPropuesta, /cantidad igual/);
+  assert.match(r.lineas[6].motivoPropuesta, /cantidad igual/);
+  assert.equal(r.lineas[4].diferencia, 'ninguna');
+  assert.equal(r.lineas[6].diferencia, 'ninguna');
+});
+
+test('sin parecido, la línea se queda en blanco; si solo queda una pareja, se propone', () => {
+  const formatos = new Map([['2608', { nombre: 'queso burrata', formatos: [] }]]);
+  const pedido = [PPDI_895[0], { ...PPDI_895[1] }];
+  const suelta = revisar({
+    formatos,
+    pedidoLineas: pedido,
+    lineas: [{ descripcionLeida: 'Tornillo zincado', unidadLeida: 'UDS', cantidad: 4, precio: 0.4 }],
+  });
+  assert.equal(suelta.lineas[0].productId, null);
+  assert.equal(suelta.lineas[0].pedidoLineIndex, null);
+  assert.equal(suelta.lineas[0].comparacion.texto, 'Falta el producto');
+
+  const unica = revisar({
+    formatos,
+    pedidoLineas: [PPDI_895[0]],
+    lineas: [{ descripcionLeida: 'Tornillo zincado', unidadLeida: 'UDS', cantidad: 4, precio: 0.4 }],
+  });
+  assert.equal(unica.lineas[0].productId, '2608');
+  assert.equal(unica.lineas[0].pedidoLineIndex, 0);
+  assert.match(unica.lineas[0].motivoPropuesta, /única pendiente/);
+  assert.equal(unica.lineas[0].equivalenciaAplicada, false);
+});

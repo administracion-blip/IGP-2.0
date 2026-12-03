@@ -118,6 +118,25 @@ function nombreProducto(producto) {
   return texto(producto?.nombre ?? producto?.Name ?? producto?.productName);
 }
 
+function formatosDeclarados(producto) {
+  const lista = producto?.formatos || producto?.Formatos;
+  return Array.isArray(lista) ? lista : [];
+}
+
+/**
+ * Formato con ratio. Si el maestro no trae ningún formato, la unidad del
+ * pedido vale como base (ratio 1): no es una conversión inventada. Si el
+ * maestro trae el formato pero sin ratio, sigue siendo inexistente.
+ */
+function formatoEfectivo(producto, purchaseUnitId, nombreRespaldo) {
+  const hallado = formatoConRatio(producto, purchaseUnitId);
+  if (hallado) return hallado;
+  if (!producto || formatosDeclarados(producto).length > 0) return null;
+  const id = texto(purchaseUnitId);
+  if (!id) return null;
+  return { id, nombre: texto(nombreRespaldo) || id, ratio: 1 };
+}
+
 /** Formato con ratio > 0 de esa unidad, o `null`. */
 export function formatoConRatio(producto, purchaseUnitId) {
   const id = texto(purchaseUnitId);
@@ -364,7 +383,7 @@ export function calcularRevision(input) {
   const sumaPorIndice = new Map();
   for (const l of lineas) {
     if (!l.pedido) continue;
-    const formato = formatoConRatio(productoDe(input.formatos, l.productId), l.purchaseUnitId);
+    const formato = formatoEfectivo(productoDe(input.formatos, l.productId), l.purchaseUnitId, l.pedido?.purchaseUnitName);
     if (!formato) continue;
     const base = red(l.cantidad * formato.ratio, 6);
     sumaPorIndice.set(l.pedido.lineIndex, red((sumaPorIndice.get(l.pedido.lineIndex) || 0) + base, 6));
@@ -372,10 +391,10 @@ export function calcularRevision(input) {
   let algunaBloqueada = false;
   for (const l of lineas) {
     const producto = productoDe(input.formatos, l.productId);
-    const formato = formatoConRatio(producto, l.purchaseUnitId);
+    const formato = formatoEfectivo(producto, l.purchaseUnitId, l.pedido?.purchaseUnitName);
     const ratioOk = Boolean(formato);
     const formatoInexistente = (Boolean(l.productId) || Boolean(l.purchaseUnitId)) && !ratioOk;
-    const pedidoFmt = l.pedido ? formatoConRatio(producto, l.pedido.purchaseUnitId) : null;
+    const pedidoFmt = l.pedido ? formatoEfectivo(producto, l.pedido.purchaseUnitId, l.pedido.purchaseUnitName) : null;
     const pedidoSinRatio = Boolean(l.pedido) && !pedidoFmt;
     const ratio = formato?.ratio ?? null;
     const cantidadBase = ratio ? red(l.cantidad * ratio, 6) : null;
@@ -427,6 +446,7 @@ export function calcularRevision(input) {
       codigoProveedor: nulo(l.codigoProveedor),
       unidadLeida: nulo(l.unidadLeida),
       lecturaErronea: l.lecturaErronea === true,
+      motivoPropuesta: nulo(l.motivoPropuesta),
       cantidad: l.cantidad,
       precio: l.precio,
       productId: nulo(l.productId),

@@ -202,6 +202,7 @@ export function LineasRevision({
             </View>
 
             <View style={styles.selectores}>
+              {l.motivoPropuesta ? <Text style={styles.motivo}>{l.motivoPropuesta}</Text> : null}
               <SelectorProductoFormato
                 productId={l.productId}
                 productName={l.productName}
@@ -341,6 +342,7 @@ const styles = StyleSheet.create({
   cabTexto: { flex: 1, minWidth: 0, gap: 2 },
   cabFila: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
   desc: { fontFamily: fontFamily.medium, fontSize: fontSizes[13], color: colors.textStrong },
+  motivo: { fontSize: fontSizes[12], color: colors.textMuted },
   chipBloqueo: {
     flexDirection: 'row',
     alignItems: 'center',
