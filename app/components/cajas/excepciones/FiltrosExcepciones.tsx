@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import type { Ref } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, TextInput, Pressable, StyleSheet, Platform, Modal } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,13 +8,24 @@ import { Tarjeta } from '../../ui/Tarjeta';
 import { Boton } from '../../ui/Boton';
 import { KpisExcepciones } from './KpisExcepciones';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
-import { colors, fontSizes, radius, SPACING, MIN_TOUCH } from '../../../constants/theme';
+import { colors, fontSizes, radius, shadow, SPACING, MIN_TOUCH } from '../../../constants/theme';
 import { formatBusinessDayLabel } from './modelo';
 
-export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }) {
+export function FiltrosExcepciones({
+  model,
+  hojaAbierta,
+  onHoja,
+  refDesde,
+}: {
+  model: ControlExcepcionesModel;
+  hojaAbierta: boolean;
+  onHoja: (abierta: boolean) => void;
+  refDesde: Ref<View>;
+}) {
   const { isPhone } = useBreakpoint();
   const insets = useSafeAreaInsets();
-  const [hoja, setHoja] = useState(false);
+  const hoja = hojaAbierta;
+  const setHoja = onHoja;
   const {
     localesOpen, usuariosOpen, fechaDesdeInput, setFechaDesdeInput, fechaHastaInput, setFechaHastaInput,
     loading, filtroLocales, setFiltroLocales, agoraCodeToNombre, localesOrdenados, toggleLocal,
@@ -38,7 +49,7 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
 
   const campos = (
       <View style={styles.filtros}>
-        <View style={styles.campoFecha}>
+        <View style={styles.campoFecha} ref={refDesde}>
           <Text style={styles.etiqueta}>Desde</Text>
           <InputFecha
             valueIso={fechaDesdeInput}
@@ -282,7 +293,7 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
           />
         </View>
         <Modal visible={hoja} animationType="slide" onRequestClose={() => setHoja(false)}>
-          <View style={[styles.hoja, { paddingTop: insets.top + SPACING.sm }]}>
+          <View style={[styles.hoja, { paddingTop: insets.top + SPACING.sm }]} accessibilityViewIsModal>
             <View style={styles.hojaCabecera}>
               <Text style={styles.hojaTitulo}>Filtros</Text>
               <Pressable onPress={() => setHoja(false)} accessibilityLabel="Cerrar filtros" style={styles.hojaCerrar}>
@@ -379,7 +390,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     minWidth: 240,
     zIndex: 1010,
-    ...(Platform.OS === 'web' ? { boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)' } as object : { elevation: 12 }),
+    ...shadow.card,
   },
   listaUsuario: { minWidth: 280 },
   listaScroll: { maxHeight: 240 },

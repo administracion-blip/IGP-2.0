@@ -27,8 +27,13 @@ import {
 } from '../components/cajas/excepciones/modelo';
 
 export function useControlExcepciones() {
-  const { hasPermiso } = useAuth();
+  const { hasPermiso, user, permisosStatus } = useAuth();
+  const puedeVer = hasPermiso('excepciones.ver');
   const puedeExportar = hasPermiso('excepciones.exportar');
+  const permisoPendiente = !!user
+    && user.Rol !== 'Administrador'
+    && permisosStatus !== 'loaded'
+    && permisosStatus !== 'error';
 
   const [rows, setRows] = useState<ExceptionRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -191,10 +196,13 @@ export function useControlExcepciones() {
       setFromCache(Boolean(data.fromCache));
       setCurrentPage(1);
     } catch (e) {
-      const msg =
-        e instanceof Error && /abort/i.test(e.message)
-          ? 'La consulta tardó demasiado. Reduce el rango de fechas o el número de locales seleccionados.'
-          : e instanceof Error ? e.message : 'Error de conexión';
+      const tecnico = e instanceof Error ? e.message : 'Error de conexión';
+      console.error('[control-excepciones]', tecnico);
+      const msg = /abort/i.test(tecnico)
+        ? 'La consulta tardó demasiado. Reduce el rango de fechas o el número de locales.'
+        : tecnico === 'No tienes acceso a este local' || tecnico.startsWith('Rango máximo permitido')
+          ? tecnico
+          : 'No se han podido cargar las excepciones. Inténtalo de nuevo.';
       setError(msg);
       setRows([]);
     } finally {
@@ -204,10 +212,10 @@ export function useControlExcepciones() {
 
   const didAutoConsult = useRef(false);
   useEffect(() => {
-    if (didAutoConsult.current) return;
+    if (!puedeVer || didAutoConsult.current) return;
     didAutoConsult.current = true;
     consultar({ desde: fechaDesdeInput, hasta: fechaHastaInput, locales: [] });
-  }, [consultar, fechaDesdeInput, fechaHastaInput]);
+  }, [puedeVer, consultar, fechaDesdeInput, fechaHastaInput]);
 
   const getValorCelda = useCallback((r: ExceptionRow, col: string): string => {
     switch (col) {
@@ -732,6 +740,8 @@ export function useControlExcepciones() {
   };
 
   return {
+    puedeVer,
+    permisoPendiente,
     puedeExportar,
     rows,
     loading,

@@ -1,5 +1,6 @@
 import { View, Text, TouchableOpacity } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { colors } from '../../../constants/theme';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
 import { Etiqueta } from '../../ui/Etiqueta';
 import { styles } from './estilos';
@@ -33,6 +34,8 @@ export function CabeceraTablaDetalle({ model }: { model: ControlExcepcionesModel
                       ]}
                       onPress={() => onSort(col)}
                       activeOpacity={0.6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Ordenar por ${COL_LABELS[col] ?? col}`}
                     >
                       <Text
                         style={[styles.cellHeaderText, active && styles.cellHeaderTextActive]}
@@ -44,7 +47,7 @@ export function CabeceraTablaDetalle({ model }: { model: ControlExcepcionesModel
                         <MaterialIcons
                           name={sortBy?.dir === 'asc' ? 'arrow-upward' : 'arrow-downward'}
                           size={12}
-                          color="#0ea5e9"
+                          color={colors.accent}
                         />
                       )}
                     </TouchableOpacity>

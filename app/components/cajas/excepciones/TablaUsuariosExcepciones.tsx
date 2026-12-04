@@ -76,6 +76,9 @@ export function FilasTablaUsuarios({ model }: { model: ControlExcepcionesModel }
                             style={styles.groupRow}
                             onPress={() => toggleGrupo(g.userKey)}
                             activeOpacity={0.6}
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded: isOpen }}
+                            accessibilityLabel={g.userName}
                           >
                             <View style={[styles.cell, { width: GROUP_COL_WIDTH.Usuario, flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
                               <View style={styles.expandBtn}>

@@ -1,5 +1,6 @@
 import { View, Text, ScrollView, TouchableOpacity, Pressable, Modal, ActivityIndicator } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { colors } from '../../../constants/theme';
 import { styles } from './estilos';
 import { formatBusinessDayLabel } from './modelo';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
@@ -21,11 +22,13 @@ export function DescargaMasivaExcepciones({ model }: { model: ControlExcepciones
                 style={styles.massCheckRow}
                 onPress={toggleMassAll}
                 disabled={massDownloading}
+                accessibilityRole="checkbox"
+                accessibilityLabel="Seleccionar todos"
               >
                 <MaterialIcons
                   name={massSelectedLocals.size === locales.filter((l) => String(l.agoraCode ?? l.AgoraCode ?? '').trim()).length ? 'check-box' : 'check-box-outline-blank'}
                   size={20}
-                  color={massSelectedLocals.size > 0 ? '#0ea5e9' : '#94a3b8'}
+                  color={massSelectedLocals.size > 0 ? colors.accent : colors.textMuted}
                 />
                 <Text style={styles.massSelectAllText}>Seleccionar todos</Text>
               </TouchableOpacity>
@@ -46,11 +49,14 @@ export function DescargaMasivaExcepciones({ model }: { model: ControlExcepciones
                     style={styles.massCheckRow}
                     onPress={() => toggleMassLocal(code)}
                     disabled={massDownloading}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked, disabled: massDownloading }}
+                    accessibilityLabel={nombre}
                   >
                     <MaterialIcons
                       name={checked ? 'check-box' : 'check-box-outline-blank'}
                       size={20}
-                      color={checked ? '#0ea5e9' : '#cbd5e1'}
+                      color={checked ? colors.accent : colors.borderStrong}
                     />
                     <Text style={[styles.massLocalName, checked && styles.massLocalNameSelected]}>
                       {nombre}
@@ -75,6 +81,8 @@ export function DescargaMasivaExcepciones({ model }: { model: ControlExcepciones
                 style={styles.massCancelBtn}
                 onPress={() => !massDownloading && setShowMassDownload(false)}
                 disabled={massDownloading}
+                accessibilityRole="button"
+                accessibilityLabel="Cancelar"
               >
                 <Text style={styles.massCancelText}>Cancelar</Text>
               </TouchableOpacity>
@@ -82,12 +90,14 @@ export function DescargaMasivaExcepciones({ model }: { model: ControlExcepciones
                 style={[styles.massDownloadBtn, (massSelectedLocals.size === 0 || massDownloading) && styles.massDownloadBtnDisabled]}
                 onPress={handleMassDownload}
                 disabled={massSelectedLocals.size === 0 || massDownloading}
+                accessibilityRole="button"
+                accessibilityLabel="Descargar PDF de los locales seleccionados"
               >
                 {massDownloading ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={colors.surface} />
                 ) : (
                   <>
-                    <MaterialIcons name="download" size={16} color="#fff" />
+                    <MaterialIcons name="download" size={16} color={colors.surface} />
                     <Text style={styles.massDownloadText}>
                       Descargar {massSelectedLocals.size > 0 ? `(${massSelectedLocals.size})` : ''}
                     </Text>
