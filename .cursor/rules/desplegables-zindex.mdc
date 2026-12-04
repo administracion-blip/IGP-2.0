@@ -34,6 +34,19 @@ menu:   { position: 'absolute', top: '100%', zIndex: 31,
 scroll: { position: 'relative', zIndex: 0 },
 ```
 
+## Comprobación obligatoria antes de dar por bueno un desplegable
+
+En web, cada `View` abre su propio contexto de apilamiento: el `zIndex` de un hijo nunca sale de su
+fila. Por eso se rompe aunque el panel y el contenedor del campo tengan `zIndex` alto.
+
+1. Recorre **todos los ancestros** del desplegable hasta la tarjeta/pantalla y comprueba que cada uno
+   que tenga hermanos posteriores lleva `position: 'relative'` y un `zIndex` mayor que ellos.
+2. Abre el desplegable **con contenido debajo** (chips, tablas, otra tarjeta) y comprueba que el panel
+   se ve entero por encima de todo. Hazlo en escritorio y en tablet.
+3. Si hay un menú «Descargar» o similar dentro de una tarjeta, aplica lo mismo a la fila que lo ancla.
+4. En móvil, dentro de una hoja con scroll, usa la lista en línea (`DesplegableMultiple enLinea`):
+   un panel flotante queda recortado por el scroll.
+
 ## Referencias en el proyecto
 
 - `app/(app)/recursos-humanos/horas-facturacion.tsx` (menú "Descargas", dropdown de locales)

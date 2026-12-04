@@ -248,7 +248,8 @@ function TablaFranjasLocal({
 
 const styles = StyleSheet.create({
   tarjeta: { gap: SPACING.md, position: 'relative', zIndex: 100 },
-  titulos: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: SPACING.md },
+  // Ancla del menú «Descargar»: por encima de los selectores y tablas que van debajo.
+  titulos: { position: 'relative', zIndex: 20, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: SPACING.md },
   titulosTexto: { flex: 1, minWidth: 220, gap: SPACING.xs },
   titulo: { fontSize: fontSizes[16], fontWeight: '700', color: colors.textStrong },
   explicacion: { fontSize: fontSizes[13], color: colors.textSecondary, lineHeight: 18 },

@@ -103,8 +103,10 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web' ? { overflow: 'visible' as const } : {}),
   },
   tarjetaAbierta: { zIndex: 1000, ...(Platform.OS === 'web' ? { isolation: 'isolate' as const } : {}) },
-  fila: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: SPACING.md },
-  campoLocales: { flexGrow: 1, flexBasis: 260, minWidth: 220, maxWidth: 420, gap: SPACING.xs },
+  // La fila que ancla el desplegable sube por encima de los hermanos siguientes (semanas y
+  // agrupaciones). Subir solo el panel no basta: ver `.cursor/rules/desplegables-zindex.mdc`.
+  fila: { position: 'relative', zIndex: 20, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: SPACING.md },
+  campoLocales: { position: 'relative', zIndex: 20, flexGrow: 1, flexBasis: 260, minWidth: 220, maxWidth: 420, gap: SPACING.xs },
   campoFecha: { width: 168, minWidth: 150, gap: SPACING.xs },
   etiqueta: { fontSize: fontSizes[13], fontWeight: '600', color: colors.textSecondary },
   // 16 px: por debajo, Safari en iPhone amplía la página al enfocar el campo.
