@@ -21,6 +21,7 @@ export const INTERNAL_SYNC_POST_PATHS = new Set([
   '/api/compras/facturacion/generar',
   '/api/compras/facturacion/rappel/generar',
   '/api/mia/stocks/sync',
+  '/api/albaranes-proveedor/pedidos/sync',
   '/api/reuniones/pipeline/tick',
   '/api/prevision-franjas/ventas-hora/sync',
 ]);

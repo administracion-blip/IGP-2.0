@@ -85,6 +85,8 @@ const CERRADAS = [
   ['tareas', 'avisos_vencimiento_cerrojo'],
   ['mayorista', 'secuencia'],
   ['proyectos', 'enlaces'],
+  ['albaranes_contador', 'MIAAL'],
+  ['albaranes', 'cerrojo_pedidos_proveedor'],
 ];
 
 for (const [pk, sk] of CERRADAS) {
@@ -239,6 +241,22 @@ test('cada sincronización se configura con su permiso; el estado lo lee cualqui
   assert.equal(db.obtener(tables.ajustes, { PK: 'sincronizaciones', SK: 'closeouts' }).Enabled, false);
 
   assert.equal((await api('GET', '/api/ajustes?categoria=sincronizaciones', undefined, CAMARERO)).status, 403);
+});
+
+test('albaranes_config solo se escribe con albaranes.configurar (o Administrador)', async () => {
+  const db = escenario();
+  db.sembrar(tables.rolesPermisos, { PK: 'ROL#Facturador', SK: 'PERMISO#albaranes.configurar' });
+  db.sembrar(tables.rolesPermisos, { PK: 'ROL#Local', SK: 'PERMISO#albaranes.ver' });
+  db.sembrar(tables.ajustes, { PK: 'albaranes_config', SK: 'GLOBAL', diasVentana: 21 });
+
+  assert.equal((await api('GET', '/api/ajustes/albaranes_config/GLOBAL', undefined, ENCARGADO)).status, 200);
+  assert.equal((await api('PATCH', '/api/ajustes/albaranes_config/GLOBAL', { diasVentana: 1 }, ENCARGADO)).status, 403);
+  assert.equal((await api('PATCH', '/api/ajustes/albaranes_config/GLOBAL', { diasVentana: 1 }, CAMARERO)).status, 403);
+  assert.equal(db.obtener(tables.ajustes, { PK: 'albaranes_config', SK: 'GLOBAL' }).diasVentana, 21);
+
+  assert.equal((await api('PATCH', '/api/ajustes/albaranes_config/GLOBAL', { diasVentana: 14 }, FACTURADOR)).status, 200);
+  assert.equal(db.obtener(tables.ajustes, { PK: 'albaranes_config', SK: 'GLOBAL' }).diasVentana, 14);
+  assert.equal((await api('PATCH', '/api/ajustes/albaranes_config/GLOBAL', { diasVentana: 10 }, ADMIN)).status, 200);
 });
 
 // ─── Facturación periódica: igual que antes ───

@@ -24,6 +24,8 @@ export const PERMISOS_DESCRIPCIONES: Record<string, string> = {
     'Permite lanzar desde Ajustes la sincronización de usuarios de Ágora.',
   'ajustes.sincronizaciones.compras_proveedor':
     'Permite lanzar desde Ajustes la sincronización de compras a proveedor (albaranes) desde Ágora.',
+  'ajustes.sincronizaciones.pedidos_proveedor':
+    'Configurar y lanzar la sincronización de pedidos a proveedor.',
   'ajustes.sincronizaciones.closeouts':
     'Permite lanzar desde Ajustes la sincronización de cierres de caja y de formas de pago desde Ágora.',
   'ajustes.sincronizaciones.almacenes':
@@ -110,6 +112,10 @@ export const PERMISOS_DESCRIPCIONES: Record<string, string> = {
   'mia.aprobar': 'Permite aprobar los informes de pedido de MIA.',
   'mia.confirmar_agora':
     'Permite que, al aprobar un informe de MIA, el pedido se cree en Ágora ya confirmado en lugar de como borrador.',
+  'albaranes.ver': 'Ver la bandeja de albaranes de proveedor.',
+  'albaranes.subir': 'Subir y revisar albaranes de proveedor.',
+  'albaranes.confirmar': 'Confirmar albaranes y crearlos en Ágora, también en lote.',
+  'albaranes.configurar': 'Configurar el módulo de albaranes de proveedor.',
   'inventario.gestionar':
     'Permite crear y editar las plantillas de inventario, revisar conteos, cambiar el estado (revisado, exportado, importado) y borrar inventarios.',
   'inventario.contar':

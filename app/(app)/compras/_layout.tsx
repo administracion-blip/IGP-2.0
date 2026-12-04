@@ -20,6 +20,7 @@ export default function ComprasLayout() {
       <Stack.Screen name="mia-consumo" />
       <Stack.Screen name="aprovisionamiento" />
       <Stack.Screen name="escandallos" />
+      <Stack.Screen name="albaranes-proveedor" />
     </Stack>
   );
 }

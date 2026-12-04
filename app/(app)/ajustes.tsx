@@ -80,6 +80,14 @@ const SYNC_ITEMS: SyncConfig[] = [
     descripcion: 'Importa albaranes de entrada desde Agora (últimos 60 días)',
   },
   {
+    id: 'pedidos_proveedor',
+    label: 'Pedidos a proveedor',
+    icon: 'assignment',
+    endpoint: '/api/albaranes-proveedor/pedidos/sync',
+    permiso: 'ajustes.sincronizaciones.pedidos_proveedor',
+    descripcion: 'Copia los pedidos a proveedor abiertos de Ágora de los últimos días para vincularlos con los albaranes.',
+  },
+  {
     id: 'closeouts',
     label: 'Cierres de Caja',
     icon: 'point-of-sale',
@@ -734,9 +742,24 @@ export default function AjustesScreen() {
       }
       const data = await res.json();
 
+      if (item.id === 'pedidos_proveedor' && data.omitido === 'en_curso') {
+        setSyncStates((prev) => ({
+          ...prev,
+          [item.id]: {
+            ...prev[item.id],
+            syncing: false,
+            result: 'Ya hay una sincronización en curso',
+            error: null,
+          },
+        }));
+        return;
+      }
+
       let resultMsg = '';
       if (data.skipped) {
         resultMsg = data.message || 'Sincronización omitida (reciente)';
+      } else if (item.id === 'pedidos_proveedor') {
+        resultMsg = data.mensaje || (data.ok ? 'Sincronización completada' : (data.error || 'Error desconocido'));
       } else if (data.totalItems != null) {
         const errCount = Array.isArray(data.errors) ? data.errors.length : 0;
         resultMsg =
@@ -769,7 +792,9 @@ export default function AjustesScreen() {
           ...prev[item.id],
           syncing: false,
           result: resultMsg,
-          error: data.ok ? null : (data.error || 'Error'),
+          error: data.ok
+            ? null
+            : (item.id === 'pedidos_proveedor' ? (data.mensaje || data.error || 'Error') : (data.error || 'Error')),
           lastSync: data.ok ? ahora : prev[item.id].lastSync,
         },
       }));
