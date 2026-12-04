@@ -15,7 +15,7 @@ function diasEntre(desde: string, hasta: string): number {
 }
 
 export function BarraResultadosExcepciones({ model }: { model: ControlExcepcionesModel }) {
-  const { shouldStackToolbar } = useBreakpoint();
+  const { isPhone, shouldStackToolbar } = useBreakpoint();
   const {
     appliedLocales, cachedAt, fromCache,
     consultedFrom, consultedTo, agrupar, setAgrupar, sortedRows, rowsVisibles, rows,
@@ -41,8 +41,9 @@ export function BarraResultadosExcepciones({ model }: { model: ControlExcepcione
         <SelectorSegmentado
           opciones={[
             { id: 'usuario', titulo: 'Por usuario' },
-            { id: 'detalle', titulo: 'Detalle de tickets' },
+            { id: 'detalle', titulo: isPhone ? 'Tickets' : 'Detalle de tickets' },
           ]}
+          tono="neutro"
           valorId={agrupar ? 'usuario' : 'detalle'}
           accessibilityLabel="Modo de la tabla"
           onCambiar={(id) => {
@@ -59,7 +60,11 @@ export function BarraResultadosExcepciones({ model }: { model: ControlExcepcione
           {resumen}{extra ? ` · ${extra}` : ''}
         </Text>
         {cachedAt ? (
-          <Etiqueta texto={fromCache ? 'Caché' : 'Actualizado'} tono={fromCache ? 'warning' : 'info'} />
+          isPhone ? (
+            <Text style={styles.cache}>{fromCache ? 'Caché' : 'Actualizado'}</Text>
+          ) : (
+            <Etiqueta texto={fromCache ? 'Caché' : 'Actualizado'} tono={fromCache ? 'warning' : 'info'} />
+          )
         ) : null}
       </View>
     </View>
@@ -74,4 +79,5 @@ const styles = StyleSheet.create({
   resto: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minWidth: 0 },
   restoApilado: { flexWrap: 'wrap' },
   resumen: { flex: 1, fontSize: fontSizes[13], color: colors.textSecondary, minWidth: 160 },
+  cache: { fontSize: fontSizes[12], fontWeight: '600', color: colors.textSecondary },
 });

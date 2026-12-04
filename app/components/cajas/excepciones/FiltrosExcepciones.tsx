@@ -1,5 +1,7 @@
-import { View, Text, ScrollView, TouchableOpacity, TextInput, Pressable, StyleSheet, Platform } from 'react-native';
+import { useState } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, TextInput, Pressable, StyleSheet, Platform, Modal } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { InputFecha } from '../../InputFecha';
 import { Tarjeta } from '../../ui/Tarjeta';
@@ -7,9 +9,12 @@ import { Boton } from '../../ui/Boton';
 import { KpisExcepciones } from './KpisExcepciones';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
 import { colors, fontSizes, radius, SPACING, MIN_TOUCH } from '../../../constants/theme';
+import { formatBusinessDayLabel } from './modelo';
 
 export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }) {
   const { isPhone } = useBreakpoint();
+  const insets = useSafeAreaInsets();
+  const [hoja, setHoja] = useState(false);
   const {
     localesOpen, usuariosOpen, fechaDesdeInput, setFechaDesdeInput, fechaHastaInput, setFechaHastaInput,
     loading, filtroLocales, setFiltroLocales, agoraCodeToNombre, localesOrdenados, toggleLocal,
@@ -19,9 +24,19 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
     filtroBusquedaInput, setFiltroBusquedaInput,
   } = model;
   const abierto = localesOpen || usuariosOpen;
+  const resumenFechas = resumenRango(fechaDesdeInput, fechaHastaInput);
+  const resumenLocales = filtroLocales.length === 0
+    ? 'Todos los locales'
+    : filtroLocales.length === 1
+      ? (agoraCodeToNombre[filtroLocales[0]] ?? filtroLocales[0])
+      : `${filtroLocales.length} locales`;
+  const resumenUsuarios = filtroUsuarios.size === 0
+    ? 'Todos los usuarios'
+    : filtroUsuarios.size === 1
+      ? (usuariosUnicos.find(([id]) => filtroUsuarios.has(id))?.[1] ?? '1 usuario')
+      : `${filtroUsuarios.size} usuarios`;
 
-  return (
-    <Tarjeta style={[styles.tarjeta, abierto && styles.tarjetaAbierta]}>
+  const campos = (
       <View style={styles.filtros}>
         <View style={styles.campoFecha}>
           <Text style={styles.etiqueta}>Desde</Text>
@@ -208,7 +223,9 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
         </View>
 
         <View style={styles.acciones}>
-        <Boton titulo="Consultar" onPress={onConsultar} disabled={loading} cargando={loading} />
+        {isPhone ? null : (
+          <Boton titulo="Consultar" onPress={onConsultar} disabled={loading} cargando={loading} />
+        )}
         <Pressable
           onPress={onRecargar}
           disabled={loading}
@@ -237,7 +254,64 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
         </Pressable>
         </View>
       </View>
+  );
 
+  if (isPhone) {
+    return (
+      <View style={styles.resumenBloque}>
+        <Pressable
+          onPress={() => setHoja(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Abrir filtros"
+          style={styles.resumen}
+        >
+          <Text style={styles.resumenTexto}>
+            {resumenFechas} · {resumenLocales} · {resumenUsuarios}
+          </Text>
+          <MaterialIcons name="tune" size={20} color={colors.textSecondary} />
+        </Pressable>
+        <View style={styles.busquedaLista}>
+          <MaterialIcons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            style={[styles.busquedaListaInput, styles.busquedaListaMovil]}
+            placeholder="Buscar usuario, producto, ticket…"
+            value={filtroBusquedaInput}
+            onChangeText={setFiltroBusquedaInput}
+            placeholderTextColor={colors.textMuted}
+            accessibilityLabel="Buscar usuario, producto o ticket"
+          />
+        </View>
+        <Modal visible={hoja} animationType="slide" onRequestClose={() => setHoja(false)}>
+          <View style={[styles.hoja, { paddingTop: insets.top + SPACING.sm }]}>
+            <View style={styles.hojaCabecera}>
+              <Text style={styles.hojaTitulo}>Filtros</Text>
+              <Pressable onPress={() => setHoja(false)} accessibilityLabel="Cerrar filtros" style={styles.hojaCerrar}>
+                <MaterialIcons name="close" size={22} color={colors.textStrong} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.hojaCuerpo} keyboardShouldPersistTaps="handled">
+              {campos}
+            </ScrollView>
+            <View style={[styles.hojaPie, { paddingBottom: Math.max(insets.bottom, SPACING.md) }]}>
+              <View style={styles.consultarAncho}>
+                <Boton
+                  titulo="Consultar"
+                  onPress={() => { onConsultar(); setHoja(false); }}
+                  disabled={loading}
+                  cargando={loading}
+                  anchoCompleto
+                />
+              </View>
+            </View>
+          </View>
+        </Modal>
+      </View>
+    );
+  }
+
+  return (
+    <Tarjeta style={[styles.tarjeta, abierto && styles.tarjetaAbierta]}>
+      {campos}
       <View style={styles.separador} />
       <View style={styles.franja}>
         <KpisExcepciones model={model} denso />
@@ -255,6 +329,17 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
       </View>
     </Tarjeta>
   );
+}
+
+function resumenRango(desde: string, hasta: string): string {
+  const a = formatBusinessDayLabel(desde);
+  const b = formatBusinessDayLabel(hasta);
+  if (!desde || a === '—') return 'Elige fechas';
+  if (a === b) return a;
+  const anioA = a.slice(-4);
+  const anioB = b.slice(-4);
+  if (anioA === anioB) return `${a.slice(0, 5)} – ${b}`;
+  return `${a} – ${b}`;
 }
 
 const styles = StyleSheet.create({
@@ -364,6 +449,38 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' as unknown as 'solid' } : {}),
   },
   busquedaListaMovil: { fontSize: fontSizes[16] },
+  resumenBloque: { gap: SPACING.sm },
+  resumen: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+  },
+  resumenTexto: { flex: 1, fontSize: fontSizes[14], color: colors.textPrimary },
+  hoja: { flex: 1, backgroundColor: colors.bg },
+  hojaCabecera: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.md,
+    minHeight: MIN_TOUCH,
+  },
+  hojaTitulo: { fontSize: fontSizes[18], fontWeight: '700', color: colors.textStrong },
+  hojaCerrar: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  hojaCuerpo: { padding: SPACING.md, paddingBottom: SPACING.xl },
+  hojaPie: {
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.sm,
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  consultarAncho: { width: '100%' },
   recargar: {
     width: MIN_TOUCH,
     height: MIN_TOUCH,
