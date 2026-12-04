@@ -1,0 +1,318 @@
+import { View, Text, TextInput, TouchableOpacity, ScrollView } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import { InputFecha } from '../../../components/InputFecha';
+import { CampoIdDocumentoFacturaRecibida } from '../../../components/CampoIdDocumentoFacturaRecibida';
+import { CampoIdFactura } from '../../../components/CampoIdFactura';
+import { CampoConceptoRemesaFacturaRecibida } from '../../../components/CampoConceptoRemesaFacturaRecibida';
+import { SelectorDesplegable } from '../../../components/SelectorDesplegable';
+import { FORMAS_PAGO, labelFormaPago, opcionesCondicionesPago } from '../../../utils/facturacion';
+import { textoFechaContabilizacionGasto } from '../../../utils/formatFecha';
+import { etiquetaPlazo, textoEstadoVencimiento } from '../../../utils/plazoVencimiento';
+import { fechaEmisionMaximaPermitidaIso } from '../../../lib/fechaEmisionLimite';
+import { colors, statusColors } from '../../../constants/theme';
+import { useFacturaDetalleModel } from './FacturaDetalleContext';
+import { styles } from './facturaDetalleStyles';
+
+export function FacturaDetalleDatos() {
+  const {
+    isWide,
+    esVenta,
+    seriesFiltradas,
+    serie,
+    setSerie,
+    esEditable,
+    numeroProvisionalVenta,
+    modo,
+    numeroFactura,
+    previewNumFactura,
+    emisorId,
+    mostrarIdFactura,
+    facturaId,
+    fechaEmision,
+    setFechaEmision,
+    fechaOperacion,
+    setFechaOperacion,
+    fechaVencimiento,
+    onChangeFechaVencimiento,
+    tipo,
+    plazoProveedorDias,
+    vencimientoSegunProveedor,
+    vencimientoManual,
+    aplicarPlazoProveedor,
+    isPhone,
+    estadoVencimientoIn,
+    condicionesPago,
+    onSeleccionarCondicionesPago,
+    formaPago,
+    setFormaPago,
+    numFacturaProveedor,
+    setNumFacturaProveedor,
+    fechaContabilizacionIso,
+    contabilizadoPor,
+    creadoEn,
+    emisorNombre,
+    empresaNombre,
+    observaciones,
+    setObservaciones,
+    localId,
+    setLocalId,
+    locales,
+    setEsAbono,
+    esAbono,
+    avisoAbono,
+  } = useFacturaDetalleModel();
+
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Datos de la factura</Text>
+      <View style={[styles.formGrid, isWide && styles.formGridWide]}>
+        {/* Serie */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Serie {esVenta ? '*' : ''}</Text>
+          <View style={styles.pickerWrap}>
+            {seriesFiltradas.length === 0 ? (
+              <Text style={styles.pickerPlaceholder}>Sin series disponibles</Text>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {seriesFiltradas.map((s) => (
+                  <TouchableOpacity
+                    key={s.serie}
+                    style={[styles.chip, serie === s.serie && styles.chipActive]}
+                    onPress={() => esEditable && setSerie(s.serie)}
+                    disabled={!esEditable}
+                  >
+                    <Text style={[styles.chipText, serie === s.serie && styles.chipTextActive]}>
+                      {s.serie} – {s.descripcion}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+
+        {/* Nº Factura */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Nº de factura</Text>
+          {numeroProvisionalVenta ? (
+            <>
+              <Text style={styles.numeroFacturaProvisional}>Provisional</Text>
+              <Text style={styles.numeroFacturaHint}>El número se asignará al emitir la factura</Text>
+            </>
+          ) : modo === 'editar' && numeroFactura ? (
+            <Text style={styles.numeroFacturaText}>{numeroFactura}</Text>
+          ) : previewNumFactura ? (
+            <Text style={styles.numeroFacturaPreview}>{previewNumFactura}</Text>
+          ) : (
+            <Text style={styles.numeroFacturaAuto}>
+              {esVenta
+                ? (!emisorId ? 'Seleccione emisor y serie' : !serie ? 'Seleccione una serie' : 'Calculando...')
+                : 'Se genera automáticamente al guardar'}
+            </Text>
+          )}
+        </View>
+
+        {mostrarIdFactura ? (
+          <View style={styles.field}>
+            <CampoIdFactura idFactura={facturaId} />
+          </View>
+        ) : null}
+
+        {/* Fecha emisión */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Fecha emisión *</Text>
+          <InputFecha
+            valueIso={fechaEmision}
+            onChangeIso={setFechaEmision}
+            placeholder="dd/mm/aaaa"
+            editable={esEditable}
+            maxIso={modo === 'crear' ? fechaEmisionMaximaPermitidaIso() : undefined}
+          />
+        </View>
+
+        {/* Fecha operación */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Fecha operación</Text>
+          <InputFecha valueIso={fechaOperacion} onChangeIso={setFechaOperacion} placeholder="dd/mm/aaaa" editable={esEditable} />
+        </View>
+
+        {/* Fecha vencimiento */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Fecha vencimiento</Text>
+          <InputFecha valueIso={fechaVencimiento} onChangeIso={onChangeFechaVencimiento} placeholder="dd/mm/aaaa" editable={esEditable} />
+          {tipo === 'IN' && plazoProveedorDias != null ? (
+            vencimientoSegunProveedor && fechaVencimiento === vencimientoSegunProveedor ? (
+              <Text style={styles.vencHint}>Según plazo del proveedor: {etiquetaPlazo(plazoProveedorDias)}</Text>
+            ) : vencimientoManual && esEditable ? (
+              <TouchableOpacity
+                onPress={() => aplicarPlazoProveedor(plazoProveedorDias)}
+                accessibilityRole="button"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                style={isPhone ? styles.vencLinkTouch : undefined}
+              >
+                <Text style={styles.vencLink}>
+                  Restablecer según proveedor ({etiquetaPlazo(plazoProveedorDias)})
+                </Text>
+              </TouchableOpacity>
+            ) : null
+          ) : null}
+          {estadoVencimientoIn ? (
+            <Text style={[styles.vencEstado, { color: estadoVencimientoIn.color }]}>
+              {textoEstadoVencimiento(estadoVencimientoIn)}
+            </Text>
+          ) : null}
+        </View>
+
+        {/* Condiciones + forma de pago: una fila, ambos desplegables */}
+        <View style={[styles.field, styles.fieldCondFormaRow]}>
+          <View style={styles.condFormaCol}>
+            <Text style={styles.label}>Condiciones de pago</Text>
+            {esEditable ? (
+              <SelectorDesplegable
+                icono="event"
+                tituloLista="Condiciones de pago"
+                iconoLista="event"
+                valorId={condicionesPago}
+                opciones={opcionesCondicionesPago(condicionesPago).map((c) => ({ id: c, titulo: c }))}
+                onSeleccionar={onSeleccionarCondicionesPago}
+              />
+            ) : (
+              <Text style={styles.readOnlyInline}>{condicionesPago}</Text>
+            )}
+          </View>
+          <View style={styles.condFormaCol}>
+            <Text style={styles.label}>Forma de pago</Text>
+            {esEditable ? (
+              <SelectorDesplegable
+                icono="payments"
+                tituloLista="Forma de pago"
+                iconoLista="payments"
+                valorId={formaPago}
+                opciones={FORMAS_PAGO.map((fp) => ({ id: fp, titulo: labelFormaPago(fp), icono: 'payments' as const }))}
+                onSeleccionar={(id) => setFormaPago(id)}
+              />
+            ) : (
+              <Text style={styles.readOnlyInline}>{labelFormaPago(formaPago)}</Text>
+            )}
+          </View>
+        </View>
+
+        {/* IN-only fields */}
+        {tipo === 'IN' && (
+          <>
+            <View style={styles.field}>
+              <Text style={styles.label}>Nº factura proveedor</Text>
+              <TextInput
+                style={styles.input}
+                value={numFacturaProveedor}
+                onChangeText={setNumFacturaProveedor}
+                placeholder="Referencia del proveedor"
+                placeholderTextColor={colors.textMuted}
+                editable={esEditable}
+              />
+            </View>
+            <View style={styles.field}>
+              <Text style={styles.label}>Fecha contabilización</Text>
+              <TextInput
+                style={[styles.input, styles.inputReadOnly]}
+                value={textoFechaContabilizacionGasto({
+                  fechaContabilizacion: fechaContabilizacionIso,
+                  contabilizadoPor,
+                  creadoEn,
+                })}
+                editable={false}
+                multiline
+                placeholder="—"
+                placeholderTextColor={colors.textMuted}
+              />
+            </View>
+            <CampoIdDocumentoFacturaRecibida
+              empresaNombre={emisorNombre}
+              fechaEmision={fechaEmision}
+              proveedorNombre={empresaNombre}
+              numeroFacturaProveedor={numFacturaProveedor}
+            />
+            <CampoConceptoRemesaFacturaRecibida
+              numeroFacturaProveedor={numFacturaProveedor}
+              numeroFactura={numeroFactura || previewNumFactura}
+              proveedorNombre={empresaNombre}
+              observaciones={observaciones}
+            />
+          </>
+        )}
+
+        {/* Local */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Local</Text>
+          <View style={styles.pickerWrap}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <TouchableOpacity
+                style={[styles.chip, !localId && styles.chipActive]}
+                onPress={() => esEditable && setLocalId('')}
+                disabled={!esEditable}
+              >
+                <Text style={[styles.chipText, !localId && styles.chipTextActive]}>Sin local</Text>
+              </TouchableOpacity>
+              {locales.map((l) => (
+                <TouchableOpacity
+                  key={l.id_local}
+                  style={[styles.chip, localId === l.id_local && styles.chipActive]}
+                  onPress={() => esEditable && setLocalId(l.id_local)}
+                  disabled={!esEditable}
+                >
+                  <Text style={[styles.chipText, localId === l.id_local && styles.chipTextActive]}>{l.nombre}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+
+        {/* Es abono: en ventas el total solo puede ser negativo si el documento es un abono */}
+        {esVenta && esEditable && (
+          <View style={[styles.field, styles.fieldFull]}>
+            <TouchableOpacity
+              style={styles.checkRow}
+              onPress={() => setEsAbono((v) => !v)}
+              activeOpacity={0.7}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: esAbono }}
+              accessibilityLabel="Es abono (importes en negativo)"
+            >
+              <MaterialIcons
+                name={esAbono ? 'check-box' : 'check-box-outline-blank'}
+                size={20}
+                color={esAbono ? statusColors.danger.text : colors.textMuted}
+              />
+              <Text style={styles.checkLabel}>Es abono (importes en negativo)</Text>
+            </TouchableOpacity>
+            <Text style={styles.checkHint}>
+              Márcalo para devolver importe (por ejemplo, abonos de rappel). Solo puede cambiarse mientras es un borrador.
+            </Text>
+          </View>
+        )}
+
+        {avisoAbono ? (
+          <View style={[styles.field, styles.fieldFull, styles.avisoAbonoBox]}>
+            <MaterialIcons name="warning" size={16} color={statusColors.warning.text} />
+            <Text style={styles.avisoAbonoText}>{avisoAbono}</Text>
+          </View>
+        ) : null}
+
+        {/* Observaciones */}
+        <View style={[styles.field, styles.fieldFull]}>
+          <Text style={styles.label}>Observaciones</Text>
+          <TextInput
+            style={[styles.input, styles.inputMultiline]}
+            value={observaciones}
+            onChangeText={setObservaciones}
+            placeholder="Notas internas o para el cliente…"
+            placeholderTextColor={colors.textMuted}
+            multiline
+            numberOfLines={3}
+            editable={esEditable}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
