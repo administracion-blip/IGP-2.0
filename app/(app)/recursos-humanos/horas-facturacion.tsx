@@ -10,22 +10,27 @@
  *   horas_posibles = facturado_comparativa × (ratio personal %) / (€ por hora)
  *
  * La pantalla solo compone bloques:
+ *  - permiso `rrhh.horas`: se comprueba antes de cargar nada;
  *  - estado y cálculos: `useHorasFacturacion`;
  *  - descargas Excel/PDF: `useExportesHorasFacturacion`;
  *  - bloques visuales: `app/components/rrhh/horas-facturacion/`.
  */
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { MaterialIcons } from '@expo/vector-icons';
+import { useAuth } from '../../contexts/AuthContext';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { useHorasFacturacion } from '../../hooks/useHorasFacturacion';
 import { useExportesHorasFacturacion } from '../../hooks/useExportesHorasFacturacion';
-import { colors, fontSizes, SPACING, statusColors } from '../../constants/theme';
+import { colors, fontSizes, MIN_TOUCH, SPACING } from '../../constants/theme';
 import { BarraFijaInferior } from '../../components/ui/BarraFijaInferior';
 import { Boton } from '../../components/ui/Boton';
+import { EstadoVacio } from '../../components/ui/EstadoVacio';
 import { SelectorSegmentado } from '../../components/ui/SelectorSegmentado';
+import { Skeleton } from '../../components/ui/Skeleton';
+import { Tarjeta } from '../../components/ui/Tarjeta';
 import { CabeceraHoras } from '../../components/rrhh/horas-facturacion/CabeceraHoras';
+import { EsqueletoHoras } from '../../components/rrhh/horas-facturacion/EsqueletoHoras';
 import { FiltrosHoras } from '../../components/rrhh/horas-facturacion/FiltrosHoras';
 import { FiltrosHorasMovil } from '../../components/rrhh/horas-facturacion/FiltrosHorasMovil';
 import { ListaLocalesMovil } from '../../components/rrhh/horas-facturacion/ListaLocalesMovil';
@@ -45,7 +50,37 @@ const SEGMENTOS = [
   { id: 'franjas', titulo: 'Franjas' },
 ];
 
+const TEXTO_VACIO = 'Elige locales y fechas y pulsa «Calcular».';
+const TEXTO_SIN_LOCALES = 'Elige al menos un local para calcular.';
+
+/** Puerta de la pantalla: sin el permiso `rrhh.horas` no se carga ni se pide nada. */
 export default function HorasFacturacionScreen() {
+  const { hasPermiso, user, permisosStatus } = useAuth();
+  const puedeVer = hasPermiso('rrhh.horas');
+  const permisoPendiente = !!user && user.Rol !== 'Administrador' && permisosStatus !== 'loaded';
+
+  if (permisoPendiente) {
+    return (
+      <View style={styles.simple} accessibilityLabel="Cargando horas por facturación">
+        <Skeleton ancho="40%" alto={28} />
+        <Skeleton alto={MIN_TOUCH} />
+        <Skeleton alto={MIN_TOUCH} />
+      </View>
+    );
+  }
+
+  if (!puedeVer) {
+    return (
+      <View style={styles.simple}>
+        <EstadoVacio icon="lock-outline" mensaje="No tienes permiso para ver esta pantalla." />
+      </View>
+    );
+  }
+
+  return <ContenidoHoras />;
+}
+
+function ContenidoHoras() {
   const router = useRouter();
   const { isPhone } = useBreakpoint();
   const [segmento, setSegmento] = useState<Segmento>('locales');
@@ -68,24 +103,40 @@ export default function HorasFacturacionScreen() {
 
   if (h.localesLoading) {
     return (
-      <View style={styles.centro}>
-        <ActivityIndicator size="large" color={colors.accent} />
-        <Text style={styles.centroTexto}>Cargando locales…</Text>
+      <View style={styles.pantalla}>
+        <View style={styles.simple}>
+          <EsqueletoHoras etiqueta="Cargando locales" conFiltros />
+        </View>
       </View>
     );
   }
 
   if (h.localesError) {
     return (
-      <View style={styles.centro}>
-        <MaterialIcons name="error-outline" size={48} color={statusColors.danger.text} />
-        <Text style={styles.centroError}>{h.localesError}</Text>
+      <View style={styles.simple}>
+        <EstadoVacio
+          icon="error-outline"
+          mensaje={h.localesError}
+          accion={<Boton titulo="Reintentar" onPress={h.reintentarLocales} />}
+        />
       </View>
     );
   }
 
   const { resultados, resumenTotal, rangoCalculado } = h;
+  const calculando = h.loading;
+  const sinLocales = h.selectedLocalIds.length === 0;
   const irALocales = () => router.push('/locales' as never);
+  const hayResultados = !!resultados && !!resumenTotal && !!rangoCalculado;
+
+  const mensajeError = h.error ? (
+    <MensajeHoras
+      tono="danger"
+      accion={h.errorReintentable ? { titulo: 'Reintentar', onPress: h.consultar } : undefined}
+    >
+      {h.error}
+    </MensajeHoras>
+  ) : null;
 
   const franjas = (
     <SeccionFranjas
@@ -103,6 +154,7 @@ export default function HorasFacturacionScreen() {
       progresoFranjas={h.progresoFranjas}
       loadingFranjas={h.loadingFranjas}
       errorFranjas={h.errorFranjas}
+      errorFranjasReintentable={h.errorFranjasReintentable}
       consultarFranjas={h.consultarFranjas}
       menuAbierto={ex.franjasExportMenuOpen}
       onAlternarMenu={() => ex.setFranjasExportMenuOpen((o) => !o)}
@@ -119,7 +171,7 @@ export default function HorasFacturacionScreen() {
       onAlternarMenu={() => ex.setExportMenuOpen((o) => !o)}
       onExcel={ex.exportarExcel}
       onPdf={ex.exportarPDF}
-      sinResultados={!resultados || resultados.length === 0}
+      sinResultados={!hayResultados}
     />
   );
 
@@ -129,6 +181,7 @@ export default function HorasFacturacionScreen() {
       setSegmento((s) => (s === 'franjas' ? 'locales' : s));
       await h.consultar();
     };
+    const vacio = !h.error ? <EstadoVacio icon="bar-chart" mensaje={TEXTO_VACIO} /> : null;
     return (
       <View style={styles.pantalla}>
         <ScrollView
@@ -159,9 +212,11 @@ export default function HorasFacturacionScreen() {
             consultar={calcular}
           />
 
-          {h.error ? <MensajeHoras tono="danger">{h.error}</MensajeHoras> : null}
+          {mensajeError}
 
-          {resultados && resumenTotal && rangoCalculado ? (
+          {calculando ? (
+            <EsqueletoHoras etiqueta="Calculando horas…" />
+          ) : hayResultados ? (
             <>
               <BarraResultadosHoras
                 from={rangoCalculado.from}
@@ -182,8 +237,8 @@ export default function HorasFacturacionScreen() {
             onCambiar={(id) => setSegmento(id as Segmento)}
           />
 
-          {segmento === 'locales' ? (
-            resultados && resumenTotal ? (
+          {segmento === 'locales' && !calculando ? (
+            hayResultados ? (
               <ListaLocalesMovil
                 filas={h.filasLocales}
                 totales={h.totalesTabla}
@@ -193,31 +248,28 @@ export default function HorasFacturacionScreen() {
                 onGuardarRatio={h.guardarRatio}
                 avisoGuardado={h.avisoGuardadoRatio}
               />
-            ) : (
-              <Text style={styles.pista}>Elige locales y fechas y pulsa «Calcular».</Text>
-            )
+            ) : vacio
           ) : null}
 
-          {segmento === 'agrupaciones' ? (
-            resultados && h.gruposVisibles.length > 0 ? (
+          {segmento === 'agrupaciones' && !calculando ? (
+            hayResultados && h.gruposVisibles.length > 0 ? (
               <TarjetasAgrupaciones grupos={h.gruposVisibles} sinTitulo />
-            ) : (
-              <Text style={styles.pista}>
-                {resultados ? 'No hay agrupaciones con los locales elegidos.' : 'Elige locales y fechas y pulsa «Calcular».'}
-              </Text>
-            )
+            ) : hayResultados ? (
+              <EstadoVacio icon="group-work" mensaje="No hay agrupaciones con los locales elegidos." />
+            ) : vacio
           ) : null}
 
           {segmento === 'franjas' ? franjas : null}
         </ScrollView>
 
         <BarraFijaInferior>
+          {sinLocales ? <Text style={styles.ayudaBarra}>{TEXTO_SIN_LOCALES}</Text> : null}
           <Boton
             titulo="Calcular"
             anchoCompleto
             onPress={calcular}
-            disabled={h.loading || h.selectedLocalIds.length === 0}
-            cargando={h.loading}
+            disabled={calculando || sinLocales}
+            cargando={calculando}
           />
         </BarraFijaInferior>
       </View>
@@ -253,9 +305,11 @@ export default function HorasFacturacionScreen() {
         consultar={h.consultar}
       />
 
-      {h.error ? <MensajeHoras tono="danger">{h.error}</MensajeHoras> : null}
+      {mensajeError}
 
-      {resultados && resumenTotal && rangoCalculado ? (
+      {calculando ? (
+        <EsqueletoHoras etiqueta="Calculando horas…" />
+      ) : hayResultados ? (
         <>
           <BarraResultadosHoras
             from={rangoCalculado.from}
@@ -280,6 +334,10 @@ export default function HorasFacturacionScreen() {
             avisoGuardado={h.avisoGuardadoRatio}
           />
         </>
+      ) : !h.error ? (
+        <Tarjeta elevada>
+          <EstadoVacio icon="bar-chart" mensaje={TEXTO_VACIO} />
+        </Tarjeta>
       ) : null}
 
       {franjas}
@@ -288,14 +346,12 @@ export default function HorasFacturacionScreen() {
 }
 
 const styles = StyleSheet.create({
-  // Fondo propio: sin él se ve el gris por defecto de React Navigation, no colors.bg.
+  // Fondo propio: sin él se ve el gris por defecto de React Navigation, no `colors.bg`.
   pantalla: { flex: 1, backgroundColor: colors.bg },
+  simple: { flex: 1, backgroundColor: colors.bg, padding: SPACING.lg, gap: SPACING.md },
   pagina: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: SPACING.xl * 2 },
   paginaMovil: { padding: SPACING.md, gap: SPACING.md, paddingBottom: SPACING.xl },
-  pista: { fontSize: fontSizes[14], color: colors.textSecondary, textAlign: 'center', paddingVertical: SPACING.lg },
   // Por encima de los filtros: el menú «Descargar» se abre sobre ellos.
   cabecera: { position: 'relative', zIndex: 300 },
-  centro: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: SPACING.md },
-  centroTexto: { fontSize: 13, color: colors.textSecondary },
-  centroError: { fontSize: 13, color: statusColors.danger.text, textAlign: 'center' },
+  ayudaBarra: { fontSize: fontSizes[13], color: colors.textSecondary, textAlign: 'center', marginBottom: SPACING.sm },
 });

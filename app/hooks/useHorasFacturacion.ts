@@ -44,12 +44,17 @@ import {
   validarRangoFechas,
 } from '../components/rrhh/horas-facturacion/modelo';
 
+const MENSAJE_LOCALES = 'No se han podido cargar los locales.';
+const MENSAJE_CALCULO = 'No se ha podido calcular. Comprueba la conexión e inténtalo de nuevo.';
+const MENSAJE_FRANJAS = 'No se han podido calcular las franjas. Comprueba la conexión e inténtalo de nuevo.';
+
 export function useHorasFacturacion() {
   const { localPermitido } = useAuth();
 
   const [locales, setLocales] = useState<LocalItem[]>([]);
   const [localesLoading, setLocalesLoading] = useState(true);
   const [localesError, setLocalesError] = useState<string | null>(null);
+  const [intentosLocales, setIntentosLocales] = useState(0);
 
   const [selectedLocalIds, setSelectedLocalIds] = useState<string[]>([]);
   const [from, setFrom] = useState<string>(() => fechaJornadaNegocioIso());
@@ -61,6 +66,8 @@ export function useHorasFacturacion() {
   const [rangoCalculado, setRangoCalculado] = useState<{ from: string; to: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Solo los fallos inesperados se pueden reintentar; un dato mal elegido se corrige en el filtro.
+  const [errorReintentable, setErrorReintentable] = useState(false);
 
   const { agrupaciones } = useAgrupacionesObjetivos();
   const { ratios, guardarRatio: guardarRatioRemoto } = useRatiosHoras();
@@ -79,6 +86,7 @@ export function useHorasFacturacion() {
   const [progresoFranjas, setProgresoFranjas] = useState<{ hechas: number; total: number } | null>(null);
   const [loadingFranjas, setLoadingFranjas] = useState(false);
   const [errorFranjas, setErrorFranjas] = useState<string | null>(null);
+  const [errorFranjasReintentable, setErrorFranjasReintentable] = useState(false);
   const [rangoFranjas, setRangoFranjas] = useState<{ from: string; to: string } | null>(null);
   // Local que se muestra en pantalla; 'todos' apila todos. Las descargas siempre incluyen todos.
   const [localFranjasSel, setLocalFranjasSel] = useState<string>('todos');
@@ -109,21 +117,29 @@ export function useHorasFacturacion() {
 
   useEffect(() => {
     let cancelled = false;
+    setLocalesLoading(true);
+    setLocalesError(null);
     apiFetch('/api/locales')
       .then((res) => res.json())
       .then((res: { locales?: LocalItem[]; error?: string }) => {
         if (cancelled) return;
-        if (res.error) setLocalesError(res.error);
-        else setLocales((res.locales || []).filter((l) => localPermitido(String(l.nombre ?? '').trim())));
+        if (res.error) {
+          console.error('No se pudieron cargar los locales', res.error);
+          setLocalesError(MENSAJE_LOCALES);
+        } else {
+          setLocales((res.locales || []).filter((l) => localPermitido(String(l.nombre ?? '').trim())));
+        }
       })
       .catch((e) => {
-        if (!cancelled) setLocalesError(e instanceof Error ? e.message : 'Error de conexión');
+        console.error('No se pudieron cargar los locales', e);
+        if (!cancelled) setLocalesError(MENSAJE_LOCALES);
       })
       .finally(() => {
         if (!cancelled) setLocalesLoading(false);
       });
     return () => { cancelled = true; };
-  }, [localPermitido]);
+  }, [localPermitido, intentosLocales]);
+  const reintentarLocales = useCallback(() => setIntentosLocales((n) => n + 1), []);
 
   const localById = useMemo(() => {
     const m = new Map<string, LocalItem>();
@@ -181,6 +197,7 @@ export function useHorasFacturacion() {
     [selectedLocalIds, locales.length, localById],
   );
   const consultar = useCallback(async () => {
+    setErrorReintentable(false);
     if (selectedLocalIds.length === 0) {
       setError('Selecciona al menos un local');
       return;
@@ -257,7 +274,9 @@ export function useHorasFacturacion() {
       setResultados(out);
       setRangoCalculado({ from, to });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error de conexión');
+      console.error('No se pudo calcular las horas por facturación', e);
+      setError(MENSAJE_CALCULO);
+      setErrorReintentable(true);
       setResultados(null);
       setRangoCalculado(null);
     } finally {
@@ -280,6 +299,7 @@ export function useHorasFacturacion() {
   );
 
   const consultarFranjas = useCallback(async () => {
+    setErrorFranjasReintentable(false);
     if (selectedLocalIds.length === 0) {
       setErrorFranjas('Selecciona al menos un local');
       return;
@@ -400,7 +420,9 @@ export function useHorasFacturacion() {
       setRangoFranjas({ from, to });
       setLocalFranjasSel('todos');
     } catch (e) {
-      setErrorFranjas(e instanceof Error ? e.message : 'Error al calcular franjas');
+      console.error('No se pudieron calcular las franjas', e);
+      setErrorFranjas(MENSAJE_FRANJAS);
+      setErrorFranjasReintentable(true);
       setResultadosFranjas(null);
     } finally {
       setLoadingFranjas(false);
@@ -483,6 +505,7 @@ export function useHorasFacturacion() {
     locales,
     localesLoading,
     localesError,
+    reintentarLocales,
     localById,
     selectedLocalIds,
     selectedSet,
@@ -503,6 +526,7 @@ export function useHorasFacturacion() {
     resultados,
     loading,
     error,
+    errorReintentable,
     consultar,
     agrupaciones,
     ratios,
@@ -529,6 +553,7 @@ export function useHorasFacturacion() {
     progresoFranjas,
     loadingFranjas,
     errorFranjas,
+    errorFranjasReintentable,
     consultarFranjas,
     resumenFranjas,
   };

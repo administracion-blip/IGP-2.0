@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontSizes, radius, shadow, MIN_TOUCH, SPACING } from '../../constants/theme';
@@ -54,20 +54,25 @@ export function DesplegableMultiple({
   enLinea,
 }: Props) {
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaEnfocada, setBusquedaEnfocada] = useState(false);
+  const campoRef = useRef<View>(null);
 
   const visibles = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return q ? opciones.filter((o) => o.titulo.toLowerCase().includes(q)) : opciones;
   }, [opciones, busqueda]);
 
-  const cerrar = () => {
+  const cerrar = (devolverFoco = false) => {
     onAbiertoChange(false);
     setBusqueda('');
+    // Con teclado, al cerrar el foco vuelve al campo (si no, se pierde en la página).
+    if (devolverFoco && Platform.OS === 'web') setTimeout(() => (campoRef.current as unknown as { focus?: () => void } | null)?.focus?.(), 0);
   };
 
   return (
     <View style={[styles.ancla, abierto && styles.anclaAbierta]}>
       <Pressable
+        ref={campoRef}
         onPress={() => (abierto ? cerrar() : onAbiertoChange(true))}
         disabled={disabled}
         accessibilityRole="button"
@@ -83,9 +88,15 @@ export function DesplegableMultiple({
 
       {abierto ? (
         <>
-          {enLinea ? null : <Pressable style={styles.overlay} onPress={cerrar} accessibilityLabel="Cerrar lista" />}
-          <View style={[styles.panel, enLinea ? styles.panelEnLinea : styles.panelFlotante]}>
-            <View style={styles.busqueda}>
+          {enLinea ? null : <Pressable style={styles.overlay} onPress={() => cerrar()} focusable={false} accessibilityLabel="Cerrar lista" />}
+          <View
+            style={[styles.panel, enLinea ? styles.panelEnLinea : styles.panelFlotante]}
+            // Escape cierra desde cualquier elemento del panel (buscador, botones y casillas).
+            {...(Platform.OS === 'web'
+              ? ({ onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') cerrar(true); } } as object)
+              : {})}
+          >
+            <View style={[styles.busqueda, busquedaEnfocada && styles.busquedaEnfocada]}>
               <MaterialIcons name="search" size={18} color={colors.textMuted} />
               <TextInput
                 style={styles.busquedaInput}
@@ -95,9 +106,8 @@ export function DesplegableMultiple({
                 placeholderTextColor={colors.textMuted}
                 accessibilityLabel={buscadorPlaceholder}
                 autoFocus={Platform.OS === 'web' && !enLinea}
-                onKeyPress={(e) => {
-                  if (e.nativeEvent.key === 'Escape') cerrar();
-                }}
+                onFocus={() => setBusquedaEnfocada(true)}
+                onBlur={() => setBusquedaEnfocada(false)}
               />
               {busqueda.length > 0 ? (
                 <Pressable onPress={() => setBusqueda('')} accessibilityLabel="Borrar búsqueda" hitSlop={8}>
@@ -208,6 +218,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  // El campo no dibuja anillo de foco (outline none): el foco se ve en la barra.
+  busquedaEnfocada: { borderBottomColor: colors.accent, borderBottomWidth: 2, backgroundColor: colors.accentMuted },
   busquedaInput: {
     flex: 1,
     // 16 px: por debajo, Safari en iPhone amplía la página al enfocar.

@@ -41,6 +41,7 @@ type Props = Pick<
   | 'progresoFranjas'
   | 'loadingFranjas'
   | 'errorFranjas'
+  | 'errorFranjasReintentable'
   | 'consultarFranjas'
 > & {
   menuAbierto: boolean;
@@ -144,7 +145,14 @@ export function SeccionFranjas(p: Props) {
         />
       </View>
 
-      {errorFranjas ? <MensajeHoras tono="danger">{errorFranjas}</MensajeHoras> : null}
+      {errorFranjas ? (
+        <MensajeHoras
+          tono="danger"
+          accion={p.errorFranjasReintentable ? { titulo: 'Reintentar', onPress: p.consultarFranjas } : undefined}
+        >
+          {errorFranjas}
+        </MensajeHoras>
+      ) : null}
       {hayResultados && p.franjasDesactualizadas ? (
         <MensajeHoras tono="info">Vuelve a calcular las franjas para aplicar el cambio.</MensajeHoras>
       ) : null}

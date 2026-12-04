@@ -92,6 +92,10 @@ export function FiltrosHoras(p: Props) {
         onAlternar={p.toggleAgrupacion}
         tactil={!isDesktop}
       />
+
+      {p.selectedLocalIds.length === 0 ? (
+        <Text style={styles.ayuda}>Elige al menos un local para poder calcular.</Text>
+      ) : null}
     </Tarjeta>
   );
 }
@@ -108,6 +112,7 @@ const styles = StyleSheet.create({
   fila: { position: 'relative', zIndex: 20, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: SPACING.md },
   campoLocales: { position: 'relative', zIndex: 20, flexGrow: 1, flexBasis: 260, minWidth: 220, maxWidth: 420, gap: SPACING.xs },
   campoFecha: { width: 168, minWidth: 150, gap: SPACING.xs },
+  ayuda: { fontSize: fontSizes[13], color: colors.textSecondary },
   etiqueta: { fontSize: fontSizes[13], fontWeight: '600', color: colors.textSecondary },
   // 16 px: por debajo, Safari en iPhone amplía la página al enfocar el campo.
   fecha: { fontSize: fontSizes[16], minHeight: MIN_TOUCH, paddingHorizontal: SPACING.sm },

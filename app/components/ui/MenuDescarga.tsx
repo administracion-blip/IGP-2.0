@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontSizes, radius, shadow, typography, MIN_TOUCH, SPACING } from '../../constants/theme';
 import { Boton } from './Boton';
@@ -53,8 +53,15 @@ export function MenuDescarga({ abierto, onAlternar, items, titulo = 'Descargar',
       )}
       {abierto ? (
         <>
-          <Pressable style={styles.overlay} onPress={onAlternar} accessibilityLabel="Cerrar menú" />
-          <View style={styles.menu} accessibilityRole="menu">
+          <Pressable style={styles.overlay} onPress={onAlternar} focusable={false} accessibilityLabel="Cerrar menú" />
+          <View
+            style={styles.menu}
+            accessibilityRole="menu"
+            // Escape cierra el menú desde cualquier opción.
+            {...(Platform.OS === 'web'
+              ? ({ onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') onAlternar(); } } as object)
+              : {})}
+          >
             {items.map((it, i) => (
               <Pressable
                 key={it.id}
