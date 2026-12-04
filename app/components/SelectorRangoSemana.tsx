@@ -12,11 +12,14 @@
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { fechaJornadaNegocioIso } from '../lib/jornadaNegocio';
 import { rangoSemana, detectarPresetSemana, type PresetSemana } from '../lib/semana';
+import { colors, fontSizes, radius, MIN_TOUCH } from '../constants/theme';
 
 type Props = {
   from: string;
   to: string;
   onChange: (from: string, to: string) => void;
+  /** Chips con zona táctil de 44 px (tablet/móvil). */
+  tactil?: boolean;
 };
 
 const OPCIONES: { preset: Exclude<PresetSemana, 'custom'>; label: string; offset: number }[] = [
@@ -25,7 +28,7 @@ const OPCIONES: { preset: Exclude<PresetSemana, 'custom'>; label: string; offset
   { preset: 'proxima', label: 'Semana próxima', offset: 1 },
 ];
 
-export function SelectorRangoSemana({ from, to, onChange }: Props) {
+export function SelectorRangoSemana({ from, to, onChange, tactil }: Props) {
   const hoy = fechaJornadaNegocioIso();
   const activo = detectarPresetSemana(hoy, from, to);
 
@@ -36,14 +39,14 @@ export function SelectorRangoSemana({ from, to, onChange }: Props) {
         return (
           <TouchableOpacity
             key={o.preset}
-            style={[styles.chip, on && styles.chipOn]}
+            style={[styles.chip, tactil && styles.chipTactil, on && styles.chipOn]}
             onPress={() => {
               const r = rangoSemana(hoy, o.offset);
               onChange(r.from, r.to);
             }}
             activeOpacity={0.7}
           >
-            <Text style={[styles.chipText, on && styles.chipTextOn]}>{o.label}</Text>
+            <Text style={[styles.chipText, tactil && styles.chipTextTactil, on && styles.chipTextOn]}>{o.label}</Text>
           </TouchableOpacity>
         );
       })}
@@ -58,10 +61,12 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   chip: {
     paddingVertical: 4, paddingHorizontal: 10, borderRadius: 14,
-    borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: '#fff',
+    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
   },
-  chipOn: { backgroundColor: '#0ea5e9', borderColor: '#0ea5e9' },
+  chipTactil: { minHeight: MIN_TOUCH, justifyContent: 'center', paddingHorizontal: 14, borderRadius: radius.pill },
+  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipCustom: { borderStyle: 'dashed' as const },
-  chipText: { fontSize: 11, color: '#334155', fontWeight: '600' },
-  chipTextOn: { color: '#fff' },
+  chipText: { fontSize: 11, color: colors.textPrimary, fontWeight: '600' },
+  chipTextTactil: { fontSize: fontSizes[13] },
+  chipTextOn: { color: colors.surface },
 });

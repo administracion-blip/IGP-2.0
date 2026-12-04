@@ -1,48 +1,71 @@
-import { View, Text } from 'react-native';
-import type { AcumuladoHoras } from './modelo';
-import { formatEur, formatHoras } from './modelo';
-import { DeltaBadge, Metric } from './celdasHoras';
-import { styles } from './estilos';
+import { StyleSheet, Text, View } from 'react-native';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { colors, fontSizes, SPACING } from '../../../constants/theme';
+import { BarraProgreso } from '../../ui/BarraProgreso';
+import { Tarjeta } from '../../ui/Tarjeta';
+import { coloresMargen } from './EtiquetaMargen';
+import { fmtHoras, proporcionBarra, textoMargen, tonoMargen, type ResumenMargen } from './modelo';
 
-export type GrupoHoras = AcumuladoHoras & {
+export type GrupoHoras = {
   id: string;
   nombre: string;
+  /** Color de la agrupación (dato del usuario): solo se usa como punto junto al nombre. */
   color: string;
   nLocales: number;
+  margen: ResumenMargen;
 };
 
 type Props = {
   grupos: GrupoHoras[];
 };
 
-/** Una tarjeta por agrupación con sus cifras sumadas. */
+/** Una tarjeta por agrupación, en dos columnas: margen, barra de ocupación y cifras. */
 export function TarjetasAgrupaciones({ grupos }: Props) {
+  const { isPhone } = useBreakpoint();
   if (grupos.length === 0) return null;
   return (
-    <View style={styles.seccion}>
-      <Text style={styles.seccionTitulo}>Agrupaciones</Text>
-      {grupos.map((g) => {
-        const delta = g.horasPosibles != null && g.horasCuadradas != null ? g.horasPosibles - g.horasCuadradas : null;
-        return (
-          <View key={g.id} style={[styles.grupoCard, { borderLeftColor: g.color }]}>
-            <View style={styles.grupoHeader}>
-              <Text style={styles.grupoNombre}>{g.nombre}</Text>
-              <Text style={styles.grupoMeta}>{g.nLocales} local{g.nLocales !== 1 ? 'es' : ''}</Text>
-            </View>
-            <View style={styles.grupoMetricsRow}>
-              <Metric label="Comparativa" value={formatEur(g.comparativa)} />
-              <Metric label="Real" value={formatEur(g.real)} />
-              <Metric label="€ a personal" value={g.importePersonal != null ? formatEur(g.importePersonal) : '—'} />
-              <Metric label="Horas posibles" value={formatHoras(g.horasPosibles)} strong />
-              <Metric label="Horas cuadradas" value={formatHoras(g.horasCuadradas)} />
-              <View style={styles.metric}>
-                <Text style={styles.metricLabel}>Δ posibles − cuadradas</Text>
-                <DeltaBadge delta={delta} />
+    <View style={styles.bloque}>
+      <Text style={styles.titulo} accessibilityRole="header">Agrupaciones</Text>
+      <View style={styles.rejilla}>
+        {grupos.map((g) => {
+          const m = g.margen;
+          const tono = tonoMargen(m.margen);
+          const barra = proporcionBarra(m.horasCuadrante, m.horasPosibles);
+          return (
+            <Tarjeta key={g.id} style={[styles.tarjeta, isPhone ? styles.tarjetaUna : styles.tarjetaDos]}>
+              <View style={styles.cabecera}>
+                <View style={[styles.punto, { backgroundColor: g.color }]} />
+                <Text style={styles.nombre} numberOfLines={1}>{g.nombre}</Text>
+                <Text style={styles.nLocales}>{g.nLocales} {g.nLocales === 1 ? 'local' : 'locales'}</Text>
               </View>
-            </View>
-          </View>
-        );
-      })}
+              <Text style={[styles.margen, { color: coloresMargen(tono).text }]}>{textoMargen(m.margen)}</Text>
+              <BarraProgreso
+                valor={barra.relleno}
+                excedido={barra.excedido}
+                accessibilityLabel={`${g.nombre}: ocupación del cuadrante`}
+              />
+              <Text style={styles.cifras}>
+                {fmtHoras(m.horasCuadrante)} en cuadrante · {fmtHoras(m.horasPosibles)} posibles
+              </Text>
+            </Tarjeta>
+          );
+        })}
+      </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bloque: { gap: SPACING.sm },
+  titulo: { fontSize: fontSizes[16], fontWeight: '700', color: colors.textStrong },
+  rejilla: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md },
+  tarjeta: { gap: SPACING.sm, flexGrow: 1 },
+  tarjetaDos: { flexBasis: '48%', minWidth: 260 },
+  tarjetaUna: { flexBasis: '100%' },
+  cabecera: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  punto: { width: 10, height: 10, borderRadius: 5 },
+  nombre: { flex: 1, fontSize: fontSizes[16], fontWeight: '700', color: colors.textStrong },
+  nLocales: { fontSize: fontSizes[12], color: colors.textSecondary },
+  margen: { fontSize: fontSizes[14], fontWeight: '600' },
+  cifras: { fontSize: fontSizes[13], color: colors.textSecondary, fontVariant: ['tabular-nums'] },
+});

@@ -1,21 +1,37 @@
-import { View, Text, TouchableOpacity } from 'react-native';
-import { MaterialIcons } from '@expo/vector-icons';
-import { styles } from './estilos';
+import { CabeceraPagina } from '../../ui/CabeceraPagina';
+import { MenuDescarga } from '../../ui/MenuDescarga';
+import { colors, statusColors } from '../../../constants/theme';
 
 type Props = {
   onVolver: () => void;
+  menuAbierto: boolean;
+  onAlternarMenu: () => void;
+  onExcel: () => void;
+  onPdf: () => void;
+  /** Sin cálculo todavía no hay nada que descargar. */
+  sinResultados: boolean;
 };
 
-export function CabeceraHoras({ onVolver }: Props) {
+/** Cabecera: volver, título y el menú «Descargar» del cálculo por periodo. */
+export function CabeceraHoras({ onVolver, menuAbierto, onAlternarMenu, onExcel, onPdf, sinResultados }: Props) {
   return (
-    <View style={styles.headerRow}>
-      <TouchableOpacity onPress={onVolver} style={styles.backBtn}>
-        <MaterialIcons name="arrow-back" size={22} color="#334155" />
-      </TouchableOpacity>
-      <View>
-        <Text style={styles.title}>Horas por facturación</Text>
-        <Text style={styles.subtitle}>Horas posibles por periodo y desglose por franjas de un día</Text>
-      </View>
-    </View>
+    <CabeceraPagina
+      miga="Recursos humanos"
+      volverLabel="Volver a Recursos humanos"
+      onVolver={onVolver}
+      titulo="Horas por facturación"
+      descripcion="Cuántas horas de personal te puedes permitir según lo que facturaste el año pasado, y cuántas llevas ya planificadas."
+      accion={(
+        <MenuDescarga
+          abierto={menuAbierto}
+          onAlternar={onAlternarMenu}
+          disabled={sinResultados}
+          items={[
+            { id: 'excel', titulo: 'Excel (.xlsx)', icono: 'grid-on', colorIcono: statusColors.success.text, onPress: onExcel },
+            { id: 'pdf', titulo: 'PDF (.pdf)', icono: 'picture-as-pdf', colorIcono: colors.danger, onPress: onPdf },
+          ]}
+        />
+      )}
+    />
   );
 }

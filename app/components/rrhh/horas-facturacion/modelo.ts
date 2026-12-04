@@ -20,7 +20,10 @@ export type ResultadoLocal = {
   nombre: string;
   comparativa: number;
   real: number;
+  /** Minutos planificados en Factorial. null = sin dato (no hay Factorial o falló la consulta). */
   minutosCuadrante: number | null;
+  /** true si el local tiene Factorial pero el cuadrante no se pudo leer (no es lo mismo que 0 h). */
+  cuadranteSinDato: boolean;
   ratioPersonal: number | null;
   tieneAgora: boolean;
   tieneFactorial: boolean;
@@ -65,6 +68,29 @@ export type FilaLocalHoras = {
   horasPosibles: number | null;
   horasCuadradas: number | null;
   delta: number | null;
+  cuadranteSinDato: boolean;
+  /** Margen = posibles − cuadrante; solo con ratio y con dato del cuadrante. */
+  entraEnMargen: boolean;
+  motivoExclusion: MotivoExclusion | null;
+};
+
+/** Por qué un local no entra en el margen. */
+export type MotivoExclusion = 'sin_ratio' | 'sin_coste' | 'sin_factorial' | 'sin_dato_cuadrante';
+
+export type ExclusionMargen = { localId: string; nombre: string; motivo: MotivoExclusion };
+
+/** Cifras del resumen y de cada agrupación: los tres números cuentan los mismos locales. */
+export type ResumenMargen = {
+  /** Facturado del año pasado de los locales que entran en el margen. */
+  facturadoComparativa: number;
+  horasPosibles: number | null;
+  horasCuadrante: number | null;
+  /** posibles − cuadrante; null si ningún local entra. */
+  margen: number | null;
+  nLocalesEnMargen: number;
+  excluidos: ExclusionMargen[];
+  /** Horas de cuadrante de locales con dato que no entran (por falta de ratio). */
+  horasFueraDelMargen: number;
 };
 
 /** Suma de varios locales (total de la tabla o de una agrupación). */
@@ -193,13 +219,183 @@ export function acumularResultados(
   };
 }
 
+/**
+ * Minutos del cuadrante de un local. Un local con Factorial que no aparece en la
+ * respuesta (o con la consulta caída) es «sin dato», no 0 h.
+ */
+export function minutosCuadranteDe(
+  tieneFactorial: boolean,
+  localId: string,
+  minutosPorLocal: Map<string, number>,
+): { minutos: number | null; sinDato: boolean } {
+  if (!tieneFactorial) return { minutos: null, sinDato: false };
+  const m = minutosPorLocal.get(localId);
+  if (m == null) return { minutos: null, sinDato: true };
+  return { minutos: m, sinDato: false };
+}
+
+/** Motivo por el que un local queda fuera del margen, o null si entra. */
+export function motivoExclusionDe(r: ResultadoLocal, coste: number): MotivoExclusion | null {
+  if (r.ratioPersonal == null || r.ratioPersonal <= 0) return 'sin_ratio';
+  if (!(coste > 0)) return 'sin_coste';
+  if (r.minutosCuadrante == null) return r.cuadranteSinDato ? 'sin_dato_cuadrante' : 'sin_factorial';
+  return null;
+}
+
+/**
+ * Horas posibles, horas en el cuadrante y margen de un conjunto de locales.
+ * Los tres cuentan SOLO los locales con ratio y con dato del cuadrante.
+ */
+export function resumenMargen(resultados: ResultadoLocal[], costeDe: (localId: string) => number): ResumenMargen {
+  let facturado = 0;
+  let posibles = 0;
+  let minutos = 0;
+  let fuera = 0;
+  let n = 0;
+  const excluidos: ExclusionMargen[] = [];
+  for (const r of resultados) {
+    const coste = costeDe(r.localId);
+    const motivo = motivoExclusionDe(r, coste);
+    if (motivo) {
+      excluidos.push({ localId: r.localId, nombre: r.nombre, motivo });
+      if (r.minutosCuadrante != null) fuera += r.minutosCuadrante / 60;
+      continue;
+    }
+    n += 1;
+    facturado += r.comparativa;
+    posibles += horasPosiblesDe(r.comparativa, r.ratioPersonal, coste) ?? 0;
+    minutos += r.minutosCuadrante ?? 0;
+  }
+  const hp = n > 0 ? posibles : null;
+  const hc = n > 0 ? minutos / 60 : null;
+  return {
+    facturadoComparativa: facturado,
+    horasPosibles: hp,
+    horasCuadrante: hc,
+    margen: hp != null && hc != null ? hp - hc : null,
+    nLocalesEnMargen: n,
+    excluidos,
+    horasFueraDelMargen: fuera,
+  };
+}
+
+const FRASE_EXCLUSION: Record<MotivoExclusion, string> = {
+  sin_ratio: 'Sin «Ratio personal (%)»',
+  sin_coste: 'Sin «€ / hora»',
+  sin_factorial: 'Sin Factorial configurado',
+  sin_dato_cuadrante: 'Sin datos del cuadrante',
+};
+
+const ORDEN_EXCLUSION: MotivoExclusion[] = ['sin_ratio', 'sin_coste', 'sin_factorial', 'sin_dato_cuadrante'];
+
+/** Texto del aviso amarillo: un motivo por frase, con los locales afectados. */
+export function textoAvisoExcluidos(excluidos: ExclusionMargen[]): string {
+  const frases = ORDEN_EXCLUSION.map((m) => {
+    const nombres = excluidos.filter((e) => e.motivo === m).map((e) => e.nombre);
+    return nombres.length > 0 ? `${FRASE_EXCLUSION[m]}: ${nombres.join(', ')}.` : null;
+  }).filter((f): f is string => f != null);
+  return `${frases.join(' ')} No entran en el margen.`;
+}
+
+export type TonoMargen = 'positivo' | 'negativo' | 'neutro' | 'sin_dato';
+
+/** Verde si sobran horas, rojo si te pasas, gris si queda en cero (a 1 decimal) o no hay dato. */
+export function tonoMargen(margen: number | null): TonoMargen {
+  if (margen == null) return 'sin_dato';
+  const redondeado = Math.round(margen * 10) / 10;
+  if (redondeado > 0) return 'positivo';
+  if (redondeado < 0) return 'negativo';
+  return 'neutro';
+}
+
+/** Texto en lenguaje llano del margen. */
+export function textoMargen(margen: number | null): string {
+  const tono = tonoMargen(margen);
+  if (margen == null || tono === 'sin_dato') return 'Sin dato para calcular el margen';
+  const abs = numeroEs(Math.abs(margen), 0, 1);
+  const unidad = abs === '1' ? 'hora' : 'horas';
+  if (tono === 'positivo') return `Aún caben ${abs} ${unidad} sin pasarse`;
+  if (tono === 'negativo') return `Te pasas ${abs} ${unidad}`;
+  return 'Justo las horas posibles';
+}
+
+/** Cuánto de las horas posibles ocupa el cuadrante: barra de 0 a 1 (tope 100 %) y si se pasa. */
+export function proporcionBarra(cuadrante: number | null, posibles: number | null): { relleno: number; excedido: boolean } {
+  const c = cuadrante ?? 0;
+  const p = posibles ?? 0;
+  if (p <= 0) return { relleno: c > 0 ? 1 : 0, excedido: c > 0 };
+  const ratio = c / p;
+  return { relleno: Math.min(Math.max(ratio, 0), 1), excedido: ratio > 1 };
+}
+
+/** Las fechas del filtro ya no son las del último cálculo. */
+export function fechasHanCambiado(rango: { from: string; to: string } | null, from: string, to: string): boolean {
+  if (!rango) return false;
+  return rango.from !== from || rango.to !== to;
+}
+
+/** Texto del desplegable de locales cerrado. */
+export function resumenSeleccionLocales(seleccionados: number, total: number, nombreUnico?: string): string {
+  if (seleccionados <= 0) return 'Selecciona locales';
+  if (seleccionados === 1) return nombreUnico || '1 local';
+  if (total > 1 && seleccionados >= total) return `Todos los locales (${total})`;
+  return `${seleccionados} locales`;
+}
+
+export type TonoCalor = 'ninguno' | 'bajo' | 'medio' | 'alto';
+
+/** Tono de fondo de una celda de franja según su valor frente al máximo de la tabla. */
+export function tonoCalor(valor: number | null, maximo: number): TonoCalor {
+  if (valor == null || !(valor > 0) || !(maximo > 0)) return 'ninguno';
+  const r = valor / maximo;
+  if (r >= 2 / 3) return 'alto';
+  if (r >= 1 / 3) return 'medio';
+  return 'bajo';
+}
+
+/** Número en formato español con miles (1.234,5), sin depender de Intl. */
+export function numeroEs(n: number, decimalesMin: number, decimalesMax: number): string {
+  const negativo = n < 0 && Math.round(Math.abs(n) * 10 ** decimalesMax) > 0;
+  const base = Math.abs(n).toLocaleString('en-US', {
+    minimumFractionDigits: decimalesMin,
+    maximumFractionDigits: decimalesMax,
+    useGrouping: false,
+  });
+  const [entero, decimales] = base.split('.');
+  const conMiles = entero.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${negativo ? '-' : ''}${conMiles}${decimales ? `,${decimales}` : ''}`;
+}
+
+/** Euros para pantalla: 1.234,56 €. */
+export function fmtEur(n: number): string {
+  return `${numeroEs(n || 0, 2, 2)} €`;
+}
+
+/** Horas para pantalla: 1.177 h (hasta 1 decimal). «—» si no hay dato. */
+export function fmtHoras(h: number | null): string {
+  if (h == null) return '—';
+  return `${numeroEs(h, 0, 1)} h`;
+}
+
+/** Margen con signo explícito: +12,3 h / −4 h / 0 h. «—» si no hay dato. */
+export function fmtMargen(h: number | null): string {
+  if (h == null) return '—';
+  const redondeado = Math.round(h * 10) / 10;
+  if (redondeado === 0) return '0 h';
+  return `${redondeado > 0 ? '+' : '−'}${numeroEs(Math.abs(redondeado), 0, 1)} h`;
+}
+
 /** Fila de la tabla «Por local» con todas sus cifras. */
 export function filaLocalHoras(r: ResultadoLocal, coste: number): FilaLocalHoras {
   const imp = importeAPersonal(r.comparativa, r.ratioPersonal);
   const hp = horasPosiblesDe(r.comparativa, r.ratioPersonal, coste);
   const hc = r.minutosCuadrante != null ? r.minutosCuadrante / 60 : null;
   const delta = hp != null && hc != null ? hp - hc : null;
+  const motivo = motivoExclusionDe(r, coste);
   return {
+    cuadranteSinDato: r.cuadranteSinDato,
+    entraEnMargen: motivo == null,
+    motivoExclusion: motivo,
     localId: r.localId,
     nombre: r.nombre,
     tieneAgora: r.tieneAgora,

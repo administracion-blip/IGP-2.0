@@ -36,8 +36,12 @@ type Params = {
   resumenFranjas: ResumenFranjasLocal[] | null;
   etiquetasFranjas: string[];
   franjasUsadas: Franja[];
+  /** Rango con el que se calculó el periodo (no el del filtro, que pudo cambiar después). */
   from: string;
   to: string;
+  /** Rango con el que se calcularon las franjas. */
+  fromFranjas: string;
+  toFranjas: string;
 };
 
 export function useExportesHorasFacturacion({
@@ -51,6 +55,8 @@ export function useExportesHorasFacturacion({
   franjasUsadas,
   from,
   to,
+  fromFranjas,
+  toFranjas,
 }: Params) {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [franjasExportMenuOpen, setFranjasExportMenuOpen] = useState(false);
@@ -72,7 +78,7 @@ export function useExportesHorasFacturacion({
     // Hoja resumen: locales × franjas (horas posibles del rango).
     const resumenAoa: (string | number)[][] = [
       ['Horas por franjas — Resumen'],
-      ['Periodo', `${formatFecha(from)} → ${formatFecha(to)}`],
+      ['Periodo', `${formatFecha(fromFranjas)} → ${formatFecha(toFranjas)}`],
       ['Generado', new Date().toLocaleString('es-ES')],
       [],
       ['Local', ...etiquetasFranjas, 'Total horas'],
@@ -91,7 +97,7 @@ export function useExportesHorasFacturacion({
     resultadosFranjas.forEach((loc, idx) => {
       const aoa: (string | number)[][] = [
         [loc.nombre],
-        ['Periodo', `${formatFecha(from)} → ${formatFecha(to)}`],
+        ['Periodo', `${formatFecha(fromFranjas)} → ${formatFecha(toFranjas)}`],
         [],
         ['Día', ...etiquetasFranjas, 'Total horas'],
       ];
@@ -150,7 +156,7 @@ export function useExportesHorasFacturacion({
         }))
         .catch(() => {});
     }
-  }, [resultadosFranjas, resumenFranjas, etiquetasFranjas, from, to, sanearHoja]);
+  }, [resultadosFranjas, resumenFranjas, etiquetasFranjas, fromFranjas, toFranjas, sanearHoja]);
 
   const exportarFranjasPDF = useCallback(async () => {
     if (!resultadosFranjas || resultadosFranjas.length === 0) return;
@@ -183,7 +189,7 @@ export function useExportesHorasFacturacion({
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(60);
-      doc.text(`Periodo: ${formatFecha(from)} → ${formatFecha(to)}`, 14, yl);
+      doc.text(`Periodo: ${formatFecha(fromFranjas)} → ${formatFecha(toFranjas)}`, 14, yl);
       yl += 4;
       doc.setTextColor(0);
 
@@ -239,7 +245,7 @@ export function useExportesHorasFacturacion({
         .then(() => Sharing.shareAsync(fileUri, { mimeType: 'application/pdf', dialogTitle: fname }))
         .catch(() => {});
     }
-  }, [resultadosFranjas, resumenFranjas, franjasUsadas, from, to]);
+  }, [resultadosFranjas, resumenFranjas, franjasUsadas, fromFranjas, toFranjas]);
 
   const exportarExcel = useCallback(() => {
     if (!resultados || resultados.length === 0) return;

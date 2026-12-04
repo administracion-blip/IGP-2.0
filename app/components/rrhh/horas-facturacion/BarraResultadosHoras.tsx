@@ -1,26 +1,29 @@
-import { View, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { colors, fontSizes, SPACING } from '../../../constants/theme';
+import { MensajeHoras } from './MensajeHoras';
 import { formatFecha } from './modelo';
-import { MenuDescargaHoras } from './MenuDescargaHoras';
-import { styles } from './estilos';
 
 type Props = {
+  /** Rango con el que se calculó (no el del filtro, que puede haber cambiado después). */
   from: string;
   to: string;
   nLocales: number;
-  menuAbierto: boolean;
-  onAlternarMenu: () => void;
-  onExcel: () => void;
-  onPdf: () => void;
+  fechasCambiadas: boolean;
 };
 
-/** Rango y nº de locales del cálculo, con el menú de descargas. */
-export function BarraResultadosHoras({ from, to, nLocales, menuAbierto, onAlternarMenu, onExcel, onPdf }: Props) {
+/** Rango y nº de locales del último cálculo, con aviso si las fechas del filtro ya son otras. */
+export function BarraResultadosHoras({ from, to, nLocales, fechasCambiadas }: Props) {
   return (
-    <View style={styles.resultadosHeader}>
-      <Text style={styles.rangoText}>
-        {formatFecha(from)} → {formatFecha(to)} · {nLocales} local{nLocales !== 1 ? 'es' : ''}
+    <View style={styles.bloque}>
+      <Text style={styles.rango}>
+        {formatFecha(from)} – {formatFecha(to)} · {nLocales} {nLocales === 1 ? 'local' : 'locales'}
       </Text>
-      <MenuDescargaHoras abierto={menuAbierto} onAlternar={onAlternarMenu} onExcel={onExcel} onPdf={onPdf} />
+      {fechasCambiadas ? <MensajeHoras tono="info">Las fechas han cambiado: pulsa Calcular.</MensajeHoras> : null}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bloque: { gap: SPACING.sm },
+  rango: { fontSize: fontSizes[14], fontWeight: '600', color: colors.textSecondary, fontVariant: ['tabular-nums'] },
+});

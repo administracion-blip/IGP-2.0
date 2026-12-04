@@ -14,19 +14,21 @@
  *  - descargas Excel/PDF: `useExportesHorasFacturacion`;
  *  - bloques visuales: `app/components/rrhh/horas-facturacion/`.
  */
-import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useHorasFacturacion } from '../../hooks/useHorasFacturacion';
 import { useExportesHorasFacturacion } from '../../hooks/useExportesHorasFacturacion';
+import { colors, SPACING, statusColors } from '../../constants/theme';
 import { CabeceraHoras } from '../../components/rrhh/horas-facturacion/CabeceraHoras';
 import { FiltrosHoras } from '../../components/rrhh/horas-facturacion/FiltrosHoras';
 import { BarraResultadosHoras } from '../../components/rrhh/horas-facturacion/BarraResultadosHoras';
 import { AvisoSinRatio } from '../../components/rrhh/horas-facturacion/AvisoSinRatio';
+import { ResumenHoras } from '../../components/rrhh/horas-facturacion/ResumenHoras';
 import { TarjetasAgrupaciones } from '../../components/rrhh/horas-facturacion/TarjetasAgrupaciones';
 import { TablaLocales } from '../../components/rrhh/horas-facturacion/TablaLocales';
 import { SeccionFranjas } from '../../components/rrhh/horas-facturacion/SeccionFranjas';
-import { styles } from '../../components/rrhh/horas-facturacion/estilos';
+import { MensajeHoras } from '../../components/rrhh/horas-facturacion/MensajeHoras';
 
 export default function HorasFacturacionScreen() {
   const router = useRouter();
@@ -40,47 +42,62 @@ export default function HorasFacturacionScreen() {
     resumenFranjas: h.resumenFranjas,
     etiquetasFranjas: h.etiquetasFranjas,
     franjasUsadas: h.franjasUsadas,
-    from: h.from,
-    to: h.to,
+    // Las descargas llevan el rango con el que se calculó, no el que haya ahora en el filtro.
+    from: h.rangoCalculado?.from ?? h.from,
+    to: h.rangoCalculado?.to ?? h.to,
+    fromFranjas: h.rangoFranjas?.from ?? h.from,
+    toFranjas: h.rangoFranjas?.to ?? h.to,
   });
 
   if (h.localesLoading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#0ea5e9" />
-        <Text style={styles.loadingText}>Cargando locales…</Text>
+      <View style={styles.centro}>
+        <ActivityIndicator size="large" color={colors.accent} />
+        <Text style={styles.centroTexto}>Cargando locales…</Text>
       </View>
     );
   }
 
   if (h.localesError) {
     return (
-      <View style={styles.center}>
-        <MaterialIcons name="error-outline" size={48} color="#f87171" />
-        <Text style={styles.errorText}>{h.localesError}</Text>
+      <View style={styles.centro}>
+        <MaterialIcons name="error-outline" size={48} color={statusColors.danger.text} />
+        <Text style={styles.centroError}>{h.localesError}</Text>
       </View>
     );
   }
 
-  const { resultados } = h;
+  const { resultados, resumenTotal, rangoCalculado } = h;
+  const irALocales = () => router.push('/locales' as never);
 
   return (
-    <View style={styles.container}>
-      <CabeceraHoras onVolver={() => router.back()} />
+    <ScrollView
+      style={styles.pantalla}
+      contentContainerStyle={styles.pagina}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.cabecera}>
+        <CabeceraHoras
+          onVolver={() => router.back()}
+          menuAbierto={ex.exportMenuOpen}
+          onAlternarMenu={() => ex.setExportMenuOpen((o) => !o)}
+          onExcel={ex.exportarExcel}
+          onPdf={ex.exportarPDF}
+          sinResultados={!resultados || resultados.length === 0}
+        />
+      </View>
 
       <FiltrosHoras
         selectedLocalIds={h.selectedLocalIds}
         selectedSet={h.selectedSet}
         localById={h.localById}
-        localesFiltrados={h.localesFiltrados}
+        localesOrdenados={h.localesOrdenados}
         localDropdownOpen={h.localDropdownOpen}
         setLocalDropdownOpen={h.setLocalDropdownOpen}
-        localSearch={h.localSearch}
-        setLocalSearch={h.setLocalSearch}
-        etiquetaLocales={h.etiquetaLocales}
+        resumenLocales={h.resumenLocales}
         toggleLocal={h.toggleLocal}
-        seleccionarTodosFiltrados={h.seleccionarTodosFiltrados}
-        quitarSeleccionFiltrados={h.quitarSeleccionFiltrados}
+        seleccionarLocales={h.seleccionarLocales}
+        quitarLocales={h.quitarLocales}
         toggleAgrupacion={h.toggleAgrupacion}
         agrupaciones={h.agrupaciones}
         from={h.from}
@@ -91,62 +108,67 @@ export default function HorasFacturacionScreen() {
         consultar={h.consultar}
       />
 
-      {h.error ? (
-        <View style={styles.errorBar}>
-          <MaterialIcons name="error-outline" size={16} color="#dc2626" />
-          <Text style={styles.errorBarText}>{h.error}</Text>
-        </View>
+      {h.error ? <MensajeHoras tono="danger">{h.error}</MensajeHoras> : null}
+
+      {resultados && resumenTotal && rangoCalculado ? (
+        <>
+          <BarraResultadosHoras
+            from={rangoCalculado.from}
+            to={rangoCalculado.to}
+            nLocales={resultados.length}
+            fechasCambiadas={h.fechasCambiadas}
+          />
+
+          <AvisoSinRatio excluidos={resumenTotal.excluidos} onConfigurar={irALocales} />
+
+          <ResumenHoras resumen={resumenTotal} />
+
+          <TarjetasAgrupaciones grupos={h.gruposVisibles} />
+
+          <TablaLocales
+            filas={h.filasLocales}
+            totales={h.totalesTabla}
+            resumen={resumenTotal}
+            ratios={h.ratios}
+            importeDefecto={h.importeDefecto}
+            onGuardarRatio={h.guardarRatio}
+            avisoGuardado={h.avisoGuardadoRatio}
+          />
+        </>
       ) : null}
 
-      <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: 24 }}>
-        {resultados ? (
-          <>
-            <BarraResultadosHoras
-              from={h.from}
-              to={h.to}
-              nLocales={resultados.length}
-              menuAbierto={ex.exportMenuOpen}
-              onAlternarMenu={() => ex.setExportMenuOpen((o) => !o)}
-              onExcel={ex.exportarExcel}
-              onPdf={ex.exportarPDF}
-            />
-
-            {resultados.some((r) => r.ratioPersonal == null) && (
-              <AvisoSinRatio onIrALocales={() => router.push('/locales' as never)} />
-            )}
-
-            <TarjetasAgrupaciones grupos={h.gruposVisibles} />
-
-            <TablaLocales
-              filas={h.filasLocales}
-              totales={h.totalesTabla}
-              ratios={h.ratios}
-              importeDefecto={h.importeDefecto}
-              onGuardarRatio={h.guardarRatio}
-            />
-          </>
-        ) : null}
-
-        <SeccionFranjas
-          from={h.from}
-          to={h.to}
-          selectedLocalIds={h.selectedLocalIds}
-          plantillas={h.plantillas}
-          plantillaFranjasId={h.plantillaFranjasId}
-          setPlantillaFranjasId={h.setPlantillaFranjasId}
-          resultadosFranjas={h.resultadosFranjas}
-          etiquetasFranjas={h.etiquetasFranjas}
-          progresoFranjas={h.progresoFranjas}
-          loadingFranjas={h.loadingFranjas}
-          errorFranjas={h.errorFranjas}
-          consultarFranjas={h.consultarFranjas}
-          menuAbierto={ex.franjasExportMenuOpen}
-          onAlternarMenu={() => ex.setFranjasExportMenuOpen((o) => !o)}
-          onExcel={ex.exportarFranjasExcel}
-          onPdf={ex.exportarFranjasPDF}
-          onCrearPlantilla={() => router.push('/cajas/franjas-horarias' as never)}
-        />
-      </ScrollView>
-    </View>
+      <SeccionFranjas
+        localById={h.localById}
+        selectedLocalIds={h.selectedLocalIds}
+        plantillas={h.plantillas}
+        plantillaFranjasId={h.plantillaFranjasId}
+        setPlantillaFranjasId={h.setPlantillaFranjasId}
+        resultadosFranjas={h.resultadosFranjas}
+        etiquetasFranjas={h.etiquetasFranjas}
+        rangoFranjas={h.rangoFranjas}
+        localFranjasSel={h.localFranjasSel}
+        setLocalFranjasSel={h.setLocalFranjasSel}
+        franjasDesactualizadas={h.franjasDesactualizadas}
+        progresoFranjas={h.progresoFranjas}
+        loadingFranjas={h.loadingFranjas}
+        errorFranjas={h.errorFranjas}
+        consultarFranjas={h.consultarFranjas}
+        menuAbierto={ex.franjasExportMenuOpen}
+        onAlternarMenu={() => ex.setFranjasExportMenuOpen((o) => !o)}
+        onExcel={ex.exportarFranjasExcel}
+        onPdf={ex.exportarFranjasPDF}
+        onCrearPlantilla={() => router.push('/cajas/franjas-horarias' as never)}
+      />
+    </ScrollView>
   );
 }
+
+const styles = StyleSheet.create({
+  pantalla: { flex: 1 },
+  pagina: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: SPACING.xl * 2 },
+  // Por encima de los filtros: el menú «Descargar» se abre sobre ellos.
+  cabecera: { position: 'relative', zIndex: 300 },
+  centro: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: SPACING.md },
+  centroTexto: { fontSize: 13, color: colors.textSecondary },
+  centroError: { fontSize: 13, color: statusColors.danger.text, textAlign: 'center' },
+});

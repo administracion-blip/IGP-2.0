@@ -11,10 +11,23 @@ import {
   formatEur,
   formatFecha,
   formatHoras,
+  fechasHanCambiado,
+  fmtEur,
+  fmtHoras,
+  fmtMargen,
   horasPosiblesDe,
   importeAPersonal,
+  minutosCuadranteDe,
+  numeroEs,
+  proporcionBarra,
   ratioPersonalDe,
   resumenFranjasDe,
+  resumenMargen,
+  resumenSeleccionLocales,
+  textoAvisoExcluidos,
+  textoMargen,
+  tonoCalor,
+  tonoMargen,
   validarRangoFechas,
 } from '../../app/components/rrhh/horas-facturacion/modelo.ts';
 
@@ -24,6 +37,7 @@ const local = (id, extra = {}) => ({
   comparativa: 0,
   real: 0,
   minutosCuadrante: null,
+  cuadranteSinDato: false,
   ratioPersonal: null,
   tieneAgora: true,
   tieneFactorial: true,
@@ -149,4 +163,112 @@ test('resumenFranjasDe: suma por franja y total null si no hay horas válidas', 
   assert.equal(resumen[1].totalHoras, null);
   assert.equal(resumenFranjasDe(null, ['x']), null);
   assert.equal(resumenFranjasDe([], []), null);
+});
+
+test('minutosCuadranteDe: sin Factorial o sin dato no es 0 h', () => {
+  const m = new Map([['A', 0], ['B', 120]]);
+  assert.deepEqual(minutosCuadranteDe(true, 'A', m), { minutos: 0, sinDato: false });
+  assert.deepEqual(minutosCuadranteDe(true, 'B', m), { minutos: 120, sinDato: false });
+  assert.deepEqual(minutosCuadranteDe(true, 'Z', m), { minutos: null, sinDato: true });
+  assert.deepEqual(minutosCuadranteDe(false, 'A', m), { minutos: null, sinDato: false });
+});
+
+test('resumenMargen: posibles, cuadrante y margen cuentan los mismos locales', () => {
+  const r = resumenMargen(
+    [
+      local('A', { comparativa: 10000, ratioPersonal: 30, minutosCuadrante: 120 * 60 }),
+      local('B', { comparativa: 6000, ratioPersonal: 25, minutosCuadrante: 60 * 60 }),
+      // Sin ratio: tiene cuadrante, pero no entra; se informa aparte.
+      local('C', { comparativa: 4000, ratioPersonal: null, minutosCuadrante: 30 * 60 }),
+      local('D', { comparativa: 3000, ratioPersonal: 30, tieneFactorial: false }),
+      local('E', { comparativa: 2000, ratioPersonal: 30, cuadranteSinDato: true }),
+    ],
+    () => 15,
+  );
+  assert.equal(r.nLocalesEnMargen, 2);
+  assert.equal(r.facturadoComparativa, 16000);
+  assert.equal(r.horasPosibles, 300);
+  assert.equal(r.horasCuadrante, 180);
+  assert.equal(r.margen, 120);
+  assert.equal(r.horasFueraDelMargen, 30);
+  assert.deepEqual(
+    r.excluidos.map((e) => [e.localId, e.motivo]),
+    [['C', 'sin_ratio'], ['D', 'sin_factorial'], ['E', 'sin_dato_cuadrante']],
+  );
+});
+
+test('resumenMargen: sin locales válidos todo es null; sin coste el local queda fuera', () => {
+  const r = resumenMargen([local('A', { comparativa: 100, ratioPersonal: 30, minutosCuadrante: 60 })], () => 0);
+  assert.equal(r.horasPosibles, null);
+  assert.equal(r.margen, null);
+  assert.equal(r.excluidos[0].motivo, 'sin_coste');
+});
+
+test('textoAvisoExcluidos: un motivo por frase con los locales', () => {
+  const t = textoAvisoExcluidos([
+    { localId: 'A', nombre: 'Alfa', motivo: 'sin_ratio' },
+    { localId: 'B', nombre: 'Beta', motivo: 'sin_ratio' },
+    { localId: 'C', nombre: 'Gama', motivo: 'sin_factorial' },
+  ]);
+  assert.match(t, /Sin «Ratio personal \(%\)»: Alfa, Beta\./);
+  assert.match(t, /Sin Factorial configurado: Gama\./);
+  assert.match(t, /No entran en el margen\.$/);
+});
+
+test('tonoMargen y textoMargen: verde, rojo, gris y sin dato', () => {
+  assert.equal(tonoMargen(12), 'positivo');
+  assert.equal(tonoMargen(-3), 'negativo');
+  assert.equal(tonoMargen(0), 'neutro');
+  assert.equal(tonoMargen(0.04), 'neutro');
+  assert.equal(tonoMargen(null), 'sin_dato');
+  assert.equal(textoMargen(1177), 'Aún caben 1.177 horas sin pasarse');
+  assert.equal(textoMargen(1), 'Aún caben 1 hora sin pasarse');
+  assert.equal(textoMargen(-4.5), 'Te pasas 4,5 horas');
+  assert.equal(textoMargen(0), 'Justo las horas posibles');
+  assert.equal(textoMargen(null), 'Sin dato para calcular el margen');
+});
+
+test('proporcionBarra: tope 100 % y rojo si se pasa', () => {
+  assert.deepEqual(proporcionBarra(50, 100), { relleno: 0.5, excedido: false });
+  assert.deepEqual(proporcionBarra(100, 100), { relleno: 1, excedido: false });
+  assert.deepEqual(proporcionBarra(150, 100), { relleno: 1, excedido: true });
+  assert.deepEqual(proporcionBarra(10, 0), { relleno: 1, excedido: true });
+  assert.deepEqual(proporcionBarra(null, null), { relleno: 0, excedido: false });
+});
+
+test('fechasHanCambiado: compara con el último cálculo', () => {
+  const rango = { from: '2026-12-01', to: '2026-12-31' };
+  assert.equal(fechasHanCambiado(null, '2026-12-01', '2026-12-31'), false);
+  assert.equal(fechasHanCambiado(rango, '2026-12-01', '2026-12-31'), false);
+  assert.equal(fechasHanCambiado(rango, '2026-12-02', '2026-12-31'), true);
+});
+
+test('resumenSeleccionLocales: texto del desplegable cerrado', () => {
+  assert.equal(resumenSeleccionLocales(0, 5), 'Selecciona locales');
+  assert.equal(resumenSeleccionLocales(1, 5, 'Alfa'), 'Alfa');
+  assert.equal(resumenSeleccionLocales(3, 5), '3 locales');
+  assert.equal(resumenSeleccionLocales(5, 5), 'Todos los locales (5)');
+});
+
+test('tonoCalor: tercios del máximo; sin valor no pinta', () => {
+  assert.equal(tonoCalor(null, 10), 'ninguno');
+  assert.equal(tonoCalor(0, 10), 'ninguno');
+  assert.equal(tonoCalor(5, 0), 'ninguno');
+  assert.equal(tonoCalor(2, 10), 'bajo');
+  assert.equal(tonoCalor(5, 10), 'medio');
+  assert.equal(tonoCalor(9, 10), 'alto');
+});
+
+test('formatos de pantalla: miles con punto, coma decimal y signo del margen', () => {
+  assert.equal(numeroEs(1234.56, 2, 2), '1.234,56');
+  assert.equal(numeroEs(-0.01, 0, 1), '0');
+  assert.equal(fmtEur(1234.5), '1.234,50 €');
+  assert.equal(fmtEur(1234567.891), '1.234.567,89 €');
+  assert.equal(fmtHoras(1177), '1.177 h');
+  assert.equal(fmtHoras(12.34), '12,3 h');
+  assert.equal(fmtHoras(null), '—');
+  assert.equal(fmtMargen(12.34), '+12,3 h');
+  assert.equal(fmtMargen(-4), '−4 h');
+  assert.equal(fmtMargen(0.01), '0 h');
+  assert.equal(fmtMargen(null), '—');
 });

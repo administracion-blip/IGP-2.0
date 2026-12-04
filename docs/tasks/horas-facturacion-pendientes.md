@@ -18,3 +18,4 @@ Rama: `feature/horas-facturacion-rediseno` (sale de `main` tras fusionar Control
 
 - **PDF**: el total de «Horas cuadradas» del PDF suma el cuadrante de todos los locales con Factorial (también los que no tienen ratio), mientras que en pantalla el margen solo cuenta locales con ratio. Conviene alinearlo después (no se toca el Excel ni el PDF en este rediseño, salvo el rango calculado).
 - **Control de excepciones**: migrarlo a las piezas compartidas de `ui/` (`HojaPantallaCompleta`, `ResumenFiltrosMovil`, `BarraFijaInferior`, `CabeceraPagina`) en otra rama.
+- **Formatos de exportación**: Excel y PDF siguen con ormatEur/ormatHoras; podrían adoptar mtEur/mtHoras (miles con punto) en otra rama. En pantalla ya se usan los nuevos.

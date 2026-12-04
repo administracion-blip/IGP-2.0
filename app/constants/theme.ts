@@ -51,6 +51,16 @@ export const statusColors = {
 } as const;
 
 /**
+ * Fondos suaves de las celdas de franjas (Horas por facturación): de menos a más horas.
+ * `medio` reutiliza `colors.accentMuted`.
+ */
+export const escalaFranjas = {
+  bajo: '#f0f9ff',
+  medio: colors.accentMuted,
+  alto: '#bae6fd',
+} as const;
+
+/**
  * Paleta de la pantalla MIA. No sustituye a `colors`: el resto de la app sigue en sky.
  * Los fondos claros son el lavado de cada estado, para avisos y semáforo.
  */
