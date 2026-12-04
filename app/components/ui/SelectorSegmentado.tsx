@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -11,7 +11,7 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MIN_TOUCH, SPACING } from '../../constants/layout';
-import { fontFamily, fontSizes, radius } from '../../constants/theme';
+import { colors, fontFamily, fontSizes, radius, shadowCard } from '../../constants/theme';
 
 const ROSA = ['#ec4899', '#f43f5e'] as const;
 const AMBAR = ['#f59e0b', '#d97706'] as const;
@@ -19,7 +19,7 @@ const AMBAR = ['#f59e0b', '#d97706'] as const;
 export type OpcionSegmento = {
   id: string;
   titulo: string;
-  icono?: keyof typeof MaterialIcons.glyphMap;
+  icono?: ComponentProps<typeof MaterialIcons>['name'];
 };
 
 type Caja = { x: number; ancho: number };
@@ -28,8 +28,8 @@ type Props = {
   opciones: OpcionSegmento[];
   valorId: string;
   onCambiar: (id: string) => void;
-  /** La pastilla pasa a ámbar. El selector no es un botón de acción. */
-  tono?: 'rosa' | 'ambar';
+  /** `neutro`: pastilla blanca sobre pista gris. Rosa y ámbar siguen siendo la pastilla de color. */
+  tono?: 'rosa' | 'ambar' | 'neutro';
   accessibilityLabel?: string;
 };
 
@@ -67,6 +67,7 @@ export function SelectorSegmentado({
     };
   }, []);
 
+  const neutro = tono === 'neutro';
   const indice = Math.max(0, opciones.findIndex((opcion) => opcion.id === valorId));
   const caja = cajas[indice];
 
@@ -88,7 +89,11 @@ export function SelectorSegmentado({
   }, [caja, reducir, x]);
 
   return (
-    <View style={styles.pista} accessibilityRole="tablist" accessibilityLabel={accessibilityLabel}>
+    <View
+      style={[styles.pista, neutro && styles.pistaNeutra]}
+      accessibilityRole="tablist"
+      accessibilityLabel={accessibilityLabel}
+    >
       <View
         style={styles.fila}
         onLayout={(e) => {
@@ -118,8 +123,20 @@ export function SelectorSegmentado({
               }}
               style={({ pressed }) => [styles.opcion, pressed && styles.opcionPulsada]}
             >
-              {opcion.icono ? <MaterialIcons name={opcion.icono} size={18} color="#475569" /> : null}
-              <Text style={[styles.texto, styles.textoPista]} numberOfLines={1}>
+              {opcion.icono ? (
+                <MaterialIcons
+                  name={opcion.icono}
+                  size={18}
+                  color={neutro && activa ? colors.textStrong : '#475569'}
+                />
+              ) : null}
+              <Text
+                style={[
+                  styles.texto,
+                  neutro ? (activa ? styles.textoNeutroActivo : styles.textoNeutro) : styles.textoPista,
+                ]}
+                numberOfLines={1}
+              >
                 {opcion.titulo}
               </Text>
             </Pressable>
@@ -128,26 +145,34 @@ export function SelectorSegmentado({
         {caja && caja.ancho > 0 && anchoFila > 0 ? (
           <Animated.View
             pointerEvents="none"
-            style={[styles.pastilla, { width: caja.ancho, transform: [{ translateX: x }] }]}
+            style={[
+              styles.pastilla,
+              neutro ? styles.pastillaNeutra : styles.pastillaColor,
+              { width: caja.ancho, transform: [{ translateX: x }] },
+            ]}
           >
-            <LinearGradient
-              colors={tono === 'ambar' ? AMBAR : ROSA}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-            <Animated.View
-              style={[styles.rotuloBlanco, { width: anchoFila, transform: [{ translateX: xInverso }] }]}
-            >
-              {opciones.map((opcion) => (
-                <View key={opcion.id} style={styles.opcion}>
-                  {opcion.icono ? <MaterialIcons name={opcion.icono} size={18} color="#ffffff" /> : null}
-                  <Text style={[styles.texto, styles.textoPastilla]} numberOfLines={1}>
-                    {opcion.titulo}
-                  </Text>
-                </View>
-              ))}
-            </Animated.View>
+            {neutro ? null : (
+              <>
+                <LinearGradient
+                  colors={tono === 'ambar' ? AMBAR : ROSA}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <Animated.View
+                  style={[styles.rotuloBlanco, { width: anchoFila, transform: [{ translateX: xInverso }] }]}
+                >
+                  {opciones.map((opcion) => (
+                    <View key={opcion.id} style={styles.opcion}>
+                      {opcion.icono ? <MaterialIcons name={opcion.icono} size={18} color="#ffffff" /> : null}
+                      <Text style={[styles.texto, styles.textoPastilla]} numberOfLines={1}>
+                        {opcion.titulo}
+                      </Text>
+                    </View>
+                  ))}
+                </Animated.View>
+              </>
+            )}
           </Animated.View>
         ) : null}
       </View>
@@ -158,10 +183,11 @@ export function SelectorSegmentado({
 const styles = StyleSheet.create({
   pista: {
     alignSelf: 'stretch',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.navActive,
     borderRadius: radius.pill,
     padding: SPACING.xs,
   },
+  pistaNeutra: { borderRadius: radius.lg },
   fila: {
     flexDirection: 'row',
     position: 'relative',
@@ -172,7 +198,13 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     borderRadius: radius.pill,
-    overflow: 'hidden',
+  },
+  pastillaColor: { zIndex: 2, overflow: 'hidden' },
+  pastillaNeutra: {
+    zIndex: 0,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    ...shadowCard(),
   },
   rotuloBlanco: {
     position: 'absolute',
@@ -182,6 +214,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   opcion: {
+    zIndex: 1,
     flex: 1,
     minWidth: 0,
     minHeight: MIN_TOUCH,
@@ -200,4 +233,6 @@ const styles = StyleSheet.create({
   },
   textoPista: { color: '#475569' },
   textoPastilla: { color: '#ffffff' },
+  textoNeutro: { color: colors.textSecondary, fontWeight: '500' },
+  textoNeutroActivo: { color: colors.textStrong, fontWeight: '600' },
 });

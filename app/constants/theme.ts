@@ -79,6 +79,41 @@ export const miaColors = {
   dangerBorder: '#FECACA',
 } as const;
 
+/**
+ * Colores de Control de excepciones. Mismos hex que ya usaban la tabla y los PDF.
+ * `tipo` pinta invitaciones, promociones, descuentos, anulaciones y consumo.
+ * `motivo` pinta la etiqueta de motivo (también en el PDF).
+ */
+export const excepcionColors = {
+  tipo: {
+    invitacion: { bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
+    promocion: { bg: '#ede9fe', text: '#5b21b6', border: '#c4b5fd' },
+    descuento: { bg: '#fef3c7', text: '#92400e', border: '#fde68a' },
+    anulacion: { bg: '#fee2e2', text: '#991b1b', border: '#fecaca' },
+    consumo: { bg: '#ecfeff', text: '#0e7490', border: '#a5f3fc' },
+  },
+  motivo: {
+    invitacion: { bg: '#d1fae5', text: '#047857', border: '#6ee7b7' },
+    cortesia: { bg: '#f3e8ff', text: '#6b21a8', border: '#d8b4fe' },
+    descuentoManual: { bg: '#ffedd5', text: '#c2410c', border: '#fdba74' },
+    documentoAnulado: { bg: '#fee2e2', text: '#b91c1c', border: '#fca5a5' },
+    lineaAnulada: { bg: '#fce7f3', text: '#be185d', border: '#f9a8d4' },
+    promocion: { bg: '#ede9fe', text: '#5b21b6', border: '#c4b5fd' },
+    consumo: { bg: '#ecfeff', text: '#0e7490', border: '#a5f3fc' },
+    paleta: [
+      { bg: '#ede9fe', text: '#5b21b6', border: '#c4b5fd' },
+      { bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc' },
+      { bg: '#ecfccb', text: '#4d7c0f', border: '#bef264' },
+      { bg: '#fef9c3', text: '#a16207', border: '#fde047' },
+      { bg: '#f3e8ff', text: '#7e22ce', border: '#d8b4fe' },
+      { bg: '#cffafe', text: '#0e7490', border: '#67e8f9' },
+      { bg: '#ffe4e6', text: '#be123c', border: '#fda4af' },
+      { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1' },
+    ],
+    defecto: { bg: '#f8fafc', text: '#64748b', border: '#e2e8f0' },
+  },
+} as const;
+
 export const radius = {
   sm: 6,
   md: 10,
