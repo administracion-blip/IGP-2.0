@@ -6,18 +6,19 @@
  * Permisos:
  *  - albaranes.ver
  *  - albaranes.subir
- *  - albaranes.confirmar (escribe en Ágora; incluye la confirmación rápida en lote)
+ *  - albaranes.confirmar (escribe en Ágora; incluye la confirmación rápida en lote
+ *    y cancelar un envío que se quedó en `enviando`)
  *  - albaranes.configurar
  *  - ajustes.sincronizaciones.pedidos_proveedor (tarjeta de Ajustes → Sincronizaciones)
  *
  * Primero el permiso; después el alcance por almacén con `permiteAlmacen`, con
  * el almacén del lote o del albarán (403 con `MENSAJE_SIN_ACCESO_LOCAL`).
- * Nada escribe en Ágora: proveedores y pedidos solo se leen.
+ * Solo la confirmación (plan F, `albaranes.confirmar`) escribe en Ágora.
  */
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { requireAnyPermission, requirePermission } from '../middleware/auth.js';
-import { responderError } from '../lib/http/responderError.js';
+import { mensajeSeguro, responderError } from '../lib/http/responderError.js';
 import { MENSAJE_SIN_ACCESO_LOCAL } from '../lib/alcance.js';
 import { permiteAlmacen } from '../lib/alcanceAlmacenes.js';
 import { buildMapaLocalAlmacen } from '../lib/mia/localAlmacen.js';
@@ -118,6 +119,7 @@ import {
   aplicarRevision,
   calcularVista,
 } from '../lib/albaranes/revision.js';
+import { MAX_LOTE, confirmableVista, confirmarAlbaran, liberarEnvio } from '../lib/albaranes/confirmar.js';
 
 const router = Router();
 
@@ -578,6 +580,9 @@ async function vistaAlbaran(meta) {
     incidencias: incidencias.map(aIncidencia),
     faltas: revision.faltas,
     comparacion: revision.comparacion,
+    confirmable: confirmableVista(meta, lineas, pedido.pedido, {
+      pedidoNoEncontrado: pedido.noEncontrado && meta.sinPedido !== true,
+    }),
   };
 }
 
@@ -901,6 +906,72 @@ router.put(`${BASE}/albaranes/:albaranId/equivalencia`, requirePermission('albar
     return res.json({ equivalencia });
   } catch (err) {
     return responderError(res, err, { mensaje: 'Error guardando la equivalencia' });
+  }
+});
+
+// ─── Confirmación en Ágora (checkpoint F) ───
+
+router.post(`${BASE}/albaranes/:albaranId/confirmar`, requirePermission('albaranes.confirmar'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const version = req.body?.version;
+    if (typeof version !== 'string' || !version) {
+      return res.status(400).json({ error: 'Falta la versión del albarán' });
+    }
+    await confirmarAlbaran(meta, { version, usuarioId: usuarioId(req) });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error confirmando el albarán' });
+  }
+});
+
+router.post(`${BASE}/albaranes/:albaranId/liberar-envio`, requirePermission('albaranes.confirmar'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const version = req.body?.version;
+    if (typeof version !== 'string' || !version) {
+      return res.status(400).json({ error: 'Falta la versión del albarán' });
+    }
+    await liberarEnvio(meta, { version, usuarioId: usuarioId(req) });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error cancelando el envío' });
+  }
+});
+
+router.post(`${BASE}/confirmar`, requirePermission('albaranes.confirmar'), async (req, res) => {
+  try {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'Indica los albaranes' });
+    if (ids.length > MAX_LOTE) return res.status(400).json({ error: `Como máximo ${MAX_LOTE} albaranes a la vez` });
+    const validos = ids.map(idValido);
+    if (validos.some((id) => !id)) return res.status(400).json({ error: 'Id de albarán no válido' });
+
+    const resultados = [];
+    for (const albaranId of [...new Set(validos)]) {
+      try {
+        const meta = await getAlbaran(albaranId);
+        if (!meta) {
+          resultados.push({ albaranId, ok: false, error: MENSAJE_ALBARAN_NO_ENCONTRADO });
+          continue;
+        }
+        if (!(await permiteAlmacen(req, meta.warehouseId))) {
+          resultados.push({ albaranId, ok: false, error: MENSAJE_SIN_ACCESO_LOCAL });
+          continue;
+        }
+        await confirmarAlbaran(meta, { usuarioId: usuarioId(req), comprobarVersion: false });
+        const tras = await getAlbaran(albaranId);
+        resultados.push({ albaranId, ok: true, agoraSerie: tras?.agoraSerie ?? null, agoraNumero: tras?.agoraNumero ?? null });
+      } catch (err) {
+        if (!err?.expose) req.log?.error?.({ err, albaranId }, '[albaranes-proveedor/confirmar] Error en el lote');
+        resultados.push({ albaranId, ok: false, error: mensajeSeguro(err, 'Error confirmando el albarán') });
+      }
+    }
+    return res.json({ resultados });
+  } catch (err) {
+    return responderError(res, err, { mensaje: 'Error confirmando los albaranes' });
   }
 });
 

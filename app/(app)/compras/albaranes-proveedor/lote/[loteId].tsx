@@ -282,6 +282,7 @@ export default function LoteAlbaranesScreen() {
             puedeListo: false,
             motivosNoListo: [],
           },
+          confirmable: data.confirmable ?? { ok: false, motivo: null, reintento: false },
         });
       })
       .catch((e) => {

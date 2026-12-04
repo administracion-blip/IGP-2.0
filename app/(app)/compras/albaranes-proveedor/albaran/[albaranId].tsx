@@ -40,6 +40,8 @@ import {
   borradorDesde,
   borrarIncidencia,
   cargarAlbaran,
+  confirmarAlbaran,
+  liberarEnvioAlbaran,
   crearIncidencia,
   enlazarPedido,
   faltasVisibles,
@@ -55,6 +57,7 @@ import {
   rutaAlbaran,
   rutaLote,
   textoClavePedido,
+  textoAgora,
   textoDuplicado,
   textoPedido,
   textosAvisos,
@@ -98,7 +101,8 @@ export default function AlbaranProveedorScreen() {
   const puedeVer = hasPermiso('albaranes.ver');
   const puedeSubir = hasPermiso('albaranes.subir');
   const puedeConfirmar = hasPermiso('albaranes.confirmar');
-  const { isPhone, isDesktop, shouldStackPanels } = useBreakpoint();
+  const { isPhone, isDesktop, isTablet, isLandscape, shouldStackPanels } = useBreakpoint();
+  const tresPartes = !shouldStackPanels && (isDesktop || (isTablet && isLandscape));
   const { confirmar, ConfirmarView } = useConfirmar();
   const { productos, loading: cargandoCatalogo, lastFetch, recargar: recargarProductos } = useProductosCache();
 
@@ -107,6 +111,8 @@ export default function AlbaranProveedorScreen() {
   const [guardando, setGuardando] = useState(false);
   const [avisoGuardado, setAvisoGuardado] = useState<{ tipo: 'ok' | 'error' | 'guardando'; texto: string } | null>(null);
   const [ocupadoInc, setOcupadoInc] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
+  const [liberando, setLiberando] = useState(false);
   const [equivalenciaClave, setEquivalenciaClave] = useState<string | null>(null);
   const [recordadas, setRecordadas] = useState<Set<string>>(new Set());
   const [cargando, setCargando] = useState(true);
@@ -127,6 +133,11 @@ export default function AlbaranProveedorScreen() {
   const datosRef = useRef<RespuestaAlbaran | null>(null);
   const guardandoRef = useRef(false);
   const pendienteGuardadoRef = useRef(false);
+  const guardadoEnCursoRef = useRef<Promise<void> | null>(null);
+  /** Un fallo reintenta el guardado en bucle: confirmar deja de esperar al primero. */
+  const guardadoFallidoRef = useRef(false);
+  /** Evita abrir a la vez confirmar y cancelar envío: comparten el mismo diálogo. */
+  const accionAgoraRef = useRef(false);
   const versionRef = useRef<string | null>(null);
   const catalogoPedidoRef = useRef(false);
 
@@ -508,6 +519,10 @@ export default function AlbaranProveedorScreen() {
       return;
     }
     guardandoRef.current = true;
+    let terminar = () => {};
+    guardadoEnCursoRef.current = new Promise<void>((resolve) => {
+      terminar = resolve;
+    });
     setGuardando(true);
     marcarSucio(false);
     setAvisoGuardado({ tipo: 'guardando', texto: 'Guardando…' });
@@ -523,6 +538,7 @@ export default function AlbaranProveedorScreen() {
       integrar(r, mas ? 'conservar' : 'sustituir');
       if (!mas) setAvisoGuardado({ tipo: 'ok', texto: 'Guardado' });
     } catch (e) {
+      guardadoFallidoRef.current = true;
       marcarSucio(true);
       const texto = errorMessage(e, 'No se pudo guardar');
       setAvisoGuardado({ tipo: 'error', texto });
@@ -530,6 +546,7 @@ export default function AlbaranProveedorScreen() {
     } finally {
       guardandoRef.current = false;
       setGuardando(false);
+      terminar();
       if (pendienteGuardadoRef.current || sucioRef.current) {
         pendienteGuardadoRef.current = false;
         void guardarAuto();
@@ -592,6 +609,120 @@ export default function AlbaranProveedorScreen() {
       return false;
     } finally {
       setOcupadoInc(false);
+    }
+  };
+
+  // ── Confirmación en Ágora ──
+
+  /** Espera el guardado en curso y, si queda algo sin guardar, lo lanza. `false` si no quedó limpio. */
+  const asegurarCambiosGuardados = async (): Promise<boolean> => {
+    guardadoFallidoRef.current = false;
+    const esperarGuardado = async () => {
+      while (guardandoRef.current && guardadoEnCursoRef.current && !guardadoFallidoRef.current) {
+        await guardadoEnCursoRef.current;
+      }
+    };
+    await esperarGuardado();
+    if (sucioRef.current && !guardadoFallidoRef.current) {
+      await guardarAuto();
+      await esperarGuardado();
+    }
+    return !(guardadoFallidoRef.current || sucioRef.current || guardandoRef.current);
+  };
+
+  const confirmarEnAgora = async () => {
+    const d = datosRef.current;
+    if (!d || !puedeConfirmar || confirmando || liberando || accionAgoraRef.current) return;
+    const reintento = d.confirmable.reintento;
+    if (!d.confirmable.ok && !reintento) return;
+    accionAgoraRef.current = true;
+    try {
+      const ok = reintento
+        ? await confirmar(
+            'Comprobar envío',
+            'Ágora no respondió al último envío. IGP comprobará si lo recibió y, si no, lo enviará de nuevo con el mismo número.',
+            { confirmarLabel: 'Comprobar envío' },
+          )
+        : await confirmar(
+            'Confirmar en Ágora',
+            'Se creará el albarán de entrada en Ágora y se sumará al stock del almacén. Si está enlazado al pedido, Ágora lo marcará como servido. No se puede deshacer desde IGP.',
+            { confirmarLabel: 'Confirmar' },
+          );
+      if (!ok) return;
+
+      setConfirmando(true);
+      setMensaje(null);
+      if (!(await asegurarCambiosGuardados())) {
+        setMensaje({ tipo: 'error', texto: 'No se han podido guardar los cambios. Revísalos antes de confirmar.' });
+        return;
+      }
+      const actual = datosRef.current;
+      if (!actual) return;
+      if (!actual.confirmable.ok && !actual.confirmable.reintento) {
+        setMensaje({ tipo: 'error', texto: actual.confirmable.motivo ?? 'El albarán ya no se puede confirmar.' });
+        return;
+      }
+      try {
+        const r = await confirmarAlbaran(actual.albaran.albaranId, actual.albaran.actualizadoEn);
+        seqRef.current += 1;
+        integrar(r, 'sustituir');
+        const ref = textoAgora(r.albaran);
+        setMensaje({ tipo: 'ok', texto: ref ? `Creado en Ágora como ${ref}` : 'Creado en Ágora.' });
+      } catch (e) {
+        const texto = errorMessage(e, 'No se pudo confirmar el albarán en Ágora');
+        await cargar(true);
+        setMensaje({ tipo: 'error', texto });
+      }
+    } finally {
+      accionAgoraRef.current = false;
+      setConfirmando(false);
+    }
+  };
+
+  const cancelarEnvio = async () => {
+    const d = datosRef.current;
+    if (!d || !puedeConfirmar || d.albaran.estado !== 'enviando') return;
+    if (confirmando || liberando || guardando || accionAgoraRef.current) return;
+    accionAgoraRef.current = true;
+    try {
+      const ok = await confirmar(
+        'Cancelar envío',
+        'IGP mirará si Ágora creó el albarán. Si lo creó, quedará como enviado. Si no, vuelve a revisión y el número usado no se reutiliza. El stock que Ágora haya movido no se deshace desde aquí.',
+        { variant: 'danger', confirmarLabel: 'Cancelar envío' },
+      );
+      if (!ok) return;
+
+      setLiberando(true);
+      setMensaje(null);
+      if (!(await asegurarCambiosGuardados())) {
+        setMensaje({ tipo: 'error', texto: 'No se han podido guardar los cambios. Revísalos antes de cancelar el envío.' });
+        return;
+      }
+      const actual = datosRef.current;
+      if (!actual || actual.albaran.estado !== 'enviando') {
+        setMensaje({ tipo: 'error', texto: 'El albarán ya no está en envío.' });
+        return;
+      }
+      try {
+        const r = await liberarEnvioAlbaran(actual.albaran.albaranId, actual.albaran.actualizadoEn);
+        seqRef.current += 1;
+        integrar(r, 'sustituir');
+        if (r.albaran.estado === 'creado_en_agora') {
+          const ref = textoAgora(r.albaran);
+          setMensaje({ tipo: 'ok', texto: `Ágora ya lo tenía: queda como ${ref ?? 'enviado'}` });
+        } else if (r.albaran.estado === 'listo_confirmar') {
+          setMensaje({ tipo: 'ok', texto: 'Envío cancelado. Al confirmar se usará otro número.' });
+        } else {
+          setMensaje({ tipo: 'ok', texto: 'Envío actualizado.' });
+        }
+      } catch (e) {
+        const texto = errorMessage(e, 'No se pudo cancelar el envío');
+        await cargar(true);
+        setMensaje({ tipo: 'error', texto });
+      }
+    } finally {
+      accionAgoraRef.current = false;
+      setLiberando(false);
     }
   };
 
@@ -688,9 +819,20 @@ export default function AlbaranProveedorScreen() {
   }
 
   const estadoVinculable = ESTADOS_VINCULO.includes(al.estado);
-  const puedeVincular = puedeSubir && estadoVinculable;
-  const puedeProveedor = puedeSubir && ESTADOS_PROVEEDOR.includes(al.estado);
-  const puedeEditar = puedeSubir && ESTADOS_REVISION.includes(al.estado);
+  const bloqueadoAgora = confirmando || liberando;
+  const puedeVincular = puedeSubir && estadoVinculable && !bloqueadoAgora;
+  const puedeProveedor = puedeSubir && ESTADOS_PROVEEDOR.includes(al.estado) && !bloqueadoAgora;
+  const puedeEditar = puedeSubir && ESTADOS_REVISION.includes(al.estado) && !bloqueadoAgora;
+  const enAgora = al.estado === 'creado_en_agora' ? textoAgora(al) : null;
+  const reintentoAgora = datos.confirmable.reintento;
+  const confirmarHabilitado =
+    (datos.confirmable.ok || reintentoAgora) && !guardando && !bloqueadoAgora && ocupado == null && !ocupadoInc;
+  const puedeCancelarEnvio = puedeConfirmar && al.estado === 'enviando';
+  const cancelarHabilitado = puedeCancelarEnvio && reintentoAgora && !guardando && !bloqueadoAgora;
+  const motivoNoConfirmable =
+    datos.confirmable.ok || reintentoAgora
+      ? null
+      : datos.confirmable.motivo ?? (al.duplicado ? textoDuplicado(al.duplicado) : null);
   const motivoBloqueo = !puedeSubir
     ? null
     : enCurso
@@ -831,6 +973,7 @@ export default function AlbaranProveedorScreen() {
             onAceptar={(clave, recordar) => void aceptarLinea(clave, recordar)}
             onAceptarCuadran={(claves) => void aceptarCuadran(claves)}
             onTerminarCampo={() => void guardarAuto()}
+            totalesLeidos={al.totalesLeidos}
           />
         ) : null}
       </Seccion>
@@ -902,7 +1045,7 @@ export default function AlbaranProveedorScreen() {
         <View style={styles.cuerpoFila}>
           <View style={styles.columnaVisor}>{visor(true)}</View>
           <ScrollView
-            style={[styles.columnaDatos, isDesktop ? styles.columnaDatosAncha : styles.flex1]}
+            style={[styles.columnaDatos, tresPartes ? styles.columnaDatosTres : isDesktop ? styles.columnaDatosAncha : styles.flex1]}
             contentContainerStyle={styles.columnaDatosContent}
           >
             {bloques}
@@ -918,14 +1061,51 @@ export default function AlbaranProveedorScreen() {
           <Text style={[styles.pieText, avisoGuardado.tipo === 'error' && styles.errorText]}>{avisoGuardado.texto}</Text>
         ) : null}
         <View style={styles.flex1} />
-        {puedeConfirmar ? (
-          <TouchableOpacity disabled accessibilityState={{ disabled: true }} accessibilityRole="button" style={styles.btnConfirmar}>
-            <Text style={styles.btnConfirmarTitulo}>Confirmar</Text>
-            <Text style={styles.btnConfirmarTexto}>
-              {al.duplicado ? `${textoDuplicado(al.duplicado)}. ` : ''}
-              La confirmación en Ágora llega en el siguiente paso
+        {al.estado === 'creado_en_agora' ? (
+          <View style={styles.enAgora}>
+            <MaterialIcons name="check-circle" size={16} color={colors.success} />
+            <Text style={styles.enAgoraText}>
+              En Ágora: {enAgora ?? '—'}
+              {al.confirmadoEn ? ` · ${formatCreadoEn(al.confirmadoEn)}` : ''}
             </Text>
-          </TouchableOpacity>
+          </View>
+        ) : puedeConfirmar ? (
+          <View style={styles.pieAcciones}>
+            {puedeCancelarEnvio ? (
+              <TouchableOpacity
+                disabled={!cancelarHabilitado}
+                accessibilityState={{ disabled: !cancelarHabilitado, busy: liberando }}
+                accessibilityRole="button"
+                accessibilityLabel="Cancelar envío"
+                onPress={() => void cancelarEnvio()}
+                style={[styles.btnCancelarEnvio, !cancelarHabilitado && !liberando && styles.btnOff]}
+              >
+                {liberando ? (
+                  <ActivityIndicator size="small" color={colors.danger} />
+                ) : (
+                  <MaterialIcons name="undo" size={16} color={cancelarHabilitado ? colors.danger : colors.textMuted} />
+                )}
+                <Text style={[styles.btnCancelarEnvioText, !cancelarHabilitado && !liberando && styles.btnCancelarEnvioTextOff]}>
+                  Cancelar envío
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              disabled={!confirmarHabilitado}
+              accessibilityState={{ disabled: !confirmarHabilitado, busy: confirmando }}
+              accessibilityRole="button"
+              onPress={() => void confirmarEnAgora()}
+              style={[styles.btnConfirmar, (confirmarHabilitado || confirmando) && styles.btnConfirmarActivo]}
+            >
+              <View style={styles.btnConfirmarFila}>
+                {confirmando ? <ActivityIndicator size="small" color={colors.surface} /> : null}
+                <Text style={[styles.btnConfirmarTitulo, (confirmarHabilitado || confirmando) && styles.btnConfirmarTituloActivo]}>
+                  {reintentoAgora ? 'Comprobar envío' : 'Confirmar'}
+                </Text>
+              </View>
+              {motivoNoConfirmable ? <Text style={styles.btnConfirmarTexto}>{motivoNoConfirmable}</Text> : null}
+            </TouchableOpacity>
+          </View>
         ) : null}
       </View>
 
@@ -1000,6 +1180,7 @@ const styles = StyleSheet.create({
   columnaVisor: { flex: 1, minWidth: 0, padding: SPACING.lg },
   columnaDatos: { borderLeftWidth: 1, borderLeftColor: colors.border, backgroundColor: colors.bg },
   columnaDatosAncha: { flexGrow: 1.15, flexShrink: 1, flexBasis: 560, minWidth: 420, maxWidth: 820 },
+  columnaDatosTres: { flex: 2, minWidth: 0 },
   columnaDatosContent: { padding: SPACING.lg, paddingBottom: SPACING.xl },
   pie: {
     flexDirection: 'row',
@@ -1056,6 +1237,28 @@ const styles = StyleSheet.create({
   totalText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[13], color: colors.textStrong },
   motivos: { fontSize: fontSizes[12], color: colors.textMuted },
   btnOff: { opacity: 0.55 },
+  pieAcciones: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: SPACING.sm,
+  },
+  btnCancelarEnvio: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    backgroundColor: colors.surface,
+  },
+  btnCancelarEnvioText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[13], color: colors.danger },
+  btnCancelarEnvioTextOff: { color: colors.textMuted },
   btnConfirmar: {
     borderWidth: 1,
     borderColor: colors.borderStrong,
@@ -1065,9 +1268,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
     gap: 2,
     opacity: 0.85,
+    minHeight: MIN_TOUCH,
+    justifyContent: 'center',
+    maxWidth: 420,
   },
+  btnConfirmarActivo: { backgroundColor: colors.accent, borderColor: colors.accent, opacity: 1 },
+  btnConfirmarFila: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   btnConfirmarTitulo: { fontFamily: fontFamily.semibold, fontSize: fontSizes[13], color: colors.textMuted },
+  btnConfirmarTituloActivo: { color: colors.surface, fontSize: fontSizes[14] },
   btnConfirmarTexto: { fontFamily: fontFamily.regular, fontSize: fontSizes[12], color: colors.textSecondary },
+  enAgora: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: MIN_TOUCH },
+  enAgoraText: { fontFamily: fontFamily.semibold, fontSize: fontSizes[13], color: colors.success },
   vacioText: { fontSize: fontSizes[13], color: colors.textMuted },
   errorText: { flexShrink: 1, fontSize: fontSizes[13], color: colors.danger },
   barraError: {

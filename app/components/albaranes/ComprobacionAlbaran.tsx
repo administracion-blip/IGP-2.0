@@ -7,7 +7,6 @@ import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { formatFecha } from '../../utils/formatFecha';
 import { formatMoneda } from '../../utils/formatMoneda';
 import { InputFecha } from '../InputFecha';
-import { estiloCampoFechaCompacto } from '../RangoFechas';
 import {
   textoDuplicado,
   type AlbaranDetalle,
@@ -31,7 +30,41 @@ type Props = {
   onAbrirDuplicado?: (albaranId: string) => void;
 };
 
-/** Cabecera en una fila de chips. Nº y fecha se editan en el propio chip. */
+/** El campo compacto lee `style.height` del objeto, no de una entrada de StyleSheet. */
+const fechaPlana = {
+  width: '100%' as const,
+  height: 26,
+  minHeight: 26,
+  fontSize: fontSizes[13],
+  borderWidth: 0,
+  borderRadius: 0,
+  backgroundColor: 'transparent',
+  paddingHorizontal: 0,
+};
+
+/** «02/12» a partir de una fecha ya formateada dd/mm/aaaa. */
+function fechaCorta(iso: string | null | undefined): string | null {
+  const impresa = formatFecha(iso);
+  if (!iso || impresa === '—') return null;
+  return /^\d{2}\/\d{2}\//.test(impresa) ? impresa.slice(0, 5) : impresa;
+}
+
+function textoDuplicadoCorto(estado: EstadoComprobacion): string {
+  if (estado === 'ok') return 'Sin duplicado';
+  if (estado === 'error') return 'Repetido';
+  return '';
+}
+
+function CeldaCifra({ etiqueta, valor, fuerte }: { etiqueta: string; valor: string; fuerte?: boolean }) {
+  return (
+    <View style={[styles.chip, styles.chipIgual]}>
+      <Text style={styles.chipLabel}>{etiqueta}</Text>
+      <Text style={[styles.totalValor, fuerte && styles.totalFuerte]} numberOfLines={1}>{valor}</Text>
+    </View>
+  );
+}
+
+/** Cabecera en dos filas: documento arriba, cifras y duplicado abajo. */
 export function ComprobacionAlbaran({
   albaran,
   comprobacion,
@@ -50,20 +83,21 @@ export function ComprobacionAlbaran({
   const [duplicadoAbierto, setDuplicadoAbierto] = useState(false);
   const dup = porClave.get('duplicado');
   const puedeEditar = editable === true;
+  const impresa = fechaCorta(albaran.fechaProveedor);
+  const dupCorto = dup ? textoDuplicadoCorto(dup.estado) : '';
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.chips}>
+      <View style={styles.fila}>
         <TouchableOpacity
-          style={styles.chip}
+          style={[styles.chip, styles.chipAncho]}
           onPress={() => editorProveedor && setProveedorAbierto((v) => !v)}
           disabled={!editorProveedor}
         >
           <Text style={styles.chipLabel}>Proveedor</Text>
           <Text style={styles.chipValor} numberOfLines={1}>{albaran.proveedorNombre || 'Sin proveedor'}</Text>
         </TouchableOpacity>
-
-        <View style={styles.chip}>
+        <View style={[styles.chip, styles.chipIgual]}>
           <Text style={styles.chipLabel}>Nº</Text>
           <TextInput
             style={[styles.chipInput, Platform.OS === 'web' ? (inputCursorStyle as TextStyle) : null]}
@@ -77,9 +111,8 @@ export function ComprobacionAlbaran({
             {...inputCursorProps}
           />
         </View>
-
-        <View style={styles.chip}>
-          <Text style={styles.chipLabel}>Fecha</Text>
+        <View style={[styles.chip, styles.chipFecha]}>
+          <Text style={styles.chipLabel} numberOfLines={1}>{impresa ? `Fecha · impresa ${impresa}` : 'Fecha'}</Text>
           <InputFecha
             compact
             editable={puedeEditar && !!onFecha}
@@ -88,22 +121,29 @@ export function ComprobacionAlbaran({
               onFecha?.(iso);
               onTerminarCampo?.();
             }}
-            style={estiloCampoFechaCompacto}
+            style={fechaPlana}
           />
-          <Text style={styles.chipExtra}>Impresa {formatFecha(albaran.fechaProveedor)}</Text>
         </View>
-
-        <View style={styles.chip}>
-          <Text style={styles.chipLabel}>Totales</Text>
-          <Text style={styles.chipValor}>
-            {`Base ${formatMoneda(t?.base)} · IVA ${formatMoneda(t?.iva)} · ${formatMoneda(t?.total)}`}
-          </Text>
-        </View>
-
+      </View>
+      <View style={styles.fila}>
+        <CeldaCifra etiqueta="Base" valor={formatMoneda(t?.base, { sinSimbolo: true })} />
+        <CeldaCifra etiqueta="IVA" valor={formatMoneda(t?.iva, { sinSimbolo: true })} />
+        <CeldaCifra etiqueta="Total" valor={formatMoneda(t?.total, { sinSimbolo: true })} fuerte />
         {dup ? (
-          <TouchableOpacity style={styles.chip} onPress={() => setDuplicadoAbierto((v) => !v)}>
+          <TouchableOpacity
+            style={[styles.chip, styles.chipIgual]}
+            onPress={() => albaran.duplicado && setDuplicadoAbierto((v) => !v)}
+            disabled={!albaran.duplicado}
+            accessibilityLabel={dup.texto || 'Duplicado'}
+          >
             <Text style={styles.chipLabel}>Duplicado</Text>
-            <Text style={[styles.chipValor, textoColor(dup.estado)]}>{dup.texto || '—'}</Text>
+            <View style={styles.dupValor}>
+              {dup.estado === 'ok' ? <MaterialIcons name="check-circle" size={14} color={colors.success} /> : null}
+              {dup.estado === 'error' ? <MaterialIcons name="content-copy" size={14} color={colors.danger} /> : null}
+              <Text style={[styles.chipValor, styles.dupTexto, textoColor(dup.estado)]} numberOfLines={1}>
+                {dupCorto || dup.texto || '—'}
+              </Text>
+            </View>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -147,31 +187,50 @@ export function BannerDuplicado({ duplicado, onAbrir }: { duplicado: Duplicado; 
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: SPACING.sm },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.xs },
+  wrap: { gap: 6 },
+  fila: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
   chip: {
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.sm,
     backgroundColor: colors.bg,
     paddingHorizontal: 8,
-    paddingVertical: 4,
-    minWidth: 88,
-    maxWidth: 280,
-    gap: 2,
+    paddingVertical: 3,
+    minWidth: 0,
+    gap: 1,
+    justifyContent: 'center',
   },
+  chipAncho: { flex: 2 },
+  chipFecha: { flex: 1.3 },
+  chipIgual: { flex: 1 },
   chipLabel: { fontSize: 10, color: colors.textMuted, fontFamily: fontFamily.semibold, letterSpacing: 0.3 },
-  chipValor: { fontSize: fontSizes[13], color: colors.textStrong, fontFamily: fontFamily.medium },
-  chipExtra: { fontSize: 11, color: colors.textMuted },
+  chipValor: {
+    minHeight: 26,
+    fontSize: fontSizes[13],
+    lineHeight: 26,
+    color: colors.textStrong,
+    fontFamily: fontFamily.medium,
+  },
   chipInput: {
-    minHeight: 28,
+    minHeight: 26,
+    height: 26,
     paddingVertical: 0,
+    paddingHorizontal: 0,
     fontSize: fontSizes[13],
     color: colors.textStrong,
     fontFamily: fontFamily.medium,
   },
+  totalValor: {
+    minHeight: 26,
+    fontSize: fontSizes[13],
+    lineHeight: 26,
+    color: colors.textStrong,
+    fontFamily: fontFamily.medium,
+  },
+  totalFuerte: { fontFamily: fontFamily.semibold },
+  dupValor: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 },
+  dupTexto: { flex: 1, minWidth: 0 },
   editor: { position: 'relative', zIndex: 3 },
-  fila: { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm },
   icono: { width: 22, paddingTop: 1, alignItems: 'center' },
   cuerpo: { flex: 1, minWidth: 0, gap: 2 },
   label: {

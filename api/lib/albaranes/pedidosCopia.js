@@ -146,6 +146,7 @@ export function aPedidoVista(meta, lineas, estadoSync) {
       deliveredQuantity: l.deliveredQuantity ?? 0,
       pendienteQuantity: pendienteDe(l),
       price: l.price ?? null,
+      vatRate: l.vatRate ?? null,
     })),
   };
 }

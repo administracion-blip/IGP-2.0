@@ -649,6 +649,8 @@ export function aResumen(meta) {
       ? meta.numCandidatos
       : (Array.isArray(meta.candidatos) ? meta.candidatos.length : 0),
     duplicado: aDuplicado(meta.duplicado),
+    agoraSerie: meta.agoraNumero != null ? nulo(meta.agoraSerie) : null,
+    agoraNumero: meta.agoraNumero ?? null,
   };
 }
 
@@ -667,6 +669,9 @@ export function aDetalle(meta, { config } = {}) {
     vinculoCalculadoEn: nulo(meta.vinculoCalculadoEn),
     lineasPrecargadas: nulo(meta.lineasPrecargadas),
     revisadoPor: nulo(meta.revisadoPor),
+    confirmadoPor: nulo(meta.confirmadoPor),
+    confirmadoEn: nulo(meta.confirmadoEn),
+    agoraNumeroReservado: meta.agoraNumeroReservado ?? null,
     numIncidencias: Number.isFinite(meta.numIncidencias) ? meta.numIncidencias : 0,
     faltas: (Array.isArray(meta.faltas) ? meta.faltas : []).map((f) => ({
       pedidoLineIndex: Number(f?.pedidoLineIndex),

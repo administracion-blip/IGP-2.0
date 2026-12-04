@@ -19,7 +19,25 @@ Confirmar en Ágora y hacer visible el módulo. Hasta aquí el botón Confirmar 
 11. **Duplicado.** Si `duplicado` está puesto, no se confirma. Justo antes de enviar se repite la búsqueda en directo con `exportIncomingDeliveryNotes` del día de `fechaAlbaran`. Si aparece el mismo proveedor y número, 409 y no se reserva número.
 12. **El pedido sigue abierto.** Si hay vínculo, se relee ese día en Ágora. Si el pedido no está o la línea ya no existe, 409. No se confirma contra la copia si la lectura en directo falla: se dice que Ágora no ha respondido y no se envía.
 
-## Lo que tienen que decir P1–P4
+## Resultados de las pruebas (03/12/2026)
+
+Almacén 1 (Almacén General), proveedor 126, artículo 3375, pedido PC-3829 (2 unidades), serie de prueba IGPT.
+
+- **Tipo de serie.** Una serie que no sea de albaranes de entrada da HTTP 500 «La serie 'X' no es del tipo adecuado». No se importa nada. `MIAAL` tiene que existir en Ágora con ese tipo.
+- **P3.** Pedido en `Draft`: HTTP 500 «Para servir cantidades en un pedido el estado debe ser distinto de Draft». No se importa nada. Hay que confirmar el pedido en Ágora antes.
+- **P1.** IGPT-1, `Confirmed: false`, 1 unidad con `DeliveredOrder`: HTTP 200 con cuerpo vacío. La exportación devuelve el albarán igual, con `DeliveredOrder`. El pedido pasa a `PartialDelivery` y `DeliveredQuantity` 1.
+- **P4.** IGPT-2, `Confirmed: true`, 1 unidad: HTTP 200 vacío. Se exporta con `Confirmed: true`. El pedido pasa a `Delivered` y `DeliveredQuantity` 2. `Confirmed` no cambia cómo se sirve el pedido.
+- **P2.** Sin hacer: el artículo no tiene otro formato.
+
+## Decisiones tras las pruebas
+
+- Serie `MIAAL` (la de `albaranes_config`).
+- Se envía `Confirmed: true`.
+- Pedido vinculado en `Draft`: no se confirma. El botón lo explica.
+- Mientras no se haga la P2, una línea enlazada al pedido con otra unidad que la del pedido no se confirma. El botón lo explica.
+- Un HTTP 500 de Ágora con cuerpo de error es un fallo conocido (punto 6 de Estados), no un tiempo de espera.
+
+## Lo que tenían que decir P1–P4
 
 El cuerpo de partida es el del script (`construirAlbaran`): `DeliveredOrder: { Serie, Number, LineIndex }` y `Confirmed` según la prueba. Se cambia solo si el resultado lo contradice.
 

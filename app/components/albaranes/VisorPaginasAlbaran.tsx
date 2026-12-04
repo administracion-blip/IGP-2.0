@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontFamily, fontSizes, radius, SPACING } from '../../constants/theme';
@@ -26,6 +26,8 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
   const [actual, setActual] = useState(0);
   const [grande, setGrande] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const arrastre = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
 
   useEffect(() => {
     setActual((i) => (i < paginas.length ? i : 0));
@@ -33,7 +35,12 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
 
   useEffect(() => {
     setZoom(1);
+    setPan({ x: 0, y: 0 });
   }, [actual]);
+
+  useEffect(() => {
+    if (zoom <= 1) setPan({ x: 0, y: 0 });
+  }, [zoom]);
 
   const variosArchivos = useMemo(() => new Set(paginas.map((p) => p.archivo)).size > 1, [paginas]);
   const etiqueta = (p: PaginaVista) => (variosArchivos ? `Arch. ${p.archivo + 1} · pág. ${p.pagina}` : `Pág. ${p.pagina}`);
@@ -89,14 +96,22 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
     <View style={[styles.wrap, llenar && styles.llenar]}>
       <View style={[styles.marco, llenar ? styles.llenar : { height: ALTO_VISOR }]}>
         {nav.prev}
-        <TouchableOpacity
-          style={styles.imagenWrap}
-          activeOpacity={0.9}
-          onPress={() => {
-            onAbrirGrande?.();
-            setGrande(true);
+        <View
+          style={[styles.imagenWrap, zoom > 1 && styles.imagenArrastre]}
+          accessibilityLabel="Mover la página"
+          onStartShouldSetResponder={() => zoom > 1}
+          onMoveShouldSetResponder={() => zoom > 1}
+          onResponderGrant={(e) => {
+            arrastre.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, ox: pan.x, oy: pan.y };
           }}
-          accessibilityLabel="Ver a pantalla completa"
+          onResponderMove={(e) => {
+            const a = arrastre.current;
+            if (!a) return;
+            setPan({ x: a.ox + e.nativeEvent.pageX - a.x, y: a.oy + e.nativeEvent.pageY - a.y });
+          }}
+          onResponderRelease={() => {
+            arrastre.current = null;
+          }}
           {...(Platform.OS === 'web'
             ? {
                 onWheel: (e: { preventDefault?: () => void; deltaY?: number }) => {
@@ -110,7 +125,16 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
           {pagina?.imagenUrl ? (
             <Image
               source={{ uri: pagina.imagenUrl }}
-              style={[styles.imagen, { transform: [{ scale: zoom }] }]}
+              style={[
+                styles.imagen,
+                {
+                  transform: [
+                    { translateX: zoom > 1 ? pan.x / zoom : 0 },
+                    { translateY: zoom > 1 ? pan.y / zoom : 0 },
+                    { scale: zoom },
+                  ],
+                },
+              ]}
               resizeMode="contain"
               onError={() => fallo(pagina.imagenUrl)}
             />
@@ -120,7 +144,7 @@ export function VisorPaginasAlbaran({ paginas, llenar, cargando, onImagenFallida
               <Text style={styles.vacioText}>La imagen todavía no está lista.</Text>
             </View>
           )}
-        </TouchableOpacity>
+        </View>
         {nav.next}
       </View>
       <View style={styles.pie}>
@@ -229,7 +253,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     overflow: 'hidden',
   },
-  imagenWrap: { flex: 1, height: '100%' },
+  imagenWrap: { flex: 1, height: '100%', overflow: 'hidden' },
+  imagenArrastre: Platform.OS === 'web' ? { cursor: 'grab' as 'auto' } : {},
   imagen: { flex: 1, width: '100%', height: '100%' },
   flecha: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
   deshabilitado: { opacity: 0.3 },

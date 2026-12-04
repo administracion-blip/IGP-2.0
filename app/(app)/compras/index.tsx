@@ -39,6 +39,7 @@ const PEDIDOS_INTERNOS: Opcion[] = [
 /** Compras que entran de fuera y el cálculo que ayuda a pedirlas. */
 const PEDIDOS_PROVEEDORES: Opcion[] = [
   { id: 'compras-proveedor', label: 'Compras a Proveedor', icon: 'receipt-long', descripcion: 'Albaranes de entrada desde Ágora', permiso: 'compras_proveedor.ver' },
+  { id: 'albaranes-proveedor', label: 'Albaranes de proveedor', icon: 'receipt-long', descripcion: 'Subir, revisar y confirmar en Ágora los albaranes escaneados', permiso: 'albaranes.ver' },
   { id: 'conciliacion-facturas', label: 'Conciliación Facturas', icon: 'fact-check', descripcion: 'Contraste de albaranes de Ágora con facturas de gasto por proveedor', permiso: 'compras_proveedor.ver' },
   { id: 'mia', label: 'MIA — Aprovisionamiento', icon: 'psychology', descripcion: 'Conteo, stock máximo y tramos de previsión', permiso: 'mia.ver' },
   { id: 'acuerdos', label: 'Acuerdos', icon: 'handshake', descripcion: 'Acuerdos comerciales con proveedores', permiso: 'acuerdos.ver' },
@@ -104,6 +105,7 @@ export default function ComprasIndexScreen() {
     if (id === 'traspasos-agora') router.push('/compras/traspasos-agora');
     if (id === 'detalles-pedidos') router.push('/compras/detalles-pedidos');
     if (id === 'compras-proveedor') router.push('/compras/compras-proveedor');
+    if (id === 'albaranes-proveedor') router.push('/compras/albaranes-proveedor');
     if (id === 'conciliacion-facturas') router.push('/compras/conciliacion-facturas');
     if (id === 'abonos-rappel') router.push('/compras/abonos-rappel');
     if (id === 'facturacion') router.push('/compras/facturacion');

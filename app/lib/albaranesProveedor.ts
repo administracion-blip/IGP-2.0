@@ -89,6 +89,8 @@ export type LineaPedidoVista = {
   deliveredQuantity: number;
   pendienteQuantity: number;
   price: number | null;
+  /** Fracción de Ágora (0,21 = 21 %). `null` si el pedido no lo trae. */
+  vatRate: number | null;
 };
 
 export type PedidoVista = {
@@ -151,6 +153,9 @@ export type AlbaranResumen = {
   sinPedido: boolean;
   numCandidatos: number;
   duplicado: Duplicado | null;
+  /** Solo con número asignado en Ágora. */
+  agoraSerie: string | null;
+  agoraNumero: number | null;
 };
 
 export type ProgresoLote = { total: number; leidos: number; error: number; enCurso: number };
@@ -348,9 +353,19 @@ export type AlbaranDetalle = AlbaranResumen & {
   lineasPrecargadas: string | null;
   comprobacion: Comprobacion[];
   revisadoPor: string | null;
+  confirmadoPor: string | null;
+  confirmadoEn: string | null;
+  /** Número gastado en un intento que Ágora rechazó; no se reutiliza. */
+  agoraNumeroReservado: number | null;
   numIncidencias: number;
   faltas: FaltaPedido[];
 };
+
+/**
+ * Calculado sin consultar Ágora. `motivo` es el texto del 409 que daría confirmar.
+ * `reintento`: se quedó en `enviando` sin respuesta y se puede comprobar de nuevo.
+ */
+export type Confirmable = { ok: boolean; motivo: string | null; reintento: boolean };
 
 export type RespuestaAlbaran = {
   albaran: AlbaranDetalle;
@@ -361,6 +376,7 @@ export type RespuestaAlbaran = {
   incidencias: IncidenciaAlbaran[];
   faltas: FaltaPedido[];
   comparacion: ComparacionAlbaran;
+  confirmable: Confirmable;
 };
 
 export type CuerpoVinculo =
@@ -783,9 +799,19 @@ export function normalizarAlbaran<T extends Partial<AlbaranDetalle>>(a: T): T & 
     lineasPrecargadas: a.lineasPrecargadas ?? null,
     comprobacion: Array.isArray(a.comprobacion) ? a.comprobacion : [],
     revisadoPor: a.revisadoPor ?? null,
+    agoraSerie: textoONull(a.agoraSerie),
+    agoraNumero: numeroONull(a.agoraNumero),
+    confirmadoPor: textoONull(a.confirmadoPor),
+    confirmadoEn: textoONull(a.confirmadoEn),
+    agoraNumeroReservado: numeroONull(a.agoraNumeroReservado),
     numIncidencias: Number(a.numIncidencias) || 0,
     faltas: (Array.isArray(a.faltas) ? a.faltas : []).map(normalizarFalta).filter((f): f is FaltaPedido => f != null),
   } as T & AlbaranDetalle;
+}
+
+function normalizarLineaPedido(l: LineaPedidoVista): LineaPedidoVista {
+  const v = l?.vatRate;
+  return { ...l, vatRate: typeof v === 'number' && Number.isFinite(v) ? v : null };
 }
 
 function normalizarRespuestaAlbaran(data: Partial<RespuestaAlbaran>): RespuestaAlbaran | null {
@@ -796,13 +822,20 @@ function normalizarRespuestaAlbaran(data: Partial<RespuestaAlbaran>): RespuestaA
     lineas: (Array.isArray(data.lineas) ? data.lineas : []).map(normalizarLinea),
     paginas: Array.isArray(data.paginas) ? data.paginas : [],
     lote: data.lote ?? { loteId: data.albaran.loteId ?? '', estado: null },
-    pedidoVinculado: pv ? { ...pv, lineas: Array.isArray(pv.lineas) ? pv.lineas : [] } : null,
+    pedidoVinculado: pv ? { ...pv, lineas: (Array.isArray(pv.lineas) ? pv.lineas : []).map(normalizarLineaPedido) } : null,
     incidencias: (Array.isArray(data.incidencias) ? data.incidencias : [])
       .map(normalizarIncidencia)
       .filter((i): i is IncidenciaAlbaran => i != null),
     faltas: (Array.isArray(data.faltas) ? data.faltas : []).map(normalizarFalta).filter((f): f is FaltaPedido => f != null),
     comparacion: normalizarComparacion(data.comparacion),
+    confirmable: normalizarConfirmable(data.confirmable),
   };
+}
+
+function normalizarConfirmable(v: unknown): Confirmable {
+  if (!v || typeof v !== 'object') return { ok: false, motivo: null, reintento: false };
+  const c = v as Partial<Confirmable>;
+  return { ok: c.ok === true, motivo: textoONull(c.motivo), reintento: c.reintento === true };
 }
 
 async function respuestaAlbaran(res: Response, fallo: string): Promise<RespuestaAlbaran> {
@@ -991,6 +1024,64 @@ export async function guardarEquivalencia(
     purchaseUnitId: String(eq.purchaseUnitId),
     purchaseUnitName: eq.purchaseUnitName ?? null,
   };
+}
+
+// ── Confirmación en Ágora ──
+
+/** El servidor espera hasta 60 s a Ágora, más las comprobaciones previas. */
+const TIMEOUT_CONFIRMAR_MS = 150000;
+export const MAX_CONFIRMAR_LOTE = 20;
+
+/** `POST /confirmar`. 502: Ágora lo rechazó; 504: sin respuesta, se queda en `enviando`. */
+export async function confirmarAlbaran(albaranId: string, version: string): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/confirmar`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+    timeoutMs: TIMEOUT_CONFIRMAR_MS,
+  });
+  return respuestaAlbaran(res, 'No se pudo confirmar el albarán en Ágora');
+}
+
+/**
+ * `POST /liberar-envio`. Comprueba si Ágora llegó a crear el albarán.
+ * 504 (`agora_sin_respuesta`): no se canceló, sigue en `enviando`. 409: no se canceló.
+ */
+export async function liberarEnvioAlbaran(albaranId: string, version: string): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/liberar-envio`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+    timeoutMs: TIMEOUT_CONFIRMAR_MS,
+  });
+  return respuestaAlbaran(res, 'No se pudo cancelar el envío');
+}
+
+export type ResultadoConfirmar =
+  | { albaranId: string; ok: true; agoraSerie: string | null; agoraNumero: number | null }
+  | { albaranId: string; ok: false; error: string };
+
+/** Lote de hasta `MAX_CONFIRMAR_LOTE`. Cada uno se confirma solo: un fallo no deshace los demás. */
+export async function confirmarAlbaranes(ids: string[]): Promise<ResultadoConfirmar[]> {
+  const res = await apiFetch(`${API_ALBARANES}/confirmar`, {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+    timeoutMs: TIMEOUT_CONFIRMAR_MS * Math.max(1, ids.length),
+  });
+  type ResultadoCrudo = Partial<{ albaranId: string; ok: boolean; agoraSerie: string; agoraNumero: number; error: string }>;
+  const data = await leerJson<{ resultados: ResultadoCrudo[] }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudieron confirmar los albaranes', res.status);
+  return (Array.isArray(data.resultados) ? data.resultados : []).map((r): ResultadoConfirmar => {
+    const albaranId = String(r.albaranId ?? '');
+    if (r.ok === true) {
+      return { albaranId, ok: true, agoraSerie: textoONull(r.agoraSerie), agoraNumero: numeroONull(r.agoraNumero) };
+    }
+    return { albaranId, ok: false, error: textoONull(r.error) ?? 'No se pudo confirmar' };
+  });
+}
+
+/** `AC-6250`, o `null` si aún no tiene número en Ágora. */
+export function textoAgora(a: { agoraSerie?: string | null; agoraNumero?: number | string | null }): string | null {
+  if (a.agoraNumero == null || a.agoraNumero === '') return null;
+  return textoPedido(a.agoraSerie, a.agoraNumero);
 }
 
 /**

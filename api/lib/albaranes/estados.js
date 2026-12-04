@@ -107,6 +107,7 @@ export function expresionUpdate(set = {}, remove = []) {
  *   leyendoDesde?: string,
  *   leyendoDesdeOAusente?: boolean,
  *   actualizadoEn?: string,
+ *   sinRevisionMarca?: boolean,
  *   set?: Record<string, unknown>,
  *   remove?: string[],
  *   claves?: { set?: Record<string, string>, remove?: string[] },
@@ -115,11 +116,13 @@ export function expresionUpdate(set = {}, remove = []) {
  *   - `leyendoDesde`: exige esa marca (`leyendoDesde = :ld`); con
  *     `leyendoDesdeOAusente`, también vale que no exista.
  *   - `actualizadoEn`: exige que el ítem no haya cambiado desde que se leyó.
+ *   - `sinRevisionMarca`: exige que no haya un guardado grande de la revisión a
+ *     medias (`revisionMarca` no cambia `actualizadoEn`).
  *   - `claves`: salida de `partirClavesGsi` / `clavesAlbaranMeta`.
  * @returns {Promise<boolean>} `false` si no se cumple la condición.
  */
 export async function transicionAlbaran(albaranId, opts) {
-  const { desde, leyendoDesde, leyendoDesdeOAusente = false, actualizadoEn, ahora } = opts;
+  const { desde, leyendoDesde, leyendoDesdeOAusente = false, actualizadoEn, sinRevisionMarca = false, ahora } = opts;
   const set = { ...(opts.set || {}), ...(opts.claves?.set || {}) };
   const remove = [...(opts.remove || []), ...(opts.claves?.remove || [])];
   if (set.actualizadoEn === undefined) set.actualizadoEn = ahora || new Date().toISOString();
@@ -147,6 +150,10 @@ export async function transicionAlbaran(albaranId, opts) {
     nombres['#act'] = 'actualizadoEn';
     valores[':act'] = actualizadoEn;
     condiciones.push('#act = :act');
+  }
+  if (sinRevisionMarca) {
+    nombres['#rmarca'] = 'revisionMarca';
+    condiciones.push('attribute_not_exists(#rmarca)');
   }
 
   try {

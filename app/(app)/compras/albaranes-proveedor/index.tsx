@@ -12,6 +12,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { useConfirmar } from '../../../hooks/useConfirmar';
 import { apiFetch, errorMessage } from '../../../utils/api';
 import { formatCreadoEn, formatFecha } from '../../../utils/formatFecha';
 import { formatMoneda } from '../../../utils/formatMoneda';
@@ -29,12 +30,15 @@ import {
   albaranEnCurso,
   colorEstado,
   ESTADOS_PROVEEDOR,
+  MAX_CONFIRMAR_LOTE,
   elegirArchivosAlbaran,
+  confirmarAlbaranes,
   fusionarPrimeraPagina,
   leerJson,
   rutaAlbaran,
   rutaLote,
   subirLoteAlbaranes,
+  textoAgora,
   textoDuplicado,
   textoPedidoBandeja,
   textoProgreso,
@@ -69,11 +73,26 @@ function rutaFila(a: AlbaranResumen) {
   return albaranEnCurso(a) ? rutaLote(a.loteId, a.albaranId) : rutaAlbaran(a.albaranId);
 }
 
+/** Número de proveedor, o los últimos caracteres del id si no hay número. */
+function idCortoAlbaran(id: string): string {
+  const t = id.trim();
+  if (!t) return '—';
+  return t.length <= 8 ? t : t.slice(-6);
+}
+
+function IconoCasilla({ marcado, parcial, disabled }: { marcado: boolean; parcial?: boolean; disabled?: boolean }) {
+  const name = parcial && !marcado ? 'indeterminate-check-box' : marcado ? 'check-box' : 'check-box-outline-blank';
+  const color = disabled ? colors.borderStrong : marcado || parcial ? colors.accent : colors.textMuted;
+  return <MaterialIcons name={name} size={22} color={color} />;
+}
+
 export default function AlbaranesProveedorBandeja() {
   const router = useRouter();
   const { hasPermiso } = useAuth();
   const puedeVer = hasPermiso('albaranes.ver');
   const puedeSubir = hasPermiso('albaranes.subir');
+  const puedeConfirmar = hasPermiso('albaranes.confirmar');
+  const { confirmar, ConfirmarView } = useConfirmar();
   const { isPhone, shouldStackPanels, shouldStackToolbar } = useBreakpoint();
   const modoTarjetas = shouldStackPanels;
 
@@ -94,6 +113,8 @@ export default function AlbaranesProveedorBandeja() {
   const [subiendo, setSubiendo] = useState(false);
   const [reintentando, setReintentando] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<Mensaje | null>(null);
+  const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
+  const [confirmandoLote, setConfirmandoLote] = useState(false);
   const [recarga, setRecarga] = useState(0);
 
   const peticionRef = useRef(0);
@@ -272,6 +293,103 @@ export default function AlbaranesProveedorBandeja() {
     setEstados((prev) => (prev.includes(e) ? prev.filter((x) => x !== e) : [...prev, e]));
   };
 
+  const elegibles = useMemo(() => filas.filter((a) => a.estado === 'listo_confirmar'), [filas]);
+
+  useEffect(() => {
+    setSeleccion(new Set());
+  }, [warehouseId, estados]);
+
+  useEffect(() => {
+    setSeleccion((prev) => {
+      if (prev.size === 0) return prev;
+      const validos = new Set(filas.filter((f) => f.estado === 'listo_confirmar').map((f) => f.albaranId));
+      let cambia = false;
+      for (const id of prev) {
+        if (!validos.has(id)) {
+          cambia = true;
+          break;
+        }
+      }
+      if (!cambia) return prev;
+      const next = new Set<string>();
+      for (const id of prev) if (validos.has(id)) next.add(id);
+      return next;
+    });
+  }, [filas]);
+
+  const alternarCabecera = () => {
+    if (confirmandoLote) return;
+    setSeleccion((prev) => {
+      const ids = elegibles.slice(0, MAX_CONFIRMAR_LOTE).map((a) => a.albaranId);
+      if (ids.length > 0 && ids.every((id) => prev.has(id))) {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      }
+      return new Set(ids);
+    });
+  };
+
+  const alternarFila = (a: AlbaranResumen) => {
+    if (confirmandoLote || a.estado !== 'listo_confirmar') return;
+    if (!seleccion.has(a.albaranId) && seleccion.size >= MAX_CONFIRMAR_LOTE) {
+      setMensaje({
+        tipo: 'error',
+        texto: `Solo se pueden confirmar ${MAX_CONFIRMAR_LOTE} albaranes a la vez.`,
+      });
+      return;
+    }
+    setSeleccion((prev) => {
+      const next = new Set(prev);
+      if (next.has(a.albaranId)) next.delete(a.albaranId);
+      else if (next.size < MAX_CONFIRMAR_LOTE) next.add(a.albaranId);
+      return next;
+    });
+  };
+
+  const confirmarSeleccion = async () => {
+    if (!puedeConfirmar || confirmandoLote || seleccion.size === 0) return;
+    const ids = [...seleccion].slice(0, MAX_CONFIRMAR_LOTE);
+    const n = ids.length;
+    const aceptado = await confirmar(
+      'Confirmar en Ágora',
+      n === 1
+        ? 'Se creará 1 albarán de entrada en Ágora y se sumará al stock. No se puede deshacer desde IGP.'
+        : `Se crearán ${n} albaranes de entrada en Ágora y se sumarán al stock. No se puede deshacer desde IGP.`,
+      { confirmarLabel: 'Confirmar' },
+    );
+    if (!aceptado) return;
+    setConfirmandoLote(true);
+    setMensaje(null);
+    const porId = new Map(filas.map((a) => [a.albaranId, a]));
+    try {
+      const resultados = await confirmarAlbaranes(ids);
+      let creados = 0;
+      const errores: string[] = [];
+      for (const r of resultados) {
+        if (r.ok) {
+          creados += 1;
+          continue;
+        }
+        const fila = porId.get(r.albaranId);
+        const ref = fila?.numeroProveedor?.trim() || idCortoAlbaran(r.albaranId);
+        errores.push(`${ref}: ${r.error}`);
+      }
+      const textoCreados = creados === 1 ? '1 creado' : `${creados} creados`;
+      const texto =
+        errores.length === 0
+          ? textoCreados
+          : `${textoCreados}. ${errores.length === 1 ? '1 con error' : `${errores.length} con error`}\n${errores.join('\n')}`;
+      setMensaje({ tipo: errores.length ? 'error' : 'ok', texto });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudieron confirmar los albaranes') });
+    } finally {
+      setSeleccion(new Set());
+      setConfirmandoLote(false);
+      setRecarga((x) => x + 1);
+    }
+  };
+
   const subir = async () => {
     if (!warehouseId || subiendo) return;
     setMensaje(null);
@@ -334,6 +452,24 @@ export default function AlbaranesProveedorBandeja() {
   }
 
   const almacenNombre = almacenes.find((a) => a.warehouseId === warehouseId)?.nombre;
+  const anchoTabla = ANCHO_TABLA + (puedeConfirmar ? MIN_TOUCH : 0);
+  const topeSeleccion = elegibles.slice(0, MAX_CONFIRMAR_LOTE);
+  const todosMarcados = topeSeleccion.length > 0 && topeSeleccion.every((a) => seleccion.has(a.albaranId));
+  const parcialCabecera = !todosMarcados && elegibles.some((a) => seleccion.has(a.albaranId));
+  const textoConfirmarLote =
+    elegibles.length > MAX_CONFIRMAR_LOTE && seleccion.size === MAX_CONFIRMAR_LOTE
+      ? `Confirmar en Ágora (${seleccion.size}, máximo)`
+      : `Confirmar en Ágora (${seleccion.size})`;
+
+  const casillaFila = (a: AlbaranResumen) =>
+    puedeConfirmar ? (
+      <Casilla
+        marcado={seleccion.has(a.albaranId)}
+        disabled={a.estado !== 'listo_confirmar' || confirmandoLote}
+        onPress={() => alternarFila(a)}
+        label={`Seleccionar albarán ${a.numeroProveedor?.trim() || idCortoAlbaran(a.albaranId)}`}
+      />
+    ) : null;
 
   const celdaProveedor = (a: AlbaranResumen) => {
     if (a.proveedorNombre) {
@@ -398,6 +534,11 @@ export default function AlbaranesProveedorBandeja() {
       </PostitTooltip>
     ) : null;
 
+  const refAgora = (a: AlbaranResumen) => {
+    const ref = a.estado === 'creado_en_agora' ? textoAgora(a) : null;
+    return ref ? <Text style={[styles.cellMuted, styles.cellAgora]}>En Ágora: {ref}</Text> : null;
+  };
+
   const textoPedidoFila = (a: AlbaranResumen) =>
     textoPedidoBandeja({
       pedido: a.pedido ?? null,
@@ -407,41 +548,40 @@ export default function AlbaranesProveedorBandeja() {
     });
 
   const renderTarjeta = (a: AlbaranResumen) => (
-    <TouchableOpacity
-      key={a.albaranId}
-      style={styles.tarjeta}
-      activeOpacity={0.8}
-      onPress={() => router.push(rutaFila(a) as never)}
-    >
-      <View style={styles.tarjetaFila}>
-        <EstadoAlbaranBadge estado={a.estado} />
-        <Text style={styles.cellMuted}>{formatCreadoEn(a.creadoEn)}</Text>
+    <View key={a.albaranId} style={styles.tarjeta}>
+      <View style={styles.tarjetaToque}>
+        {casillaFila(a)}
+        <TouchableOpacity style={styles.tarjetaCuerpo} activeOpacity={0.8} onPress={() => router.push(rutaFila(a) as never)}>
+          <View style={styles.tarjetaFila}>
+            <EstadoAlbaranBadge estado={a.estado} />
+            <Text style={styles.cellMuted}>{formatCreadoEn(a.creadoEn)}</Text>
+          </View>
+          {refAgora(a)}
+          {a.motivoError ? <Text style={styles.motivoError}>{a.motivoError}</Text> : null}
+          {a.duplicado ? <Text style={styles.motivoError}>{textoDuplicado(a.duplicado)}</Text> : null}
+          {celdaProveedor(a)}
+          <Text style={styles.cellText}>{documento(a)}</Text>
+          <Text style={styles.cellMuted}>Pedido: {textoPedidoFila(a)}</Text>
+          <View style={styles.tarjetaFila}>
+            <Text style={[styles.cellText, styles.cellBold]}>{formatMoneda(a.totalesLeidos?.total)}</Text>
+            <Text style={styles.cellMuted}>
+              {a.numPaginas} {a.numPaginas === 1 ? 'pág.' : 'págs.'} · {textoProgreso(lotes[a.loteId]?.progreso)}
+            </Text>
+          </View>
+          {acciones(a)}
+        </TouchableOpacity>
       </View>
-      {a.motivoError ? <Text style={styles.motivoError}>{a.motivoError}</Text> : null}
-      {a.duplicado ? <Text style={styles.motivoError}>{textoDuplicado(a.duplicado)}</Text> : null}
-      {celdaProveedor(a)}
-      <Text style={styles.cellText}>{documento(a)}</Text>
-      <Text style={styles.cellMuted}>Pedido: {textoPedidoFila(a)}</Text>
-      <View style={styles.tarjetaFila}>
-        <Text style={[styles.cellText, styles.cellBold]}>{formatMoneda(a.totalesLeidos?.total)}</Text>
-        <Text style={styles.cellMuted}>
-          {a.numPaginas} {a.numPaginas === 1 ? 'pág.' : 'págs.'} · {textoProgreso(lotes[a.loteId]?.progreso)}
-        </Text>
-      </View>
-      {acciones(a)}
-    </TouchableOpacity>
+    </View>
   );
 
   const renderFila = (a: AlbaranResumen, i: number) => (
-    <TouchableOpacity
-      key={a.albaranId}
-      style={[styles.row, i % 2 === 1 && styles.rowAlt]}
-      activeOpacity={0.7}
-      onPress={() => router.push(rutaFila(a) as never)}
-    >
+    <View key={a.albaranId} style={[styles.row, i % 2 === 1 && styles.rowAlt]}>
+      {casillaFila(a)}
+      <TouchableOpacity style={styles.rowCuerpo} activeOpacity={0.7} onPress={() => router.push(rutaFila(a) as never)}>
       <View style={[styles.cell, { width: COLUMNAS[0].width }]}>
         <Text style={styles.cellMuted}>{formatCreadoEn(a.creadoEn)}</Text>
         <EstadoAlbaranBadge estado={a.estado} />
+        {refAgora(a)}
         {a.motivoError ? (
           <Text style={styles.motivoError} numberOfLines={2}>
             {a.motivoError}
@@ -474,7 +614,8 @@ export default function AlbaranesProveedorBandeja() {
         </Text>
       </View>
       <View style={[styles.cell, { width: COLUMNAS[7].width }]}>{acciones(a)}</View>
-    </TouchableOpacity>
+      </TouchableOpacity>
+    </View>
   );
 
   const cuerpoLista = () => {
@@ -509,11 +650,51 @@ export default function AlbaranesProveedorBandeja() {
       );
     }
     return modoTarjetas ? (
-      <View style={styles.tarjetas}>{filas.map(renderTarjeta)}</View>
+      <View style={styles.tarjetas}>
+        {puedeConfirmar && elegibles.length > 0 ? (
+          <TouchableOpacity
+            style={styles.marcarTodos}
+            onPress={alternarCabecera}
+            disabled={confirmandoLote}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: todosMarcados, disabled: confirmandoLote }}
+            accessibilityLabel={
+              elegibles.length > MAX_CONFIRMAR_LOTE
+                ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros listos`
+                : 'Marcar listos para confirmar'
+            }
+          >
+            <View style={styles.casilla}>
+              <IconoCasilla marcado={todosMarcados} parcial={parcialCabecera} disabled={confirmandoLote} />
+            </View>
+            <Text style={styles.marcarTodosText}>
+              {elegibles.length > MAX_CONFIRMAR_LOTE
+                ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros listos`
+                : 'Marcar listos para confirmar'}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+        {filas.map(renderTarjeta)}
+      </View>
     ) : (
       <ScrollView horizontal contentContainerStyle={styles.tablaScroll}>
-        <View style={{ width: ANCHO_TABLA }}>
+        <View style={{ width: anchoTabla }}>
           <View style={styles.tableHeader}>
+            {puedeConfirmar ? (
+              <View style={styles.thCasilla}>
+                <Casilla
+                  marcado={todosMarcados}
+                  parcial={parcialCabecera}
+                  disabled={elegibles.length === 0 || confirmandoLote}
+                  onPress={alternarCabecera}
+                  label={
+                    elegibles.length > MAX_CONFIRMAR_LOTE
+                      ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros listos`
+                      : 'Marcar listos para confirmar'
+                  }
+                />
+              </View>
+            ) : null}
             {COLUMNAS.map((c) => (
               <View key={c.key} style={[styles.thCell, { width: c.width }]}>
                 <Text
@@ -571,7 +752,28 @@ export default function AlbaranesProveedorBandeja() {
           buscadorPlaceholder="Buscar almacén…"
           vacioTexto="No tienes almacenes con acceso."
         />
-        <View style={styles.toolbarDerecha}>
+        <View style={[styles.toolbarDerecha, shouldStackToolbar && styles.toolbarDerechaApilada]}>
+          {puedeConfirmar ? (
+            <TouchableOpacity
+              style={[
+                styles.btnPrimario,
+                styles.btnConfirmarLote,
+                shouldStackToolbar && styles.btnConfirmarLoteAncho,
+                seleccion.size === 0 && !confirmandoLote && styles.btnDeshabilitado,
+              ]}
+              onPress={() => void confirmarSeleccion()}
+              disabled={seleccion.size === 0 || confirmandoLote}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: seleccion.size === 0 || confirmandoLote, busy: confirmandoLote }}
+            >
+              {confirmandoLote ? (
+                <ActivityIndicator size="small" color={colors.surface} />
+              ) : (
+                <MaterialIcons name="check-circle" size={18} color={colors.surface} />
+              )}
+              <Text style={styles.btnConfirmarLoteText}>{textoConfirmarLote}</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             style={[styles.btnSecundario, isPhone && styles.btnTactil]}
             onPress={() => setRecarga((n) => n + 1)}
@@ -669,7 +871,35 @@ export default function AlbaranesProveedorBandeja() {
           </TouchableOpacity>
         ) : null}
       </ScrollView>
+      {ConfirmarView}
     </View>
+  );
+}
+
+function Casilla({
+  marcado,
+  parcial,
+  disabled,
+  onPress,
+  label,
+}: {
+  marcado: boolean;
+  parcial?: boolean;
+  disabled?: boolean;
+  onPress?: () => void;
+  label: string;
+}) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: marcado, disabled: !!disabled }}
+      accessibilityLabel={label}
+      style={styles.casilla}
+    >
+      <IconoCasilla marcado={marcado} parcial={parcial} disabled={disabled} />
+    </TouchableOpacity>
   );
 }
 
@@ -714,7 +944,16 @@ const styles = StyleSheet.create({
   },
   toolbarApilada: { flexDirection: 'column', alignItems: 'stretch' },
   selectorAlmacen: { width: 320 },
-  toolbarDerecha: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginLeft: 'auto' },
+  toolbarDerecha: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginLeft: 'auto', flexWrap: 'wrap' },
+  toolbarDerechaApilada: { marginLeft: 0, width: '100%' },
+  btnConfirmarLote: { minHeight: MIN_TOUCH, flexShrink: 1 },
+  btnConfirmarLoteAncho: { width: '100%' },
+  btnConfirmarLoteText: {
+    flexShrink: 1,
+    color: colors.surface,
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[14],
+  },
   chips: { paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
   chipsFila: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: {
@@ -755,6 +994,22 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
     backgroundColor: colors.surface,
   },
+  rowCuerpo: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  casilla: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+  },
+  thCasilla: { width: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  marcarTodos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH,
+    gap: 2,
+  },
+  marcarTodosText: { flexShrink: 1, fontSize: fontSizes[13], fontFamily: fontFamily.medium, color: colors.textPrimary },
   rowAlt: { backgroundColor: colors.bg },
   cell: { paddingHorizontal: 6, justifyContent: 'center', gap: 3 },
   celdaFila: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -762,6 +1017,7 @@ const styles = StyleSheet.create({
   cellText: { fontSize: fontSizes[13], fontFamily: fontFamily.regular, color: colors.textPrimary },
   cellBold: { fontFamily: fontFamily.semibold, color: colors.textStrong },
   cellMuted: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: colors.textMuted },
+  cellAgora: { fontFamily: fontFamily.semibold, color: colors.success },
   textRight: { textAlign: 'right', fontVariant: ['tabular-nums'] },
   textCenter: { textAlign: 'center' },
   motivoError: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: statusColors.danger.text },
@@ -776,6 +1032,8 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     gap: 6,
   },
+  tarjetaToque: { flexDirection: 'row', alignItems: 'flex-start' },
+  tarjetaCuerpo: { flex: 1, gap: 6 },
   tarjetaFila: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: SPACING.sm },
   vacio: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: SPACING.md },
   vacioText: { fontSize: fontSizes[14], color: colors.textMuted, textAlign: 'center', maxWidth: 380 },
@@ -802,7 +1060,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     backgroundColor: statusColors.success.bg,
   },
-  mensajeText: { flex: 1, fontSize: fontSizes[13], color: colors.textPrimary },
+  mensajeText: { flex: 1, flexShrink: 1, fontSize: fontSizes[13], color: colors.textPrimary },
   btnPrimario: {
     flexDirection: 'row',
     alignItems: 'center',
