@@ -288,7 +288,8 @@ export default function HorasFacturacionScreen() {
 }
 
 const styles = StyleSheet.create({
-  pantalla: { flex: 1 },
+  // Fondo propio: sin él se ve el gris por defecto de React Navigation, no colors.bg.
+  pantalla: { flex: 1, backgroundColor: colors.bg },
   pagina: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: SPACING.xl * 2 },
   paginaMovil: { padding: SPACING.md, gap: SPACING.md, paddingBottom: SPACING.xl },
   pista: { fontSize: fontSizes[14], color: colors.textSecondary, textAlign: 'center', paddingVertical: SPACING.lg },

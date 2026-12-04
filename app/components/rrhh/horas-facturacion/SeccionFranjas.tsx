@@ -5,6 +5,7 @@ import type { EstadoHorasFacturacion } from '../../../hooks/useHorasFacturacion'
 import { colors, escalaFranjas, fontSizes, radius, statusColors, SPACING } from '../../../constants/theme';
 import { SelectorDesplegable } from '../../SelectorDesplegable';
 import { Boton } from '../../ui/Boton';
+import { EstadoVacio } from '../../ui/EstadoVacio';
 import { MenuDescarga } from '../../ui/MenuDescarga';
 import { Tarjeta } from '../../ui/Tarjeta';
 import { FranjasLocalMovil } from './FranjasLocalMovil';
@@ -75,7 +76,7 @@ export function SeccionFranjas(p: Props) {
     : 'Calcular franjas';
 
   return (
-    <Tarjeta style={styles.tarjeta}>
+    <Tarjeta elevada style={styles.tarjeta}>
       <View style={styles.titulos}>
         <View style={styles.titulosTexto}>
           <Text style={styles.titulo} accessibilityRole="header">Horas posibles por franja, día a día</Text>
@@ -160,7 +161,7 @@ export function SeccionFranjas(p: Props) {
           </Text>
         </>
       ) : !loadingFranjas && !errorFranjas ? (
-        <Text style={styles.pista}>Elige locales y fechas arriba, una plantilla de franjas y pulsa «Calcular franjas».</Text>
+        <EstadoVacio icon="view-timeline" mensaje="Elige locales y fechas arriba, una plantilla de franjas y pulsa «Calcular franjas»." />
       ) : null}
     </Tarjeta>
   );

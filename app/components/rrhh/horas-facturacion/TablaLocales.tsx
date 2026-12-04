@@ -40,7 +40,7 @@ type Props = {
 export function TablaLocales({ filas, totales, resumen, ratios, importeDefecto, onGuardarRatio, avisoGuardado }: Props) {
   const hayExcluidos = (resumen?.excluidos.length ?? 0) > 0;
   return (
-    <Tarjeta style={styles.tarjeta}>
+    <Tarjeta elevada style={styles.tarjeta}>
       <Text style={styles.titulo} accessibilityRole="header">Por local</Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.scrollContenido}>

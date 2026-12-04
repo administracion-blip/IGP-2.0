@@ -24,7 +24,7 @@ export function ResumenHoras({ resumen }: Props) {
 
   if (isPhone) {
     return (
-      <Tarjeta style={styles.tarjetaUna}>
+      <Tarjeta elevada style={styles.tarjetaUna}>
         <Text style={styles.etiqueta}>Margen</Text>
         <Text style={[styles.valor, { color: colorMargen }]}>{fmtMargen(resumen.margen)}</Text>
         <Text style={[styles.nota, tono !== 'sin_dato' && { color: colorMargen, fontWeight: '600' }]}>
@@ -49,7 +49,7 @@ export function ResumenHoras({ resumen }: Props) {
 
   return (
     <View style={styles.fila}>
-      <Tarjeta style={styles.tarjeta}>
+      <Tarjeta elevada style={styles.tarjeta}>
         <Text style={styles.etiqueta}>Horas posibles</Text>
         <Text style={styles.valor}>{fmtHoras(resumen.horasPosibles)}</Text>
         <Text style={styles.nota}>
@@ -57,14 +57,14 @@ export function ResumenHoras({ resumen }: Props) {
         </Text>
       </Tarjeta>
 
-      <Tarjeta style={styles.tarjeta}>
+      <Tarjeta elevada style={styles.tarjeta}>
         <Text style={styles.etiqueta}>Horas en el cuadrante</Text>
         <Text style={styles.valor}>{fmtHoras(resumen.horasCuadrante)}</Text>
         <Text style={styles.nota}>Turnos planificados en Factorial</Text>
         {textoFuera ? <Text style={styles.notaAviso}>{textoFuera}</Text> : null}
       </Tarjeta>
 
-      <Tarjeta style={styles.tarjeta}>
+      <Tarjeta elevada style={styles.tarjeta}>
         <Text style={styles.etiqueta}>Margen</Text>
         <Text style={[styles.valor, { color: colorMargen }]}>{fmtMargen(resumen.margen)}</Text>
         <Text style={[styles.nota, tono !== 'sin_dato' && { color: colorMargen, fontWeight: '600' }]}>

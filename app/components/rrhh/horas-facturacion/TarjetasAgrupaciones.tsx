@@ -34,7 +34,7 @@ export function TarjetasAgrupaciones({ grupos, sinTitulo }: Props) {
           const tono = tonoMargen(m.margen);
           const barra = proporcionBarra(m.horasCuadrante, m.horasPosibles);
           return (
-            <Tarjeta key={g.id} style={[styles.tarjeta, isPhone ? styles.tarjetaUna : styles.tarjetaDos]}>
+            <Tarjeta elevada key={g.id} style={[styles.tarjeta, isPhone ? styles.tarjetaUna : styles.tarjetaDos]}>
               <View style={styles.cabecera}>
                 <View style={[styles.punto, { backgroundColor: g.color }]} />
                 <Text style={styles.nombre} numberOfLines={1}>{g.nombre}</Text>

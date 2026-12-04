@@ -40,7 +40,7 @@ export function FiltrosHoras(p: Props) {
     .map((l) => ({ id: l.id_Locales as string, titulo: l.nombre || (l.id_Locales as string) }));
 
   return (
-    <Tarjeta style={[styles.tarjeta, abierto && styles.tarjetaAbierta]}>
+    <Tarjeta elevada style={[styles.tarjeta, abierto && styles.tarjetaAbierta]}>
       <View style={styles.fila}>
         <View style={styles.campoLocales}>
           <Text style={styles.etiqueta}>Locales</Text>

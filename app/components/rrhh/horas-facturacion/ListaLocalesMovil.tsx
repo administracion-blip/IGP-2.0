@@ -45,7 +45,7 @@ export function ListaLocalesMovil({ filas, totales, resumen, ratios, importeDefe
           f.ratioPersonal == null ? 'Sin «Ratio personal (%)»' : null,
         ].filter((a): a is string => a != null);
         return (
-          <Tarjeta key={f.localId} style={styles.tarjeta}>
+          <Tarjeta elevada key={f.localId} style={styles.tarjeta}>
             <Pressable
               onPress={() => alternar(f.localId)}
               accessibilityRole="button"
@@ -95,7 +95,7 @@ export function ListaLocalesMovil({ filas, totales, resumen, ratios, importeDefe
       })}
 
       {totales && resumen && filas.length > 1 ? (
-        <Tarjeta style={styles.tarjetaTotal}>
+        <Tarjeta elevada style={styles.tarjetaTotal}>
           <Text style={styles.nombre}>Total</Text>
           <Linea etiqueta="Facturado año pasado" valor={fmtEur(totales.comparativa)} />
           <Linea etiqueta="Facturado este año" valor={fmtEur(totales.real)} />
