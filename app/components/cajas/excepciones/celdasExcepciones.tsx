@@ -1,6 +1,7 @@
 import { View, Text } from 'react-native';
 import { formatMotivoLabel, getMotivoBadgeStyle } from '../../../(app)/cajas/motivoBadges';
 import { isConsumoCustomer } from '../../../(app)/cajas/excepcionesConsumo';
+import { Etiqueta } from '../../ui/Etiqueta';
 import { styles } from './estilos';
 import {
   COLUMNAS,
@@ -59,11 +60,7 @@ import {
     const label = esConsumo ? `${base} · CONSUMO` : base;
     return (
       <View style={[styles.cell, { width: w }]}>
-        <View style={[styles.motivoBadge, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-          <Text style={[styles.motivoBadgeText, { color: colors.text }]} numberOfLines={1}>
-            {label}
-          </Text>
-        </View>
+        <Etiqueta texto={label} fondo={colors.bg} colorTexto={colors.text} />
       </View>
     );
   };

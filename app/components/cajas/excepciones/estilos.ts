@@ -1,10 +1,12 @@
 import { Platform, StyleSheet } from 'react-native';
+import { colors, fontSizes, statusColors, SPACING } from '../../../constants/theme';
 
 export const styles = StyleSheet.create({
   container: {
     flex: 1,
-    padding: 10,
-    backgroundColor: '#fff',
+    padding: SPACING.lg,
+    backgroundColor: colors.bg,
+    gap: SPACING.md,
     ...(Platform.OS === 'web' ? { overflow: 'visible' as const } : {}),
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 8 },
@@ -158,7 +160,7 @@ export const styles = StyleSheet.create({
   tableWrapper: { flex: 1, flexDirection: 'column' },
   tableInner: { flex: 1, backgroundColor: '#fff' },
   table: { paddingBottom: 24, backgroundColor: '#fff' },
-  headerRowTable: { flexDirection: 'row', backgroundColor: '#f8fafc', borderBottomWidth: 1, borderColor: '#e2e8f0' },
+  headerRowTable: { flexDirection: 'row', backgroundColor: colors.navActive, borderBottomWidth: 1, borderColor: colors.border },
   sumRowTable: {
     flexDirection: 'row',
     backgroundColor: '#eff6ff',
@@ -173,7 +175,7 @@ export const styles = StyleSheet.create({
   sumCell: { paddingVertical: 3 },
   sumLabelText: { fontSize: 9, fontWeight: '600', color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.3 },
   sumCellText: { fontSize: 10, fontWeight: '700', color: '#0369a1' },
-  dataRow: { flexDirection: 'row', borderBottomWidth: 1, borderColor: '#f1f5f9' },
+  dataRow: { flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.navActive, minHeight: 44, alignItems: 'center' },
   cellHeader: {
     paddingHorizontal: 6, paddingVertical: 6,
     flexDirection: 'row', alignItems: 'center', gap: 4,
@@ -181,12 +183,12 @@ export const styles = StyleSheet.create({
   },
   cellHeaderActive: { backgroundColor: '#e0f2fe' },
   cellHeaderTextActive: { color: '#0369a1', fontWeight: '700' },
-  cell: { paddingHorizontal: 6, paddingVertical: 5, justifyContent: 'center' },
+  cell: { paddingHorizontal: SPACING.sm, paddingVertical: SPACING.sm, justifyContent: 'center' },
   cellRight: { alignItems: 'flex-end' },
-  cellHeaderText: { fontSize: 10, fontWeight: '600', color: '#475569', letterSpacing: 0.2 },
-  cellText: { fontSize: 10, color: '#334155', letterSpacing: 0.1 },
+  cellHeaderText: { fontSize: fontSizes[12], fontWeight: '600', color: colors.textSecondary },
+  cellText: { fontSize: fontSizes[13], color: colors.textPrimary, fontVariant: ['tabular-nums'] },
   cellBold: { fontWeight: '700' },
-  cellNegative: { color: '#b91c1c' },
+  cellNegative: { color: statusColors.danger.text },
   typeBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 6, borderWidth: 1, alignSelf: 'flex-start' },
   typeBadgeText: { fontSize: 9, fontWeight: '600', lineHeight: 11 },
   motivoBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 6, borderWidth: 1, alignSelf: 'flex-start', maxWidth: '100%' },
@@ -195,11 +197,11 @@ export const styles = StyleSheet.create({
   // Agrupación
   groupRow: {
     flexDirection: 'row',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderColor: '#cbd5e1',
-    borderTopWidth: 1,
-    borderTopColor: '#cbd5e1',
+    borderColor: colors.border,
+    minHeight: 52,
+    alignItems: 'center',
     ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : {}),
   },
   expandBtn: {
@@ -211,18 +213,19 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  groupUserText: { fontSize: 11, fontWeight: '700', color: '#0f172a', flex: 1 },
+  groupUserText: { fontSize: fontSizes[14], fontWeight: '600', color: colors.textStrong, flex: 1 },
   groupCountChip: {
-    fontSize: 10,
+    fontSize: fontSizes[12],
     fontWeight: '700',
-    color: '#0369a1',
-    backgroundColor: '#e0f2fe',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
+    color: colors.accentPressed,
+    backgroundColor: colors.accentMuted,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 2,
     borderRadius: 8,
+    fontVariant: ['tabular-nums'],
   },
-  groupBadgeText: { fontSize: 10, fontWeight: '600' },
-  groupTotalText: { fontSize: 11, fontWeight: '700', color: '#0f172a' },
+  groupBadgeText: { fontSize: fontSizes[13], fontWeight: '500', fontVariant: ['tabular-nums'] },
+  groupTotalText: { fontSize: fontSizes[14], fontWeight: '700', color: colors.textStrong, fontVariant: ['tabular-nums'] },
   childHeaderRow: {
     flexDirection: 'row',
     backgroundColor: '#f8fafc',
@@ -234,7 +237,7 @@ export const styles = StyleSheet.create({
     paddingVertical: 4,
     justifyContent: 'center',
   },
-  childHeaderText: { fontSize: 9, fontWeight: '600', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.3 },
+  childHeaderText: { fontSize: fontSizes[12], fontWeight: '600', color: colors.textSecondary },
   childRow: {
     backgroundColor: '#fcfdff',
     borderLeftWidth: 3,

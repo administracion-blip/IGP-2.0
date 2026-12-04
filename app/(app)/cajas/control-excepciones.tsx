@@ -22,7 +22,7 @@ export default function ControlExcepcionesScreen() {
   const model = useControlExcepciones();
   return (
     <View style={styles.container}>
-      <CabeceraExcepciones />
+      <CabeceraExcepciones model={model} />
       <FiltrosExcepciones model={model} />
       <View style={styles.contentBelow}>
         <KpisExcepciones model={model} />

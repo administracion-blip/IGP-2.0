@@ -6,13 +6,16 @@ type Tono = keyof typeof statusColors;
 type Props = {
   texto: string;
   tono?: Tono;
+  /** Si se indican, sustituyen el tono. Sirve para paletas propias, como el motivo de una excepción. */
+  fondo?: string;
+  colorTexto?: string;
 };
 
-export function Etiqueta({ texto, tono = 'neutral' }: Props) {
+export function Etiqueta({ texto, tono = 'neutral', fondo, colorTexto }: Props) {
   const paleta = statusColors[tono];
   return (
-    <View style={[styles.base, { backgroundColor: paleta.bg }]}>
-      <Text style={[styles.texto, { color: paleta.text }]} numberOfLines={1}>
+    <View style={[styles.base, { backgroundColor: fondo ?? paleta.bg }]}>
+      <Text style={[styles.texto, { color: colorTexto ?? paleta.text }]} numberOfLines={1}>
         {texto}
       </Text>
     </View>

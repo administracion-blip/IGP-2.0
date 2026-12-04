@@ -1,6 +1,7 @@
 import { View, Text, TouchableOpacity } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
+import { Etiqueta } from '../../ui/Etiqueta';
 import { styles } from './estilos';
 import { renderReasonCell, renderCustomerCell, renderSumRowTable } from './celdasExcepciones';
 import {
@@ -78,11 +79,7 @@ export function FilasTablaDetalle({ model }: { model: ControlExcepcionesModel })
                             const c = TYPE_COLOR[r.Type] ?? TYPE_COLOR.descuento;
                             return (
                               <View key={col} style={[styles.cell, { width: w }]}>
-                                <View style={[styles.typeBadge, { backgroundColor: c.bg, borderColor: c.border }]}>
-                                  <Text style={[styles.typeBadgeText, { color: c.text }]} numberOfLines={1}>
-                                    {TYPE_LABEL[r.Type] ?? r.Type}
-                                  </Text>
-                                </View>
+                                <Etiqueta texto={TYPE_LABEL[r.Type] ?? r.Type} fondo={c.bg} colorTexto={c.text} />
                               </View>
                             );
                           }

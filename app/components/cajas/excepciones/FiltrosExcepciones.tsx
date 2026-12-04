@@ -1,77 +1,89 @@
-import { View, Text, ScrollView, TouchableOpacity, TextInput, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, TextInput, Pressable, StyleSheet, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { InputFecha } from '../../InputFecha';
-import { styles } from './estilos';
+import { Tarjeta } from '../../ui/Tarjeta';
+import { Boton } from '../../ui/Boton';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
+import { colors, fontSizes, radius, SPACING, MIN_TOUCH } from '../../../constants/theme';
+
 export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }) {
   const {
     localesOpen, usuariosOpen, fechaDesdeInput, setFechaDesdeInput, fechaHastaInput, setFechaHastaInput,
     loading, filtroLocales, setFiltroLocales, agoraCodeToNombre, localesOrdenados, toggleLocal,
     setUsuariosOpen, setLocalesOpen, filtroUsuarios, usuariosUnicos, usuariosUnicosFiltrados,
     usuariosSearch, setUsuariosSearch, toggleUsuario, seleccionarTodosUsuarios, onConsultar, onRecargar,
-    agrupar, setAgrupar, setCurrentPage, setCurrentPageGrupos, incluirConsumo, setIncluirConsumo,
-    puedeExportar, rowsVisibles, setDownloadMenuOpen
+    incluirConsumo, setIncluirConsumo, setCurrentPage, setCurrentPageGrupos,
   } = model;
-  return (
-      <View style={[styles.queryBlock, (localesOpen || usuariosOpen) && styles.queryBlockElevated]}>
-        <Text style={styles.queryBlockTitle}>Consulta</Text>
-        <View style={[styles.queryRow, styles.queryRowFilters]}>
-          <View style={styles.dateWrap}>
-            <Text style={styles.dateLabel}>Desde</Text>
-            <InputFecha
-              valueIso={fechaDesdeInput}
-              onChangeIso={setFechaDesdeInput}
-              placeholder="dd/mm/aaaa"
-              style={styles.dateInput}
-              editable={!loading}
-            />
-          </View>
-          <View style={styles.dateWrap}>
-            <Text style={styles.dateLabel}>Hasta</Text>
-            <InputFecha
-              valueIso={fechaHastaInput}
-              onChangeIso={setFechaHastaInput}
-              placeholder="dd/mm/aaaa"
-              style={styles.dateInput}
-              editable={!loading}
-            />
-          </View>
+  const abierto = localesOpen || usuariosOpen;
 
-          <View style={styles.dateWrap}>
-            <Text style={styles.dateLabel}>Locales</Text>
-            <View style={[styles.builderDropdownWrap, localesOpen && styles.builderDropdownWrapOpen]}>
-              <TouchableOpacity
-                style={styles.builderDropdownTrigger}
+  return (
+    <Tarjeta style={[styles.tarjeta, abierto && styles.tarjetaAbierta]}>
+      <View style={styles.filtros}>
+        <View style={styles.campo}>
+          <Text style={styles.etiqueta}>Desde</Text>
+          <InputFecha
+            valueIso={fechaDesdeInput}
+            onChangeIso={setFechaDesdeInput}
+            placeholder="dd/mm/aaaa"
+            editable={!loading}
+          />
+        </View>
+        <View style={styles.campo}>
+          <Text style={styles.etiqueta}>Hasta</Text>
+          <InputFecha
+            valueIso={fechaHastaInput}
+            onChangeIso={setFechaHastaInput}
+            placeholder="dd/mm/aaaa"
+            editable={!loading}
+          />
+        </View>
+
+        <View style={styles.campoAncho}>
+          <Text style={styles.etiqueta}>Locales</Text>
+          <View style={styles.chips}>
+            {filtroLocales.length === 0 ? (
+              <Text style={styles.todos}>Todos</Text>
+            ) : (
+              filtroLocales.map((code) => (
+                <View key={code} style={styles.chip}>
+                  <Text style={styles.chipTexto} numberOfLines={1}>
+                    {agoraCodeToNombre[code] ?? code}
+                  </Text>
+                  <Pressable
+                    onPress={() => toggleLocal(code)}
+                    accessibilityLabel={`Quitar ${agoraCodeToNombre[code] ?? code}`}
+                    hitSlop={8}
+                    style={styles.chipQuitar}
+                  >
+                    <MaterialIcons name="close" size={16} color={colors.textSecondary} />
+                  </Pressable>
+                </View>
+              ))
+            )}
+            <View style={[styles.ancla, localesOpen && styles.anclaAbierta]}>
+              <Pressable
                 onPress={() => {
                   setUsuariosOpen(false);
                   setLocalesOpen((v) => !v);
                 }}
                 disabled={loading}
+                accessibilityLabel="Añadir local"
+                style={styles.anadir}
               >
-                <Text style={styles.builderDropdownText} numberOfLines={1}>
-                  {filtroLocales.length === 0
-                    ? 'Todos'
-                    : filtroLocales.length === 1
-                      ? (agoraCodeToNombre[filtroLocales[0]] ?? filtroLocales[0])
-                      : `${filtroLocales.length} locales`}
-                </Text>
-                <MaterialIcons name={localesOpen ? 'expand-less' : 'expand-more'} size={18} color="#64748b" />
-              </TouchableOpacity>
-              {localesOpen && (
+                <Text style={styles.anadirTexto}>+ Añadir</Text>
+              </Pressable>
+              {localesOpen ? (
                 <>
-                  <Pressable style={styles.ddOverlay} onPress={() => setLocalesOpen(false)} />
-                  <View style={styles.builderDropdownList}>
+                  <Pressable style={styles.overlay} onPress={() => setLocalesOpen(false)} />
+                  <View style={styles.lista}>
                     <TouchableOpacity
-                      style={[styles.builderDropdownOption, styles.builderDropdownOptionCompact, filtroLocales.length === 0 && styles.builderDropdownOptionSelected]}
+                      style={[styles.opcion, filtroLocales.length === 0 && styles.opcionActiva]}
                       onPress={() => setFiltroLocales([])}
                     >
-                      <Text style={[styles.builderDropdownOptionText, styles.builderDropdownOptionTextCompact, filtroLocales.length === 0 && styles.builderDropdownOptionTextSelected]}>
-                        Todos
-                      </Text>
-                      {filtroLocales.length === 0 ? <MaterialIcons name="check" size={14} color="#0ea5e9" /> : null}
+                      <Text style={[styles.opcionTexto, filtroLocales.length === 0 && styles.opcionTextoActiva]}>Todos</Text>
+                      {filtroLocales.length === 0 ? <MaterialIcons name="check" size={16} color={colors.accent} /> : null}
                     </TouchableOpacity>
-                    <View style={styles.ddDivider} />
-                    <ScrollView style={styles.builderDropdownScrollCompact} nestedScrollEnabled>
+                    <ScrollView style={styles.listaScroll} nestedScrollEnabled>
                       {localesOrdenados.map((loc) => {
                         const code = String(loc.agoraCode ?? loc.AgoraCode ?? '').trim();
                         if (!code) return null;
@@ -80,13 +92,15 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
                         return (
                           <TouchableOpacity
                             key={code}
-                            style={[styles.builderDropdownOption, styles.builderDropdownOptionCompact, styles.builderDropdownOptionWithCheck, selected && styles.builderDropdownOptionSelected]}
+                            style={[styles.opcion, selected && styles.opcionActiva]}
                             onPress={() => toggleLocal(code)}
                           >
-                            <View style={styles.ddCheckboxCompact}>
-                              {selected ? <MaterialIcons name="check-box" size={14} color="#0ea5e9" /> : <MaterialIcons name="check-box-outline-blank" size={14} color="#cbd5e1" />}
-                            </View>
-                            <Text style={[styles.builderDropdownOptionText, styles.builderDropdownOptionTextCompact, selected && styles.builderDropdownOptionTextSelected]} numberOfLines={1}>
+                            <MaterialIcons
+                              name={selected ? 'check-box' : 'check-box-outline-blank'}
+                              size={18}
+                              color={selected ? colors.accent : colors.borderStrong}
+                            />
+                            <Text style={[styles.opcionTexto, selected && styles.opcionTextoActiva]} numberOfLines={1}>
                               {nombre}
                             </Text>
                           </TouchableOpacity>
@@ -95,81 +109,81 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
                     </ScrollView>
                   </View>
                 </>
-              )}
+              ) : null}
             </View>
           </View>
+        </View>
 
-          <View style={styles.dateWrap}>
-            <Text style={styles.dateLabel}>Usuario</Text>
-            <View style={[styles.builderDropdownWrap, usuariosOpen && styles.builderDropdownWrapOpen]}>
-              <TouchableOpacity
-                style={[styles.builderDropdownTrigger, { minWidth: 220 }]}
+        <View style={styles.campoAncho}>
+          <Text style={styles.etiqueta}>Usuario</Text>
+          <View style={styles.usuarioFila}>
+            <View style={[styles.ancla, usuariosOpen && styles.anclaAbierta, styles.usuarioAncla]}>
+              <Pressable
+                style={styles.usuarioTrigger}
                 onPress={() => {
                   setLocalesOpen(false);
                   setUsuariosOpen((v) => !v);
                 }}
                 disabled={loading || usuariosUnicos.length === 0}
+                accessibilityLabel="Filtrar por usuario"
               >
-                <Text style={styles.builderDropdownText} numberOfLines={1}>
+                <Text style={styles.usuarioTexto} numberOfLines={1}>
                   {filtroUsuarios.size === 0
                     ? 'Todos'
                     : filtroUsuarios.size === 1
                       ? (usuariosUnicos.find(([id]) => filtroUsuarios.has(id))?.[1] ?? '1 usuario')
                       : `${filtroUsuarios.size} usuarios`}
                 </Text>
-                <MaterialIcons name={usuariosOpen ? 'expand-less' : 'expand-more'} size={18} color="#64748b" />
-              </TouchableOpacity>
-              {usuariosOpen && (
+                <MaterialIcons name={usuariosOpen ? 'expand-less' : 'expand-more'} size={20} color={colors.textSecondary} />
+              </Pressable>
+              {usuariosOpen ? (
                 <>
-                  <Pressable style={styles.ddOverlay} onPress={() => setUsuariosOpen(false)} />
-                  <View style={[styles.builderDropdownList, { minWidth: 280 }]}>
-                    <View style={styles.ddSearchWrap}>
-                      <MaterialIcons name="search" size={13} color="#94a3b8" />
+                  <Pressable style={styles.overlay} onPress={() => setUsuariosOpen(false)} />
+                  <View style={[styles.lista, styles.listaUsuario]}>
+                    <View style={styles.busqueda}>
+                      <MaterialIcons name="search" size={16} color={colors.textMuted} />
                       <TextInput
-                        style={[styles.ddSearchInput, styles.ddSearchInputCompact]}
+                        style={styles.busquedaInput}
                         placeholder="Buscar usuario…"
                         value={usuariosSearch}
                         onChangeText={setUsuariosSearch}
-                        placeholderTextColor="#94a3b8"
+                        placeholderTextColor={colors.textMuted}
                         autoFocus
+                        accessibilityLabel="Buscar usuario"
                       />
-                      {usuariosSearch.length > 0 && (
-                        <TouchableOpacity onPress={() => setUsuariosSearch('')}>
-                          <MaterialIcons name="close" size={13} color="#94a3b8" />
-                        </TouchableOpacity>
-                      )}
+                      {usuariosSearch.length > 0 ? (
+                        <Pressable onPress={() => setUsuariosSearch('')} accessibilityLabel="Borrar búsqueda">
+                          <MaterialIcons name="close" size={16} color={colors.textMuted} />
+                        </Pressable>
+                      ) : null}
                     </View>
-                    <View style={styles.ddDivider} />
                     <TouchableOpacity
-                      style={[styles.builderDropdownOption, styles.builderDropdownOptionCompact, filtroUsuarios.size === 0 && styles.builderDropdownOptionSelected]}
+                      style={[styles.opcion, filtroUsuarios.size === 0 && styles.opcionActiva]}
                       onPress={seleccionarTodosUsuarios}
                     >
-                      <Text style={[styles.builderDropdownOptionText, styles.builderDropdownOptionTextCompact, filtroUsuarios.size === 0 && styles.builderDropdownOptionTextSelected]}>
-                        Todos
-                      </Text>
-                      {filtroUsuarios.size === 0 ? <MaterialIcons name="check" size={14} color="#0ea5e9" /> : null}
+                      <Text style={[styles.opcionTexto, filtroUsuarios.size === 0 && styles.opcionTextoActiva]}>Todos</Text>
+                      {filtroUsuarios.size === 0 ? <MaterialIcons name="check" size={16} color={colors.accent} /> : null}
                     </TouchableOpacity>
-                    <View style={styles.ddDivider} />
-                    <ScrollView style={styles.builderDropdownScrollCompact} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                    <ScrollView style={styles.listaScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled">
                       {usuariosUnicosFiltrados.length === 0 ? (
-                        <View style={styles.ddEmptyWrap}>
-                          <Text style={styles.ddEmptyText}>
-                            {usuariosUnicos.length === 0 ? 'No hay usuarios en el resultado' : 'Sin coincidencias'}
-                          </Text>
-                        </View>
+                        <Text style={styles.vacio}>
+                          {usuariosUnicos.length === 0 ? 'No hay usuarios en el resultado' : 'Sin coincidencias'}
+                        </Text>
                       ) : (
                         usuariosUnicosFiltrados.map(([id, nombre]) => {
                           const selected = filtroUsuarios.has(id);
                           return (
                             <TouchableOpacity
                               key={id}
-                              style={[styles.builderDropdownOption, styles.builderDropdownOptionCompact, styles.builderDropdownOptionWithCheck, selected && styles.builderDropdownOptionSelected]}
+                              style={[styles.opcion, selected && styles.opcionActiva]}
                               onPress={() => toggleUsuario(id)}
                             >
-                              <View style={styles.ddCheckboxCompact}>
-                                {selected ? <MaterialIcons name="check-box" size={14} color="#0ea5e9" /> : <MaterialIcons name="check-box-outline-blank" size={14} color="#cbd5e1" />}
-                              </View>
-                              <Text style={[styles.builderDropdownOptionText, styles.builderDropdownOptionTextCompact, selected && styles.builderDropdownOptionTextSelected]} numberOfLines={1}>
+                              <MaterialIcons
+                                name={selected ? 'check-box' : 'check-box-outline-blank'}
+                                size={18}
+                                color={selected ? colors.accent : colors.borderStrong}
+                              />
+                              <Text style={[styles.opcionTexto, selected && styles.opcionTextoActiva]} numberOfLines={1}>
                                 {nombre}
                               </Text>
                             </TouchableOpacity>
@@ -179,86 +193,139 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
                     </ScrollView>
                   </View>
                 </>
-              )}
+              ) : null}
             </View>
+            {filtroUsuarios.size > 0 ? (
+              <Boton titulo="Quitar filtro" variante="texto" onPress={seleccionarTodosUsuarios} />
+            ) : null}
           </View>
-          {filtroUsuarios.size > 0 && (
-            <TouchableOpacity
-              style={styles.toolbarBtn}
-              onPress={seleccionarTodosUsuarios}
-            >
-              <MaterialIcons name="filter-alt-off" size={14} color="#64748b" />
-              <Text style={styles.toolbarBtnText}>Quitar filtro usuarios</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Segunda fila del bloque de consulta: botones */}
-        <View style={[styles.queryRow, styles.queryRowActions, { marginTop: 8 }]}>
-          <TouchableOpacity
-            style={[styles.toolbarBtnPrimary, loading && styles.toolbarBtnDisabled]}
-            onPress={onConsultar}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <MaterialIcons name="search" size={16} color="#fff" />
-            )}
-            <Text style={styles.toolbarBtnPrimaryText}>Consultar</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.toolbarBtn, loading && styles.toolbarBtnDisabled]}
-            onPress={onRecargar}
-            disabled={loading}
-          >
-            <MaterialIcons name="refresh" size={16} color="#64748b" />
-            <Text style={styles.toolbarBtnText}>Recargar</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.toolbarBtn, agrupar && styles.toolbarBtnActive, loading && styles.toolbarBtnDisabled]}
-            onPress={() => { setAgrupar((v) => !v); setCurrentPage(1); setCurrentPageGrupos(1); }}
-            disabled={loading}
-          >
-            <MaterialIcons name="group-work" size={16} color={agrupar ? '#0369a1' : '#64748b'} />
-            <Text style={[styles.toolbarBtnText, agrupar && styles.toolbarBtnTextActive]}>
-              {agrupar ? 'Agrupado' : 'Agrupar'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.consumoCheckRow, loading && styles.toolbarBtnDisabled]}
-            onPress={() => {
-              setIncluirConsumo((v) => !v);
-              setCurrentPage(1);
-              setCurrentPageGrupos(1);
-            }}
-            disabled={loading}
-          >
-            <MaterialIcons
-              name={incluirConsumo ? 'check-box' : 'check-box-outline-blank'}
-              size={18}
-              color={incluirConsumo ? '#0ea5e9' : '#94a3b8'}
-            />
-            <Text style={[styles.consumoCheckText, incluirConsumo && styles.consumoCheckTextActive]}>
-              Incluir consumo
-            </Text>
-          </TouchableOpacity>
-
-          {puedeExportar && (
-            <TouchableOpacity
-              style={[styles.toolbarBtn, (rowsVisibles.length === 0 || loading) && styles.toolbarBtnDisabled]}
-              onPress={() => setDownloadMenuOpen(true)}
-              disabled={rowsVisibles.length === 0 || loading}
-            >
-              <MaterialIcons name="file-download" size={16} color="#64748b" />
-              <Text style={styles.toolbarBtnText}>Descarga</Text>
-              <MaterialIcons name="expand-more" size={14} color="#64748b" />
-            </TouchableOpacity>
-          )}
         </View>
       </View>
+
+      <View style={styles.acciones}>
+        <Boton titulo="Consultar" onPress={onConsultar} disabled={loading} cargando={loading} />
+        <Pressable
+          onPress={onRecargar}
+          disabled={loading}
+          accessibilityLabel="Recargar"
+          style={[styles.recargar, loading && styles.off]}
+        >
+          <MaterialIcons name="refresh" size={22} color={colors.textSecondary} />
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            setIncluirConsumo((v) => !v);
+            setCurrentPage(1);
+            setCurrentPageGrupos(1);
+          }}
+          disabled={loading}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: incluirConsumo }}
+          style={[styles.consumo, loading && styles.off]}
+        >
+          <MaterialIcons
+            name={incluirConsumo ? 'check-box' : 'check-box-outline-blank'}
+            size={22}
+            color={incluirConsumo ? colors.accent : colors.textMuted}
+          />
+          <Text style={[styles.consumoTexto, incluirConsumo && styles.consumoActivo]}>Incluir consumo</Text>
+        </Pressable>
+      </View>
+    </Tarjeta>
   );
 }
+
+const styles = StyleSheet.create({
+  tarjeta: { zIndex: 200, ...(Platform.OS === 'web' ? { overflow: 'visible' as const } : {}) },
+  tarjetaAbierta: { zIndex: 1000, ...(Platform.OS === 'web' ? { isolation: 'isolate' as const } : {}) },
+  filtros: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md, alignItems: 'flex-end' },
+  campo: { width: 180, maxWidth: '100%', gap: SPACING.xs },
+  campoAncho: { flexGrow: 1, flexBasis: 240, minWidth: 200, gap: SPACING.xs },
+  etiqueta: { fontSize: fontSizes[13], fontWeight: '600', color: colors.textSecondary },
+  todos: { fontSize: fontSizes[14], color: colors.textPrimary, minHeight: MIN_TOUCH, textAlignVertical: 'center', lineHeight: MIN_TOUCH },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.sm },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    backgroundColor: colors.navActive,
+    borderRadius: radius.pill,
+    paddingLeft: SPACING.sm,
+    minHeight: MIN_TOUCH,
+  },
+  chipTexto: { fontSize: fontSizes[13], color: colors.textPrimary, maxWidth: 160 },
+  chipQuitar: { width: MIN_TOUCH, height: MIN_TOUCH, alignItems: 'center', justifyContent: 'center' },
+  ancla: { position: 'relative', zIndex: 210 },
+  anclaAbierta: { zIndex: 1010 },
+  anadir: { minHeight: MIN_TOUCH, justifyContent: 'center', paddingHorizontal: SPACING.sm },
+  anadirTexto: { fontSize: fontSizes[14], color: colors.accent, fontWeight: '600' },
+  overlay: { position: 'fixed' as 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1005 },
+  lista: {
+    position: 'absolute',
+    top: '100%',
+    left: 0,
+    marginTop: 4,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minWidth: 240,
+    zIndex: 1010,
+    ...(Platform.OS === 'web' ? { boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)' } as object : { elevation: 12 }),
+  },
+  listaUsuario: { minWidth: 280 },
+  listaScroll: { maxHeight: 240 },
+  opcion: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    minHeight: MIN_TOUCH,
+  },
+  opcionActiva: { backgroundColor: colors.accentMuted },
+  opcionTexto: { flex: 1, fontSize: fontSizes[14], color: colors.textPrimary },
+  opcionTextoActiva: { color: colors.accentPressed, fontWeight: '600' },
+  vacio: { fontSize: fontSizes[13], color: colors.textMuted, padding: SPACING.sm },
+  usuarioFila: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexWrap: 'wrap' },
+  usuarioAncla: { flexGrow: 1, minWidth: 220 },
+  usuarioTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.sm,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  usuarioTexto: { flex: 1, fontSize: fontSizes[14], color: colors.textPrimary },
+  busqueda: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    minHeight: MIN_TOUCH,
+  },
+  busquedaInput: {
+    flex: 1,
+    fontSize: fontSizes[16],
+    color: colors.textPrimary,
+    minHeight: 32,
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' as unknown as 'solid' } : {}),
+  },
+  acciones: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginTop: SPACING.md, flexWrap: 'wrap' },
+  recargar: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.md,
+  },
+  consumo: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs, minHeight: MIN_TOUCH, paddingHorizontal: SPACING.sm },
+  consumoTexto: { fontSize: fontSizes[14], color: colors.textSecondary },
+  consumoActivo: { color: colors.accentPressed, fontWeight: '600' },
+  off: { opacity: 0.5 },
+});

@@ -1,30 +1,46 @@
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, ScrollView, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
+import { colors, fontSizes, SPACING, MIN_TOUCH } from '../../../constants/theme';
+import { Tarjeta } from '../../ui/Tarjeta';
 import { styles } from './estilos';
 import { CabeceraTablaUsuarios, FilasTablaUsuarios } from './TablaUsuariosExcepciones';
 import { CabeceraTablaDetalle, FilasTablaDetalle } from './TablaDetalleExcepciones';
+import { PAGE_SIZE, PAGE_SIZE_GRUPOS } from './modelo';
 
 export function ResultadosExcepciones({ model }: { model: ControlExcepcionesModel }) {
-  const { error, loading, rows, onConsultar, agrupar } = model;
+  const {
+    error, loading, rows, onConsultar, agrupar,
+    grupos, sortedRows, effectivePageGrupos, setCurrentPageGrupos, totalPagesGrupos,
+    effectivePage, setCurrentPage, totalPages,
+  } = model;
+
+  const total = agrupar ? grupos.length : sortedRows.length;
+  const pagina = agrupar ? effectivePageGrupos : effectivePage;
+  const paginas = agrupar ? totalPagesGrupos : totalPages;
+  const tamano = agrupar ? PAGE_SIZE_GRUPOS : PAGE_SIZE;
+  const desde = total === 0 ? 0 : (pagina - 1) * tamano + 1;
+  const hasta = Math.min(pagina * tamano, total);
+  const ir = agrupar ? setCurrentPageGrupos : setCurrentPage;
+
   return (
-    <>
+    <Tarjeta style={stylesTarjeta.tarjeta}>
       {error ? (
         <View style={styles.errorWrap}>
           <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={onConsultar}>
-            <MaterialIcons name="refresh" size={20} color="#0ea5e9" />
+          <Pressable style={styles.retryBtn} onPress={onConsultar} accessibilityLabel="Reintentar">
+            <MaterialIcons name="refresh" size={20} color={colors.accent} />
             <Text style={styles.retryBtnText}>Reintentar</Text>
-          </TouchableOpacity>
+          </Pressable>
         </View>
       ) : loading && rows.length === 0 ? (
         <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color="#0ea5e9" />
+          <ActivityIndicator size="large" color={colors.accent} />
           <Text style={styles.loadingText}>Consultando Ágora…</Text>
         </View>
       ) : (
-        <ScrollView horizontal style={styles.tableScroll} showsHorizontalScrollIndicator>
-          <View style={styles.tableWrapper}>
+        <ScrollView horizontal style={styles.tableScroll} contentContainerStyle={stylesTarjeta.scroll} showsHorizontalScrollIndicator>
+          <View style={[styles.tableWrapper, stylesTarjeta.tabla, { minWidth: 1360 }]}>
             {agrupar ? <CabeceraTablaUsuarios /> : <CabeceraTablaDetalle model={model} />}
             <ScrollView style={styles.tableInner} showsVerticalScrollIndicator>
               <View style={styles.table}>
@@ -34,6 +50,54 @@ export function ResultadosExcepciones({ model }: { model: ControlExcepcionesMode
           </View>
         </ScrollView>
       )}
-    </>
+      {total > 0 && !error ? (
+        <View style={stylesTarjeta.paginacion}>
+          <Text style={stylesTarjeta.rango}>Mostrando {desde}–{hasta} de {total}</Text>
+          <View style={stylesTarjeta.botones}>
+            <Pressable
+              style={stylesTarjeta.pagina}
+              onPress={() => ir((p) => Math.max(1, p - 1))}
+              disabled={pagina <= 1}
+              accessibilityLabel="Página anterior"
+            >
+              <MaterialIcons name="chevron-left" size={22} color={pagina <= 1 ? colors.textMuted : colors.textPrimary} />
+              <Text style={[stylesTarjeta.paginaTexto, pagina <= 1 && stylesTarjeta.paginaOff]}>Anterior</Text>
+            </Pressable>
+            <Pressable
+              style={stylesTarjeta.pagina}
+              onPress={() => ir((p) => Math.min(paginas, p + 1))}
+              disabled={pagina >= paginas}
+              accessibilityLabel="Página siguiente"
+            >
+              <Text style={[stylesTarjeta.paginaTexto, pagina >= paginas && stylesTarjeta.paginaOff]}>Siguiente</Text>
+              <MaterialIcons name="chevron-right" size={22} color={pagina >= paginas ? colors.textMuted : colors.textPrimary} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+    </Tarjeta>
   );
 }
+
+const stylesTarjeta = StyleSheet.create({
+  tarjeta: { flex: 1, minHeight: 240, padding: SPACING.sm, gap: SPACING.sm },
+  scroll: { flexGrow: 1 },
+  tabla: { flexGrow: 1, flex: 1 },
+  paginacion: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    flexWrap: 'wrap',
+  },
+  rango: { fontSize: fontSizes[13], color: colors.textSecondary, fontVariant: ['tabular-nums'] },
+  botones: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  pagina: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.sm,
+  },
+  paginaTexto: { fontSize: fontSizes[14], color: colors.textPrimary, fontWeight: '600' },
+  paginaOff: { color: colors.textMuted },
+});

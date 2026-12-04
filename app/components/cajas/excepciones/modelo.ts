@@ -8,7 +8,7 @@ export const STORAGE_KEY_EXPANDIDOS = 'excepciones.expandidos.v1';
 
 export const GROUP_COLS = ['Usuario', 'Invitaciones', 'Promociones', 'Descuentos', 'Anulaciones', 'Consumo', 'Total'] as const;
 export const GROUP_COL_WIDTH: Record<(typeof GROUP_COLS)[number], number> = {
-  Usuario: 220,
+  Usuario: 280,
   Invitaciones: 220,
   Promociones: 200,
   Descuentos: 180,

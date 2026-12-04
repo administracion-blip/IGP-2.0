@@ -2,6 +2,8 @@ import { Fragment } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
+import { colors, fontSizes } from '../../../constants/theme';
+import { Etiqueta } from '../../ui/Etiqueta';
 import { styles } from './estilos';
 import { renderReasonCell, renderCustomerCell, renderSumRowTable } from './celdasExcepciones';
 import {
@@ -15,7 +17,22 @@ import {
   TYPE_LABEL,
   formatMoneda,
   isMonedaCol,
+  type ExceptionRow,
 } from './modelo';
+
+function iniciales(nombre: string): string {
+  const partes = nombre.trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return '?';
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase();
+}
+
+function localDelGrupo(filas: ExceptionRow[], valor: (fila: ExceptionRow, col: string) => string): string {
+  const nombres = new Set(filas.map((fila) => valor(fila, 'Local')).filter((nombre) => nombre && nombre !== '—'));
+  if (nombres.size === 0) return '—';
+  if (nombres.size === 1) return [...nombres][0];
+  return `${nombres.size} locales`;
+}
 
 export function CabeceraTablaUsuarios() {
   return (
@@ -60,15 +77,21 @@ export function FilasTablaUsuarios({ model }: { model: ControlExcepcionesModel }
                             onPress={() => toggleGrupo(g.userKey)}
                             activeOpacity={0.6}
                           >
-                            <View style={[styles.cell, { width: GROUP_COL_WIDTH.Usuario, flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+                            <View style={[styles.cell, { width: GROUP_COL_WIDTH.Usuario, flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
                               <View style={styles.expandBtn}>
                                 <MaterialIcons
                                   name={isOpen ? 'remove' : 'add'}
-                                  size={14}
-                                  color="#0ea5e9"
+                                  size={16}
+                                  color={colors.accent}
                                 />
                               </View>
-                              <Text style={styles.groupUserText} numberOfLines={1}>{g.userName}</Text>
+                              <View style={avatar}>
+                                <Text style={avatarTexto}>{iniciales(g.userName)}</Text>
+                              </View>
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={styles.groupUserText} numberOfLines={1}>{g.userName}</Text>
+                                <Text style={localTexto} numberOfLines={1}>{localDelGrupo(g.rows, getValorCelda)}</Text>
+                              </View>
                               <Text style={styles.groupCountChip}>{g.totalCount}</Text>
                             </View>
                             <View style={[styles.cell, { width: GROUP_COL_WIDTH.Invitaciones }]}>
@@ -158,11 +181,7 @@ export function FilasTablaUsuarios({ model }: { model: ControlExcepcionesModel }
                                       const c = TYPE_COLOR[r.Type] ?? TYPE_COLOR.descuento;
                                       return (
                                         <View key={col} style={[styles.cell, { width: w }]}>
-                                          <View style={[styles.typeBadge, { backgroundColor: c.bg, borderColor: c.border }]}>
-                                            <Text style={[styles.typeBadgeText, { color: c.text }]} numberOfLines={1}>
-                                              {TYPE_LABEL[r.Type] ?? r.Type}
-                                            </Text>
-                                          </View>
+                                          <Etiqueta texto={TYPE_LABEL[r.Type] ?? r.Type} fondo={c.bg} colorTexto={c.text} />
                                         </View>
                                       );
                                     }
@@ -199,3 +218,14 @@ export function FilasTablaUsuarios({ model }: { model: ControlExcepcionesModel }
     </>
   );
 }
+
+const avatar = {
+  width: 36,
+  height: 36,
+  borderRadius: 18,
+  backgroundColor: colors.accentMuted,
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+};
+const avatarTexto = { color: colors.accentPressed, fontWeight: '700' as const, fontSize: fontSizes[13] };
+const localTexto = { fontSize: fontSizes[12], color: colors.textSecondary };
