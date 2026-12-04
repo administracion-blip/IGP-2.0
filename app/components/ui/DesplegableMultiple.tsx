@@ -24,6 +24,11 @@ type Props = {
   buscadorPlaceholder?: string;
   textoVacio?: string;
   disabled?: boolean;
+  /**
+   * La lista se despliega dentro del flujo (empuja el contenido) en vez de flotar.
+   * Para hojas con scroll en móvil, donde un panel flotante quedaría recortado.
+   */
+  enLinea?: boolean;
 };
 
 /**
@@ -46,6 +51,7 @@ export function DesplegableMultiple({
   buscadorPlaceholder = 'Buscar…',
   textoVacio = 'Sin resultados',
   disabled,
+  enLinea,
 }: Props) {
   const [busqueda, setBusqueda] = useState('');
 
@@ -77,8 +83,8 @@ export function DesplegableMultiple({
 
       {abierto ? (
         <>
-          <Pressable style={styles.overlay} onPress={cerrar} accessibilityLabel="Cerrar lista" />
-          <View style={styles.panel}>
+          {enLinea ? null : <Pressable style={styles.overlay} onPress={cerrar} accessibilityLabel="Cerrar lista" />}
+          <View style={[styles.panel, enLinea ? styles.panelEnLinea : styles.panelFlotante]}>
             <View style={styles.busqueda}>
               <MaterialIcons name="search" size={18} color={colors.textMuted} />
               <TextInput
@@ -88,7 +94,7 @@ export function DesplegableMultiple({
                 placeholder={buscadorPlaceholder}
                 placeholderTextColor={colors.textMuted}
                 accessibilityLabel={buscadorPlaceholder}
-                autoFocus={Platform.OS === 'web'}
+                autoFocus={Platform.OS === 'web' && !enLinea}
                 onKeyPress={(e) => {
                   if (e.nativeEvent.key === 'Escape') cerrar();
                 }}
@@ -176,20 +182,23 @@ const styles = StyleSheet.create({
   off: { opacity: 0.5 },
   overlay: { position: 'fixed' as 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1005 },
   panel: {
-    position: 'absolute',
-    top: '100%',
-    left: 0,
-    right: 0,
-    minWidth: 260,
     marginTop: SPACING.xs,
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     overflow: 'hidden',
+  },
+  panelFlotante: {
+    position: 'absolute',
+    top: '100%',
+    left: 0,
+    right: 0,
+    minWidth: 260,
     zIndex: 1010,
     ...shadow.card,
   },
+  panelEnLinea: { alignSelf: 'stretch' },
   busqueda: {
     flexDirection: 'row',
     alignItems: 'center',

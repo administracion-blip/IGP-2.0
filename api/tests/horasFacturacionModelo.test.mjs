@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   acumularResultados,
+  contarAgrupacionesActivas,
   diasDelRango,
   filaLocalHoras,
   formatEur,
@@ -17,14 +18,18 @@ import {
   fmtMargen,
   horasPosiblesDe,
   importeAPersonal,
+  maximoHorasFranjas,
   minutosCuadranteDe,
   numeroEs,
   proporcionBarra,
   ratioPersonalDe,
+  resumenFiltrosMovil,
   resumenFranjasDe,
   resumenMargen,
   resumenSeleccionLocales,
+  textoAvisoCorto,
   textoAvisoExcluidos,
+  textoRangoCorto,
   textoMargen,
   tonoCalor,
   tonoMargen,
@@ -271,4 +276,60 @@ test('formatos de pantalla: miles con punto, coma decimal y signo del margen', (
   assert.equal(fmtMargen(-4), '−4 h');
   assert.equal(fmtMargen(0.01), '0 h');
   assert.equal(fmtMargen(null), '—');
+});
+test('textoRangoCorto: el año una sola vez si coincide', () => {
+  assert.equal(textoRangoCorto('2026-12-01', '2026-12-31'), '01/12 – 31/12/2026');
+  assert.equal(textoRangoCorto('2026-12-04', '2026-12-04'), '04/12/2026');
+  assert.equal(textoRangoCorto('2025-12-20', '2026-01-10'), '20/12/2025 – 10/01/2026');
+  assert.equal(textoRangoCorto('', '2026-12-31'), 'Elige fechas');
+});
+
+test('resumenFiltrosMovil: rango, locales y agrupaciones', () => {
+  assert.equal(
+    resumenFiltrosMovil('2026-12-01', '2026-12-31', 5, 2),
+    '01/12 – 31/12/2026 · 5 locales · 2 agrupaciones',
+  );
+  assert.equal(resumenFiltrosMovil('2026-12-01', '2026-12-31', 1, 0), '01/12 – 31/12/2026 · 1 local');
+  assert.equal(resumenFiltrosMovil('2026-12-01', '2026-12-31', 0, 0), '01/12 – 31/12/2026 · Sin locales');
+  assert.match(resumenFiltrosMovil('2026-12-01', '2026-12-31', 3, 1), /· 1 agrupación$/);
+});
+
+test('contarAgrupacionesActivas: solo si todos sus locales existentes están elegidos', () => {
+  const existentes = new Set(['A', 'B', 'C']);
+  const elegidos = new Set(['A', 'B']);
+  const n = contarAgrupacionesActivas(
+    [
+      { localIds: ['A', 'B'] },
+      { localIds: ['A', 'C'] },
+      { localIds: ['A', 'B', 'Z'] },
+      { localIds: ['Z'] },
+    ],
+    (id) => existentes.has(id),
+    (id) => elegidos.has(id),
+  );
+  assert.equal(n, 2);
+});
+
+test('textoAvisoCorto: singular y plural', () => {
+  assert.equal(textoAvisoCorto([{ localId: 'A', nombre: 'A', motivo: 'sin_ratio' }]), '1 local no entra en el margen');
+  assert.equal(
+    textoAvisoCorto([
+      { localId: 'A', nombre: 'A', motivo: 'sin_ratio' },
+      { localId: 'B', nombre: 'B', motivo: 'sin_factorial' },
+    ]),
+    '2 locales no entran en el margen',
+  );
+});
+
+test('maximoHorasFranjas: mayor celda del local, ignorando nulos', () => {
+  const dia = (celdas) => ({ fecha: '2026-12-01', fechaComparacion: '2026-12-01', celdas, totalComparativa: 0, totalHorasPosibles: null });
+  const loc = {
+    localId: 'A', nombre: 'A', ratioPersonal: 30, tieneAgora: true,
+    dias: [
+      dia([{ comparativa: 1, real: 0, horasPosibles: 2 }, { comparativa: 1, real: 0, horasPosibles: null }]),
+      dia([{ comparativa: 1, real: 0, horasPosibles: 7.5 }]),
+    ],
+  };
+  assert.equal(maximoHorasFranjas(loc), 7.5);
+  assert.equal(maximoHorasFranjas({ ...loc, dias: [] }), 0);
 });

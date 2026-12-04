@@ -385,6 +385,56 @@ export function fmtMargen(h: number | null): string {
   return `${redondeado > 0 ? '+' : '−'}${numeroEs(Math.abs(redondeado), 0, 1)} h`;
 }
 
+const ISO_FECHA = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Rango para la fila resumen del móvil: «01/12 – 31/12/2026» (el año una sola vez si coincide). */
+export function textoRangoCorto(from: string, to: string): string {
+  const a = ISO_FECHA.exec(from);
+  const b = ISO_FECHA.exec(to);
+  if (!a || !b) return 'Elige fechas';
+  if (from === to) return `${a[3]}/${a[2]}/${a[1]}`;
+  if (a[1] === b[1]) return `${a[3]}/${a[2]} – ${b[3]}/${b[2]}/${b[1]}`;
+  return `${a[3]}/${a[2]}/${a[1]} – ${b[3]}/${b[2]}/${b[1]}`;
+}
+
+/** Cuántas agrupaciones tienen todos sus locales (los que existen) elegidos. */
+export function contarAgrupacionesActivas(
+  agrupaciones: { localIds: string[] }[],
+  existe: (localId: string) => boolean,
+  seleccionado: (localId: string) => boolean,
+): number {
+  return agrupaciones.filter((ag) => {
+    const ids = ag.localIds.filter(existe);
+    return ids.length > 0 && ids.every(seleccionado);
+  }).length;
+}
+
+/** Fila resumen de filtros del móvil: «01/12 – 31/12/2026 · 5 locales · 2 agrupaciones». */
+export function resumenFiltrosMovil(from: string, to: string, nLocales: number, nAgrupaciones: number): string {
+  const partes = [
+    textoRangoCorto(from, to),
+    nLocales <= 0 ? 'Sin locales' : `${nLocales} ${nLocales === 1 ? 'local' : 'locales'}`,
+  ];
+  if (nAgrupaciones > 0) partes.push(`${nAgrupaciones} ${nAgrupaciones === 1 ? 'agrupación' : 'agrupaciones'}`);
+  return partes.join(' · ');
+}
+
+/** Aviso de una línea (móvil): cuántos locales quedan fuera del margen. */
+export function textoAvisoCorto(excluidos: ExclusionMargen[]): string {
+  const n = excluidos.length;
+  return `${n} ${n === 1 ? 'local no entra' : 'locales no entran'} en el margen`;
+}
+
+/** Mayor valor de horas posibles de una franja de un local (referencia del mapa de calor). */
+export function maximoHorasFranjas(loc: ResultadoFranjasLocal): number {
+  let max = 0;
+  for (const d of loc.dias) {
+    for (const c of d.celdas) {
+      if (c.horasPosibles != null && c.horasPosibles > max) max = c.horasPosibles;
+    }
+  }
+  return max;
+}
 /** Fila de la tabla «Por local» con todas sus cifras. */
 export function filaLocalHoras(r: ResultadoLocal, coste: number): FilaLocalHoras {
   const imp = importeAPersonal(r.comparativa, r.ratioPersonal);

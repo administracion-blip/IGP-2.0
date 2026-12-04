@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { ReactNode } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { colors, fontSizes, radius, statusColors, SPACING } from '../../../constants/theme';
 import { Tarjeta } from '../../ui/Tarjeta';
+import { CampoCosteHora } from './CampoCosteHora';
 import { EtiquetaMargen } from './EtiquetaMargen';
 import { MensajeHoras } from './MensajeHoras';
 import { fmtEur, fmtHoras, numeroEs, type AcumuladoHoras, type FilaLocalHoras, type ResumenMargen } from './modelo';
@@ -167,47 +168,6 @@ function FilaTotal({ totales, resumen }: { totales: AcumuladoHoras; resumen: Res
   );
 }
 
-/**
- * «€ / hora» de un local. Confirma al salir del campo. Sin valor propio muestra el importe por
- * defecto como marcador (borde discontinuo) para dejar claro que se usa ese sin fijarlo.
- */
-function CampoCosteHora({
-  nombre,
-  valor,
-  defecto,
-  onConfirmar,
-}: {
-  nombre: string;
-  valor: number;
-  defecto: number;
-  onConfirmar: (n: number) => void;
-}) {
-  const [texto, setTexto] = useState(valor > 0 ? String(valor) : '');
-  const [enfocado, setEnfocado] = useState(false);
-
-  useEffect(() => {
-    if (!enfocado) setTexto(valor > 0 ? String(valor) : '');
-  }, [valor, enfocado]);
-
-  return (
-    <TextInput
-      style={[styles.campo, valor <= 0 && defecto > 0 && styles.campoHeredado, enfocado && styles.campoEnfocado]}
-      value={texto}
-      onChangeText={(t) => setTexto(t.replace(',', '.').replace(/[^0-9.]/g, ''))}
-      onFocus={() => setEnfocado(true)}
-      onBlur={() => {
-        setEnfocado(false);
-        const n = parseFloat(texto);
-        onConfirmar(Number.isFinite(n) && n > 0 ? n : 0);
-      }}
-      keyboardType="numeric"
-      placeholder={defecto > 0 ? String(defecto) : '€/h'}
-      placeholderTextColor={colors.textMuted}
-      accessibilityLabel={`Euros por hora de ${nombre}`}
-    />
-  );
-}
-
 const styles = StyleSheet.create({
   tarjeta: { gap: SPACING.md },
   titulo: { fontSize: fontSizes[16], fontWeight: '700', color: colors.textStrong },
@@ -236,21 +196,5 @@ const styles = StyleSheet.create({
   sinDato: { fontSize: fontSizes[13], color: colors.textMuted, textAlign: 'right' },
   totalTexto: { fontSize: fontSizes[14], fontWeight: '700', color: colors.textStrong },
   totalNumero: { fontSize: fontSizes[14], fontWeight: '700', color: colors.textStrong, fontVariant: ['tabular-nums'], textAlign: 'right' },
-  campo: {
-    width: 84,
-    minHeight: 36,
-    paddingHorizontal: SPACING.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-    fontSize: fontSizes[14],
-    color: colors.textPrimary,
-    textAlign: 'right',
-    fontVariant: ['tabular-nums'],
-    ...(Platform.OS === 'web' ? { outlineStyle: 'none' as unknown as 'solid' } : {}),
-  },
-  campoHeredado: { borderStyle: 'dashed', backgroundColor: colors.bg },
-  campoEnfocado: { borderColor: colors.accent, borderWidth: 2 },
   ayuda: { fontSize: fontSizes[12], color: colors.textSecondary, lineHeight: 17 },
 });

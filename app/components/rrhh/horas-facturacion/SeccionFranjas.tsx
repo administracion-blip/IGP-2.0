@@ -1,17 +1,20 @@
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import type { EstadoHorasFacturacion } from '../../../hooks/useHorasFacturacion';
 import { colors, escalaFranjas, fontSizes, radius, statusColors, SPACING } from '../../../constants/theme';
 import { SelectorDesplegable } from '../../SelectorDesplegable';
 import { Boton } from '../../ui/Boton';
 import { MenuDescarga } from '../../ui/MenuDescarga';
 import { Tarjeta } from '../../ui/Tarjeta';
+import { FranjasLocalMovil } from './FranjasLocalMovil';
 import { MensajeHoras } from './MensajeHoras';
 import {
   etiquetaDiaSemanaFecha,
   fmtEur,
   fmtHoras,
   formatFecha,
+  maximoHorasFranjas,
   tonoCalor,
   type ResultadoFranjasLocal,
 } from './modelo';
@@ -48,6 +51,7 @@ type Props = Pick<
 
 /** Horas posibles por franja horaria, día a día, con celdas más oscuras cuanto más horas. */
 export function SeccionFranjas(p: Props) {
+  const { isPhone } = useBreakpoint();
   const { resultadosFranjas, loadingFranjas, errorFranjas } = p;
   const hayResultados = !!resultadosFranjas && resultadosFranjas.length > 0;
 
@@ -83,6 +87,8 @@ export function SeccionFranjas(p: Props) {
           <MenuDescarga
             abierto={p.menuAbierto}
             onAlternar={p.onAlternarMenu}
+            soloIcono={isPhone}
+            titulo={isPhone ? 'Descargar franjas' : undefined}
             items={[
               { id: 'excel', titulo: 'Excel (.xlsx)', icono: 'grid-on', colorIcono: statusColors.success.text, onPress: p.onExcel },
               { id: 'pdf', titulo: 'PDF (.pdf)', icono: 'picture-as-pdf', colorIcono: colors.danger, onPress: p.onPdf },
@@ -92,7 +98,7 @@ export function SeccionFranjas(p: Props) {
       </View>
 
       <View style={styles.barra}>
-        <View style={styles.selector}>
+        <View style={[styles.selector, isPhone && styles.selectorMovil]}>
           <SelectorDesplegable
             label="Local"
             placeholder="Todos los locales"
@@ -105,7 +111,7 @@ export function SeccionFranjas(p: Props) {
             disabled={!hayResultados}
           />
         </View>
-        <View style={styles.selector}>
+        <View style={[styles.selector, isPhone && styles.selectorMovil]}>
           <SelectorDesplegable
             label="Plantilla de franjas"
             placeholder="Elige una plantilla"
@@ -130,6 +136,7 @@ export function SeccionFranjas(p: Props) {
         <Boton
           titulo={etiquetaBoton}
           variante="secundario"
+          anchoCompleto={isPhone}
           onPress={p.consultarFranjas}
           disabled={loadingFranjas || p.selectedLocalIds.length === 0}
           icono={loadingFranjas ? <ActivityIndicator size="small" color={colors.textStrong} /> : undefined}
@@ -144,7 +151,9 @@ export function SeccionFranjas(p: Props) {
       {hayResultados ? (
         <>
           {visibles.map((loc) => (
-            <TablaFranjasLocal key={loc.localId} loc={loc} etiquetas={p.etiquetasFranjas} rango={p.rangoFranjas} />
+            isPhone
+              ? <FranjasLocalMovil key={loc.localId} loc={loc} etiquetas={p.etiquetasFranjas} rango={p.rangoFranjas} />
+              : <TablaFranjasLocal key={loc.localId} loc={loc} etiquetas={p.etiquetasFranjas} rango={p.rangoFranjas} />
           ))}
           <Text style={styles.leyenda}>
             En cada celda: horas posibles (arriba) y venta del año pasado de esa franja (abajo). Cuanto más oscura la celda, más horas.
@@ -166,10 +175,7 @@ function TablaFranjasLocal({
   etiquetas: string[];
   rango: { from: string; to: string } | null;
 }) {
-  const maximo = loc.dias.reduce(
-    (m, d) => d.celdas.reduce((mm, c) => (c.horasPosibles != null && c.horasPosibles > mm ? c.horasPosibles : mm), m),
-    0,
-  );
+  const maximo = maximoHorasFranjas(loc);
   const anchoMinimo = ANCHO_DIA + etiquetas.length * ANCHO_FRANJA + ANCHO_TOTAL;
 
   return (
@@ -247,6 +253,7 @@ const styles = StyleSheet.create({
   explicacion: { fontSize: fontSizes[13], color: colors.textSecondary, lineHeight: 18 },
   barra: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: SPACING.md },
   selector: { flexGrow: 1, flexBasis: 220, minWidth: 200, maxWidth: 360 },
+  selectorMovil: { flexBasis: '100%', maxWidth: '100%', minWidth: 0 },
   pista: { fontSize: fontSizes[13], color: colors.textSecondary, paddingVertical: SPACING.sm },
   leyenda: { fontSize: fontSizes[12], color: colors.textSecondary },
   local: { gap: SPACING.sm },

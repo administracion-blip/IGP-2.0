@@ -17,15 +17,17 @@ export type GrupoHoras = {
 
 type Props = {
   grupos: GrupoHoras[];
+  /** Sin el título «Agrupaciones» (móvil: ya lo da la pestaña). */
+  sinTitulo?: boolean;
 };
 
 /** Una tarjeta por agrupación, en dos columnas: margen, barra de ocupación y cifras. */
-export function TarjetasAgrupaciones({ grupos }: Props) {
+export function TarjetasAgrupaciones({ grupos, sinTitulo }: Props) {
   const { isPhone } = useBreakpoint();
   if (grupos.length === 0) return null;
   return (
     <View style={styles.bloque}>
-      <Text style={styles.titulo} accessibilityRole="header">Agrupaciones</Text>
+      {sinTitulo ? null : <Text style={styles.titulo} accessibilityRole="header">Agrupaciones</Text>}
       <View style={styles.rejilla}>
         {grupos.map((g) => {
           const m = g.margen;

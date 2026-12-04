@@ -1,3 +1,4 @@
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { CabeceraPagina } from '../../ui/CabeceraPagina';
 import { MenuDescarga } from '../../ui/MenuDescarga';
 import { colors, statusColors } from '../../../constants/theme';
@@ -12,8 +13,9 @@ type Props = {
   sinResultados: boolean;
 };
 
-/** Cabecera: volver, título y el menú «Descargar» del cálculo por periodo. */
+/** Cabecera: volver, título y el menú «Descargar» del cálculo por periodo (solo icono en móvil). */
 export function CabeceraHoras({ onVolver, menuAbierto, onAlternarMenu, onExcel, onPdf, sinResultados }: Props) {
+  const { isPhone } = useBreakpoint();
   return (
     <CabeceraPagina
       miga="Recursos humanos"
@@ -26,6 +28,7 @@ export function CabeceraHoras({ onVolver, menuAbierto, onAlternarMenu, onExcel, 
           abierto={menuAbierto}
           onAlternar={onAlternarMenu}
           disabled={sinResultados}
+          soloIcono={isPhone}
           items={[
             { id: 'excel', titulo: 'Excel (.xlsx)', icono: 'grid-on', colorIcono: statusColors.success.text, onPress: onExcel },
             { id: 'pdf', titulo: 'PDF (.pdf)', icono: 'picture-as-pdf', colorIcono: colors.danger, onPress: onPdf },

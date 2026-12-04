@@ -50,8 +50,8 @@ export function SelectorRangoSemana({ from, to, onChange, tactil }: Props) {
           </TouchableOpacity>
         );
       })}
-      <View style={[styles.chip, styles.chipCustom, activo === 'custom' && styles.chipOn]}>
-        <Text style={[styles.chipText, activo === 'custom' && styles.chipTextOn]}>Personalizado</Text>
+      <View style={[styles.chip, tactil && styles.chipTactil, styles.chipCustom, activo === 'custom' && styles.chipOn]}>
+        <Text style={[styles.chipText, tactil && styles.chipTextTactil, activo === 'custom' && styles.chipTextOn]}>Personalizado</Text>
       </View>
     </View>
   );
