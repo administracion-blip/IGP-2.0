@@ -1,40 +1,46 @@
 import { View, Text, ScrollView, TouchableOpacity, TextInput, Pressable, StyleSheet, Platform } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { InputFecha } from '../../InputFecha';
 import { Tarjeta } from '../../ui/Tarjeta';
 import { Boton } from '../../ui/Boton';
+import { KpisExcepciones } from './KpisExcepciones';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
 import { colors, fontSizes, radius, SPACING, MIN_TOUCH } from '../../../constants/theme';
 
 export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }) {
+  const { isPhone } = useBreakpoint();
   const {
     localesOpen, usuariosOpen, fechaDesdeInput, setFechaDesdeInput, fechaHastaInput, setFechaHastaInput,
     loading, filtroLocales, setFiltroLocales, agoraCodeToNombre, localesOrdenados, toggleLocal,
     setUsuariosOpen, setLocalesOpen, filtroUsuarios, usuariosUnicos, usuariosUnicosFiltrados,
     usuariosSearch, setUsuariosSearch, toggleUsuario, seleccionarTodosUsuarios, onConsultar, onRecargar,
     incluirConsumo, setIncluirConsumo, setCurrentPage, setCurrentPageGrupos,
+    filtroBusquedaInput, setFiltroBusquedaInput,
   } = model;
   const abierto = localesOpen || usuariosOpen;
 
   return (
     <Tarjeta style={[styles.tarjeta, abierto && styles.tarjetaAbierta]}>
       <View style={styles.filtros}>
-        <View style={styles.campo}>
+        <View style={styles.campoFecha}>
           <Text style={styles.etiqueta}>Desde</Text>
           <InputFecha
             valueIso={fechaDesdeInput}
             onChangeIso={setFechaDesdeInput}
             placeholder="dd/mm/aaaa"
             editable={!loading}
+            style={styles.fecha}
           />
         </View>
-        <View style={styles.campo}>
+        <View style={styles.campoFecha}>
           <Text style={styles.etiqueta}>Hasta</Text>
           <InputFecha
             valueIso={fechaHastaInput}
             onChangeIso={setFechaHastaInput}
             placeholder="dd/mm/aaaa"
             editable={!loading}
+            style={styles.fecha}
           />
         </View>
 
@@ -200,9 +206,8 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
             ) : null}
           </View>
         </View>
-      </View>
 
-      <View style={styles.acciones}>
+        <View style={styles.acciones}>
         <Boton titulo="Consultar" onPress={onConsultar} disabled={loading} cargando={loading} />
         <Pressable
           onPress={onRecargar}
@@ -230,6 +235,23 @@ export function FiltrosExcepciones({ model }: { model: ControlExcepcionesModel }
           />
           <Text style={[styles.consumoTexto, incluirConsumo && styles.consumoActivo]}>Incluir consumo</Text>
         </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.separador} />
+      <View style={styles.franja}>
+        <KpisExcepciones model={model} denso />
+        <View style={styles.busquedaLista}>
+          <MaterialIcons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            style={[styles.busquedaListaInput, isPhone && styles.busquedaListaMovil]}
+            placeholder="Buscar usuario, producto, ticket…"
+            value={filtroBusquedaInput}
+            onChangeText={setFiltroBusquedaInput}
+            placeholderTextColor={colors.textMuted}
+            accessibilityLabel="Buscar usuario, producto o ticket"
+          />
+        </View>
       </View>
     </Tarjeta>
   );
@@ -239,7 +261,8 @@ const styles = StyleSheet.create({
   tarjeta: { zIndex: 200, ...(Platform.OS === 'web' ? { overflow: 'visible' as const } : {}) },
   tarjetaAbierta: { zIndex: 1000, ...(Platform.OS === 'web' ? { isolation: 'isolate' as const } : {}) },
   filtros: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md, alignItems: 'flex-end' },
-  campo: { width: 180, maxWidth: '100%', gap: SPACING.xs },
+  campoFecha: { width: 260, minWidth: 260, maxWidth: '100%', gap: SPACING.xs },
+  fecha: { fontSize: fontSizes[16], minHeight: MIN_TOUCH, paddingHorizontal: SPACING.sm },
   campoAncho: { flexGrow: 1, flexBasis: 240, minWidth: 200, gap: SPACING.xs },
   etiqueta: { fontSize: fontSizes[13], fontWeight: '600', color: colors.textSecondary },
   todos: { fontSize: fontSizes[14], color: colors.textPrimary, minHeight: MIN_TOUCH, textAlignVertical: 'center', lineHeight: MIN_TOUCH },
@@ -316,7 +339,31 @@ const styles = StyleSheet.create({
     minHeight: 32,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' as unknown as 'solid' } : {}),
   },
-  acciones: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginTop: SPACING.md, flexWrap: 'wrap' },
+  acciones: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexWrap: 'wrap' },
+  separador: { height: 1, backgroundColor: colors.border, marginVertical: SPACING.md },
+  franja: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.sm },
+  busquedaLista: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    flexGrow: 1,
+    flexBasis: 220,
+    minWidth: 200,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.bg,
+  },
+  busquedaListaInput: {
+    flex: 1,
+    fontSize: fontSizes[14],
+    color: colors.textPrimary,
+    minHeight: MIN_TOUCH,
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' as unknown as 'solid' } : {}),
+  },
+  busquedaListaMovil: { fontSize: fontSizes[16] },
   recargar: {
     width: MIN_TOUCH,
     height: MIN_TOUCH,

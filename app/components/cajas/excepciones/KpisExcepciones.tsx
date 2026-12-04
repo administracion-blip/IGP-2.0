@@ -7,13 +7,13 @@ import { TYPE_COLOR, TYPE_LABEL, formatMoneda, type ExceptionType } from './mode
 
 const TIPOS: ExceptionType[] = ['invitacion', 'promocion', 'descuento', 'anulacion', 'consumo'];
 
-export function KpisExcepciones({ model }: { model: ControlExcepcionesModel }) {
+export function KpisExcepciones({ model, denso = false }: { model: ControlExcepcionesModel; denso?: boolean }) {
   const { isDesktop, isTablet } = useBreakpoint();
   const { kpis, filtroTipo, toggleTipo, setFiltroTipo, setCurrentPage } = model;
   const base = isDesktop ? '18%' : isTablet ? '31%' : '47%';
 
   return (
-    <View style={styles.bloque}>
+    <View style={[styles.bloque, denso && styles.bloqueDenso]}>
       <View style={styles.fila}>
         {TIPOS.map((t) => {
           const k = kpis[t];
@@ -26,13 +26,13 @@ export function KpisExcepciones({ model }: { model: ControlExcepcionesModel }) {
               accessibilityRole="button"
               accessibilityState={{ selected: activa }}
               accessibilityLabel={`${TYPE_LABEL[t]}, ${formatMoneda(k.total)}, ${k.count} registros`}
-              style={[styles.tarjeta, { flexBasis: base }, activa && styles.tarjetaActiva]}
+              style={[styles.tarjeta, denso ? styles.tarjetaDensa : { flexBasis: base }, activa && styles.tarjetaActiva]}
             >
               <View style={styles.cabecera}>
                 <View style={[styles.punto, { backgroundColor: color.text }]} />
                 <Text style={styles.etiqueta}>{TYPE_LABEL[t]}</Text>
               </View>
-              <Text style={[styles.importe, { color: color.text }]}>{formatMoneda(k.total)}</Text>
+              <Text style={[styles.importe, denso && styles.importeDenso, { color: color.text }]}>{formatMoneda(k.total)}</Text>
               <Text style={styles.cuenta}>
                 {k.count} {k.count === 1 ? 'registro' : 'registros'}
               </Text>
@@ -53,6 +53,7 @@ export function KpisExcepciones({ model }: { model: ControlExcepcionesModel }) {
 
 const styles = StyleSheet.create({
   bloque: { gap: SPACING.sm },
+  bloqueDenso: { flex: 1, minWidth: 280 },
   fila: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
   tarjeta: {
     flexGrow: 1,
@@ -66,6 +67,15 @@ const styles = StyleSheet.create({
     minWidth: 140,
   },
   tarjetaActiva: { borderColor: colors.accent, borderWidth: 2 },
+  tarjetaDensa: {
+    flexGrow: 1,
+    flexBasis: 132,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    minWidth: 132,
+    backgroundColor: colors.bg,
+  },
+  importeDenso: { fontSize: fontSizes[16] },
   cabecera: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   punto: { width: 8, height: 8, borderRadius: 4 },
   etiqueta: { fontSize: fontSizes[12], color: colors.textSecondary, fontWeight: '600' },

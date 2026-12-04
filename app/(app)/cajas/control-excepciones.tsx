@@ -12,7 +12,6 @@ import { useControlExcepciones } from '../../hooks/useControlExcepciones';
 import { styles } from '../../components/cajas/excepciones/estilos';
 import { CabeceraExcepciones } from '../../components/cajas/excepciones/CabeceraExcepciones';
 import { FiltrosExcepciones } from '../../components/cajas/excepciones/FiltrosExcepciones';
-import { KpisExcepciones } from '../../components/cajas/excepciones/KpisExcepciones';
 import { BarraResultadosExcepciones } from '../../components/cajas/excepciones/BarraResultadosExcepciones';
 import { ResultadosExcepciones } from '../../components/cajas/excepciones/ResultadosExcepciones';
 import { MenuDescargaExcepciones } from '../../components/cajas/excepciones/MenuDescargaExcepciones';
@@ -25,7 +24,6 @@ export default function ControlExcepcionesScreen() {
       <CabeceraExcepciones model={model} />
       <FiltrosExcepciones model={model} />
       <View style={styles.contentBelow}>
-        <KpisExcepciones model={model} />
         <BarraResultadosExcepciones model={model} />
         <ResultadosExcepciones model={model} />
       </View>

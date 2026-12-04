@@ -1,8 +1,7 @@
-import { View, Text, TextInput, StyleSheet, Platform } from 'react-native';
-import { MaterialIcons } from '@expo/vector-icons';
+import { View, Text, StyleSheet } from 'react-native';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import type { ControlExcepcionesModel } from '../../../hooks/useControlExcepciones';
-import { colors, fontSizes, radius, SPACING, MIN_TOUCH } from '../../../constants/theme';
+import { colors, fontSizes, SPACING } from '../../../constants/theme';
 import { SelectorSegmentado } from '../../ui/SelectorSegmentado';
 import { Etiqueta } from '../../ui/Etiqueta';
 import { COL_LABELS } from './modelo';
@@ -16,9 +15,9 @@ function diasEntre(desde: string, hasta: string): number {
 }
 
 export function BarraResultadosExcepciones({ model }: { model: ControlExcepcionesModel }) {
-  const { isPhone, shouldStackToolbar } = useBreakpoint();
+  const { shouldStackToolbar } = useBreakpoint();
   const {
-    filtroBusquedaInput, setFiltroBusquedaInput, appliedLocales, cachedAt, fromCache,
+    appliedLocales, cachedAt, fromCache,
     consultedFrom, consultedTo, agrupar, setAgrupar, sortedRows, rowsVisibles, rows,
     incluirConsumo, sortBy, setCurrentPage, setCurrentPageGrupos, loading,
   } = model;
@@ -62,17 +61,6 @@ export function BarraResultadosExcepciones({ model }: { model: ControlExcepcione
         {cachedAt ? (
           <Etiqueta texto={fromCache ? 'Caché' : 'Actualizado'} tono={fromCache ? 'warning' : 'info'} />
         ) : null}
-        <View style={styles.busqueda}>
-          <MaterialIcons name="search" size={18} color={colors.textMuted} />
-          <TextInput
-            style={[styles.input, isPhone && styles.inputMovil]}
-            placeholder="Buscar usuario, producto, ticket…"
-            value={filtroBusquedaInput}
-            onChangeText={setFiltroBusquedaInput}
-            placeholderTextColor={colors.textMuted}
-            accessibilityLabel="Buscar usuario, producto o ticket"
-          />
-        </View>
       </View>
     </View>
   );
@@ -86,26 +74,4 @@ const styles = StyleSheet.create({
   resto: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, minWidth: 0 },
   restoApilado: { flexWrap: 'wrap' },
   resumen: { flex: 1, fontSize: fontSizes[13], color: colors.textSecondary, minWidth: 160 },
-  busqueda: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: SPACING.sm,
-    minHeight: MIN_TOUCH,
-    minWidth: 220,
-    flexGrow: 1,
-    flexShrink: 1,
-  },
-  input: {
-    flex: 1,
-    fontSize: fontSizes[14],
-    color: colors.textPrimary,
-    minHeight: MIN_TOUCH,
-    ...(Platform.OS === 'web' ? { outlineStyle: 'none' as unknown as 'solid' } : {}),
-  },
-  inputMovil: { fontSize: fontSizes[16] },
 });
