@@ -71,6 +71,44 @@ export function FacturaDetalleLineas() {
           </Pressable>
         ) : null;
 
+        // Solo lectura (factura emitida, anulada…): texto en lugar de campos desactivados.
+        if (!esEditable) {
+          const cantidad = numeroEs(linea.cantidad, 3);
+          const descuento = `${numeroEs(linea.descuento_pct, 2)}%`;
+          const iva = `${numeroEs(linea.tipo_iva, 2)}%`;
+          const retencion = `${numeroEs(linea.retencion_pct, 2)}%`;
+          return layout.lineasEnTabla ? (
+            <View key={idx} style={styles.lineaRow}>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 3, textAlign: 'left', paddingLeft: 6 }]}>
+                {linea.descripcion || '—'}
+              </Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1 }]}>{cantidad}</Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1.2 }]}>{formatMoneda(linea.precio_unitario)}</Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1 }]}>{descuento}</Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1 }]}>{iva}</Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1 }]}>{retencion}</Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1.2 }]}>{formatMoneda(calc.base_linea)}</Text>
+              <Text style={[styles.lineaCalc, local.celdaLectura, { flex: 1.2, fontWeight: '600' }]}>{formatMoneda(calc.total_linea)}</Text>
+            </View>
+          ) : (
+            <View key={idx} style={styles.lineaCard}>
+              <Text style={[styles.lineaCardNum, t && tactil.label]}>Línea {idx + 1}</Text>
+              <Text style={styles.readOnlyInline}>{linea.descripcion || '—'}</Text>
+              <View style={styles.lineaCardRow}>
+                <Dato etiqueta="Cant." valor={cantidad} t={t} />
+                <Dato etiqueta="Precio" valor={formatMoneda(linea.precio_unitario)} t={t} />
+                <Dato etiqueta="Dto%" valor={descuento} t={t} />
+              </View>
+              <View style={styles.lineaCardRow}>
+                <Dato etiqueta="IVA%" valor={iva} t={t} />
+                <Dato etiqueta="Ret%" valor={retencion} t={t} />
+                <Dato etiqueta="Base" valor={formatMoneda(calc.base_linea)} t={t} />
+              </View>
+              <Text style={styles.lineaCardTotal}>Total: {formatMoneda(calc.total_linea)}</Text>
+            </View>
+          );
+        }
+
         return layout.lineasEnTabla ? (
           <View key={idx} style={styles.lineaRow}>
             <TextInput
@@ -194,7 +232,24 @@ export function FacturaDetalleLineas() {
   );
 }
 
+/** Número en formato español para el modo lectura (sin decimales de relleno). */
+function numeroEs(valor: unknown, decimales: number): string {
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return '0';
+  return n.toLocaleString('es-ES', { maximumFractionDigits: decimales });
+}
+
+function Dato({ etiqueta, valor, t }: { etiqueta: string; valor: string; t: boolean }) {
+  return (
+    <View style={styles.lineaCardField}>
+      <Text style={[styles.labelSmall, t && tactil.label]}>{etiqueta}</Text>
+      <Text style={styles.lineaCalcSmall}>{valor}</Text>
+    </View>
+  );
+}
+
 const local = StyleSheet.create({
+  celdaLectura: { paddingVertical: SPACING.sm },
   atajos: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: SPACING.sm },
   atajo: {
     minHeight: 32,

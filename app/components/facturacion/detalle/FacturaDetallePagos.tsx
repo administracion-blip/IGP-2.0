@@ -5,10 +5,11 @@ import { formatMoneda, labelFormaPago } from '../../../utils/facturacion';
 import { formatFechaPagoRow } from '../../../utils/formatFecha';
 import { colors } from '../../../constants/theme';
 import { useFacturaDetalleModel } from './FacturaDetalleContext';
-import { styles } from './facturaDetalleStyles';
+import { styles, tactil } from './facturaDetalleStyles';
 
 export function FacturaDetallePagos() {
   const {
+    layout,
     puedeRegistrarPago,
     modo,
     pagos,
@@ -24,9 +25,13 @@ export function FacturaDetallePagos() {
             {esVenta ? 'Cobros' : 'Pagos'}
           </Text>
           {puedeRegistrarPago ? (
-            <TouchableOpacity style={styles.btnSmall} onPress={abrirModalPago}>
-              <MaterialIcons name="add" size={16} color={colors.accent} />
-              <Text style={styles.btnSmallText}>Registrar {esVenta ? 'cobro' : 'pago'}</Text>
+            <TouchableOpacity
+              style={[styles.btnSmall, layout.compacto && tactil.boton]}
+              onPress={abrirModalPago}
+              accessibilityRole="button"
+            >
+              <MaterialIcons name="add" size={layout.compacto ? 20 : 16} color={colors.accent} />
+              <Text style={[styles.btnSmallText, layout.compacto && tactil.botonTexto]}>Registrar {esVenta ? 'cobro' : 'pago'}</Text>
             </TouchableOpacity>
           ) : null}
         </View>

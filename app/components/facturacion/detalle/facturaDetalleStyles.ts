@@ -10,9 +10,6 @@ import {
   SPACING,
 } from '../../../constants/theme';
 
-/** Radio 8: entre `radius.sm` (6) y `radius.md` (10). No hay token. */
-export const RADIO_MEDIO = 8;
-
 export const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -35,34 +32,6 @@ export const styles = StyleSheet.create({
   },
 
   // Header
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: RADIO_MEDIO,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    flexWrap: 'wrap',
-  },
-  title: {
-    fontSize: fontSizes[20],
-    fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight,
-    color: colors.textStrong,
-  },
   remesaActivaBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -71,7 +40,7 @@ export const styles = StyleSheet.create({
     backgroundColor: colors.accentMuted,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: RADIO_MEDIO,
+    borderRadius: radius.md,
     paddingHorizontal: SPACING.md,
     paddingVertical: 10,
     marginBottom: 10,
@@ -126,42 +95,6 @@ export const styles = StyleSheet.create({
   },
 
   // Actions
-  actionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.lg,
-  },
-  btnPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.accent,
-    paddingHorizontal: 14,
-    paddingVertical: SPACING.sm,
-    borderRadius: radius.sm,
-  },
-  btnPrimaryText: {
-    color: colors.surface,
-    fontSize: fontSizes[12],
-    fontFamily: fontFamily.medium, fontWeight: typography.nav.fontWeight,
-  },
-  btnSuccess: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: statusColors.success.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: SPACING.sm,
-    borderRadius: radius.sm,
-  },
-  btnSuccessText: {
-    color: colors.success,
-    fontSize: fontSizes[12],
-    fontFamily: fontFamily.medium, fontWeight: typography.nav.fontWeight,
-  },
   btnOutline: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -175,22 +108,6 @@ export const styles = StyleSheet.create({
   },
   btnOutlineText: {
     color: colors.textPrimary,
-    fontSize: fontSizes[12],
-    fontFamily: fontFamily.regular, fontWeight: typography.cuerpo.fontWeight,
-  },
-  btnOutlineWarn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: SPACING.sm,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-  },
-  btnOutlineWarnText: {
-    color: colors.warning,
     fontSize: fontSizes[12],
     fontFamily: fontFamily.regular, fontWeight: typography.cuerpo.fontWeight,
   },
@@ -223,12 +140,12 @@ export const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: RADIO_MEDIO,
-    padding: 12,
-    marginBottom: 12,
+    borderRadius: radius.lg,
+    padding: SPACING.lg,
+    marginBottom: SPACING.md,
   },
   sectionTitle: {
-    fontSize: fontSizes[12],
+    fontSize: fontSizes[14],
     fontFamily: fontFamily.medium, fontWeight: typography.nav.fontWeight,
     color: colors.textStrong,
     marginBottom: 10,
@@ -275,7 +192,7 @@ export const styles = StyleSheet.create({
     borderRadius: radius.sm,
     maxHeight: 220,
     zIndex: 9999,
-    shadowColor: '#000',
+    shadowColor: colors.textStrong,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 8,
@@ -394,11 +311,6 @@ export const styles = StyleSheet.create({
     color: colors.textMuted,
     marginBottom: 4,
   },
-  inputReadOnly: {
-    backgroundColor: colors.bg,
-    color: colors.textStrong,
-    minHeight: 36,
-  },
   numeroFacturaText: {
     fontSize: fontSizes[20],
     fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight,
@@ -484,36 +396,11 @@ export const styles = StyleSheet.create({
     minHeight: 60,
     textAlignVertical: 'top',
   },
-  pickerWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   pickerPlaceholder: {
     fontSize: fontSizes[12],
     fontFamily: fontFamily.regular, fontWeight: typography.cuerpo.fontWeight,
     color: colors.textMuted,
     fontStyle: 'italic',
-  },
-  chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    marginRight: 6,
-  },
-  chipActive: {
-    backgroundColor: colors.accentMuted,
-    borderColor: colors.accent,
-  },
-  chipText: {
-    fontSize: typography.etiqueta.fontSize,
-    color: colors.textPrimary,
-    fontFamily: fontFamily.regular, fontWeight: typography.cuerpo.fontWeight,
-  },
-  chipTextActive: {
-    color: statusColors.info.text,
   },
 
   // Líneas
@@ -719,7 +606,7 @@ export const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: colors.surface,
-    borderRadius: RADIO_MEDIO,
+    borderRadius: radius.lg,
     padding: SPACING.lg,
     width: '100%',
     maxWidth: 520,

@@ -6,7 +6,7 @@ import { CampoIdFactura } from '../../../components/CampoIdFactura';
 import { CampoConceptoRemesaFacturaRecibida } from '../../../components/CampoConceptoRemesaFacturaRecibida';
 import { SelectorDesplegable } from '../../../components/SelectorDesplegable';
 import { FORMAS_PAGO, labelFormaPago, opcionesCondicionesPago } from '../../../utils/facturacion';
-import { textoFechaContabilizacionGasto } from '../../../utils/formatFecha';
+import { formatFecha, textoFechaContabilizacionGasto } from '../../../utils/formatFecha';
 import { etiquetaPlazo, textoEstadoVencimiento } from '../../../utils/plazoVencimiento';
 import { fechaEmisionMaximaPermitidaIso } from '../../../lib/fechaEmisionLimite';
 import { colors, statusColors } from '../../../constants/theme';
@@ -62,6 +62,8 @@ export function FacturaDetalleDatos() {
   } = useFacturaDetalleModel();
 
   // Columnas según el ancho del formulario (no de la ventana): 3 en escritorio, 2 en tablet, 1 en móvil.
+  /** Fecha ISO para mostrar como texto (solo lectura). */
+  const textoFecha = (iso: string) => (iso ? formatFecha(iso) : '—');
   const etiqueta = [styles.label, layout.compacto && tactil.label];
   const entrada = [styles.input, layout.compacto && tactil.input];
   // Fechas: en tablet y móvil, mismo alto y texto de 16 px que el resto de campos.
@@ -132,26 +134,37 @@ export function FacturaDetalleDatos() {
         {/* Fecha emisión */}
         <View style={[styles.field, campo]}>
           <Text style={etiqueta}>Fecha emisión *</Text>
-          <InputFecha
-            valueIso={fechaEmision}
-            onChangeIso={setFechaEmision}
-            style={estiloFecha}
-            placeholder="dd/mm/aaaa"
-            editable={esEditable}
-            maxIso={modo === 'crear' ? fechaEmisionMaximaPermitidaIso() : undefined}
-          />
+          {esEditable ? (
+            <InputFecha
+              valueIso={fechaEmision}
+              onChangeIso={setFechaEmision}
+              style={estiloFecha}
+              placeholder="dd/mm/aaaa"
+              maxIso={modo === 'crear' ? fechaEmisionMaximaPermitidaIso() : undefined}
+            />
+          ) : (
+            <Text style={styles.readOnlyInline}>{textoFecha(fechaEmision)}</Text>
+          )}
         </View>
 
         {/* Fecha operación */}
         <View style={[styles.field, campo]}>
           <Text style={etiqueta}>Fecha operación</Text>
-          <InputFecha valueIso={fechaOperacion} onChangeIso={setFechaOperacion} placeholder="dd/mm/aaaa" editable={esEditable} style={estiloFecha} />
+          {esEditable ? (
+            <InputFecha valueIso={fechaOperacion} onChangeIso={setFechaOperacion} placeholder="dd/mm/aaaa" style={estiloFecha} />
+          ) : (
+            <Text style={styles.readOnlyInline}>{textoFecha(fechaOperacion)}</Text>
+          )}
         </View>
 
         {/* Fecha vencimiento */}
         <View style={[styles.field, campo]}>
           <Text style={etiqueta}>Fecha vencimiento</Text>
-          <InputFecha valueIso={fechaVencimiento} onChangeIso={onChangeFechaVencimiento} placeholder="dd/mm/aaaa" editable={esEditable} style={estiloFecha} />
+          {esEditable ? (
+            <InputFecha valueIso={fechaVencimiento} onChangeIso={onChangeFechaVencimiento} placeholder="dd/mm/aaaa" style={estiloFecha} />
+          ) : (
+            <Text style={styles.readOnlyInline}>{textoFecha(fechaVencimiento)}</Text>
+          )}
           {tipo === 'IN' && plazoProveedorDias != null ? (
             vencimientoSegunProveedor && fechaVencimiento === vencimientoSegunProveedor ? (
               <Text style={styles.vencHint}>Según plazo del proveedor: {etiquetaPlazo(plazoProveedorDias)}</Text>
@@ -214,29 +227,28 @@ export function FacturaDetalleDatos() {
           <>
             <View style={[styles.field, campo]}>
               <Text style={etiqueta}>Nº factura proveedor</Text>
-              <TextInput
-                style={entrada}
-                value={numFacturaProveedor}
-                onChangeText={setNumFacturaProveedor}
-                placeholder="Referencia del proveedor"
-                placeholderTextColor={colors.textMuted}
-                editable={esEditable}
-              />
+              {esEditable ? (
+                <TextInput
+                  style={entrada}
+                  value={numFacturaProveedor}
+                  onChangeText={setNumFacturaProveedor}
+                  placeholder="Referencia del proveedor"
+                  placeholderTextColor={colors.textMuted}
+                />
+              ) : (
+                <Text style={styles.readOnlyInline}>{numFacturaProveedor.trim() || '—'}</Text>
+              )}
             </View>
             <View style={[styles.field, campo]}>
               <Text style={etiqueta}>Fecha contabilización</Text>
-              <TextInput
-                style={[entrada, styles.inputReadOnly]}
-                value={textoFechaContabilizacionGasto({
+              {/* Siempre es dato de solo lectura: lo fija el servidor al crear la factura. */}
+              <Text style={styles.readOnlyInline}>
+                {textoFechaContabilizacionGasto({
                   fechaContabilizacion: fechaContabilizacionIso,
                   contabilizadoPor,
                   creadoEn,
-                })}
-                editable={false}
-                multiline
-                placeholder="—"
-                placeholderTextColor={colors.textMuted}
-              />
+                }) || '—'}
+              </Text>
             </View>
             <CampoIdDocumentoFacturaRecibida
               empresaNombre={emisorNombre}
@@ -310,16 +322,19 @@ export function FacturaDetalleDatos() {
         {/* Observaciones */}
         <View style={[styles.field, styles.fieldFull]}>
           <Text style={etiqueta}>Observaciones</Text>
-          <TextInput
-            style={[entrada, styles.inputMultiline, layout.compacto && tactil.inputMultiline]}
-            value={observaciones}
-            onChangeText={setObservaciones}
-            placeholder="Notas internas o para el cliente…"
-            placeholderTextColor={colors.textMuted}
-            multiline
-            numberOfLines={3}
-            editable={esEditable}
-          />
+          {esEditable ? (
+            <TextInput
+              style={[entrada, styles.inputMultiline, layout.compacto && tactil.inputMultiline]}
+              value={observaciones}
+              onChangeText={setObservaciones}
+              placeholder="Notas internas o para el cliente…"
+              placeholderTextColor={colors.textMuted}
+              multiline
+              numberOfLines={3}
+            />
+          ) : (
+            <Text style={styles.readOnlyInline}>{observaciones.trim() || '—'}</Text>
+          )}
         </View>
       </View>
     </View>
