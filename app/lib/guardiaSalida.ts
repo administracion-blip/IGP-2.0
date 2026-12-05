@@ -17,6 +17,11 @@ export function registrarGuardiaSalida(guardia: Guardia): () => void {
   };
 }
 
+/** Ejecuta la navegación solo si se puede salir de la pantalla actual (sin guardia, siempre). */
+export async function navegarSiPermitido(navegar: () => void): Promise<void> {
+  if (await confirmarSalidaPantalla()) navegar();
+}
+
 /** `true` si se puede salir: no hay guardia o el usuario ha confirmado que descarta los cambios. */
 export async function confirmarSalidaPantalla(): Promise<boolean> {
   if (!guardiaActual) return true;

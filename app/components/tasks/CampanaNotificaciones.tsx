@@ -17,6 +17,7 @@ import {
   Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { navegarSiPermitido } from '../../lib/guardiaSalida';
 import { MaterialIcons } from '@expo/vector-icons';
 import { BotonIconoCabecera } from '../ui/BotonIconoCabecera';
 import { MIN_TOUCH } from '../../constants/layout';
@@ -240,7 +241,7 @@ export function CampanaNotificaciones() {
     }
     const ruta = rutaDesdeEntidad(n.entidad_ref);
     cerrar();
-    if (ruta) router.push(ruta as never);
+    if (ruta) await navegarSiPermitido(() => router.push(ruta as never));
   };
 
   const badgeTexto = noLeidas > 99 ? '99+' : String(noLeidas);

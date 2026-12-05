@@ -41,6 +41,7 @@ import { desplazarTramo } from './tasks/InputHora';
 import { BotonCrearAgendaInicio } from './tasks/BotonCrearAgendaInicio';
 import { ContadorChecklist } from './tasks/ContadorChecklist';
 import { hoyIso } from '../lib/tasksUi';
+import { navegarSiPermitido } from '../lib/guardiaSalida';
 import {
   addDaysIso,
   addMonthsIso,
@@ -1666,7 +1667,7 @@ export function CalendarioInicio({ embebido = false }: { embebido?: boolean } = 
     [semanas, conFecha, lunes],
   );
 
-  const abrir = (item: ItemAgenda) => router.push(item.ruta as never);
+  const abrir = (item: ItemAgenda) => { void navegarSiPermitido(() => router.push(item.ruta as never)); };
 
   const marcarSoltada = useCallback((clave: string) => {
     setClaveRecienSoltada(clave);
@@ -1779,7 +1780,7 @@ export function CalendarioInicio({ embebido = false }: { embebido?: boolean } = 
       ignoraClickCelda.current = false;
     }, 0);
     if (arrastro.current) return;
-    router.push(item.ruta as never);
+    void navegarSiPermitido(() => router.push(item.ruta as never));
   }, [router]);
 
   const entrarDrop = useCallback((iso: string) => {
