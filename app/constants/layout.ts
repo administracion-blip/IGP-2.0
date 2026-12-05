@@ -42,6 +42,25 @@ export const BREAKPOINTS = {
 
 export const MIN_TOUCH = 44;
 
+/**
+ * Ficha de factura. Todos los anchos son del ÁREA DE CONTENIDO (lo que queda tras la
+ * sidebar, que ocupa 220 px y 52 plegada), no de la ventana.
+ */
+/** Ancho máximo cómodo del formulario cuando no hay visor de documento. */
+export const ANCHO_FORMULARIO_FACTURA = 1100;
+/** Con menos ancho útil que esto no caben documento + formulario: el documento va en hoja. */
+export const ANCHO_MIN_FACTURA_CON_VISOR = 1200;
+/** Ancho de formulario desde el que «Datos» pasa a 3 columnas. */
+export const ANCHO_MIN_FACTURA_3_COLUMNAS = 900;
+/** Ancho de formulario desde el que «Datos» pasa a 2 columnas. */
+export const ANCHO_MIN_FACTURA_2_COLUMNAS = 560;
+/** Ancho de formulario desde el que las partes van en 2 columnas y las líneas en tabla. */
+export const ANCHO_MIN_FACTURA_TABLA = 760;
+/** Ancho útil desde el que las acciones secundarias van visibles en la barra (no en «Más»). */
+export const ANCHO_MIN_FACTURA_ACCIONES_EN_LINEA = 1000;
+/** Proporción del área de contenido que ocupa el visor a la izquierda. */
+export const PROPORCION_VISOR_FACTURA = 0.45;
+
 
 
 /** Escala de espaciado base (múltiplos de 4). */
