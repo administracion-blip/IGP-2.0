@@ -37,6 +37,11 @@ type Props = {
   mostrarCabecera?: boolean;
   vacioTexto?: string;
   /**
+   * Sin scroll propio ni alto fijo: el detalle crece con su contenido. Para móvil, donde la
+   * pantalla ya hace scroll y el detalle se abre dentro de la tarjeta de la carga.
+   */
+  sinScroll?: boolean;
+  /**
    * Tras dar de alta la cuenta pendiente desde el aviso ámbar. El padre
    * sustituye la carga por `fichero` de la respuesta.
    */
@@ -60,6 +65,7 @@ export function CargaExtractoDetalle({
   onReintentar,
   mostrarCabecera = true,
   vacioTexto = 'Selecciona una carga para ver su detalle.',
+  sinScroll = false,
   onCargaActualizada,
 }: Props) {
   const { hasPermiso } = useAuth();
@@ -69,7 +75,7 @@ export function CargaExtractoDetalle({
 
   if (cargando && !carga) {
     return (
-      <View style={styles.panel} accessibilityLabel="Cargando el detalle de la carga">
+      <View style={[styles.panel, sinScroll && styles.panelFlujo]} accessibilityLabel="Cargando el detalle de la carga">
         <View style={styles.esqueleto}>
           <Skeleton ancho="60%" alto={20} />
           <View style={styles.esqueletoFila}>
@@ -86,7 +92,7 @@ export function CargaExtractoDetalle({
 
   if (error && !carga) {
     return (
-      <View style={styles.panel}>
+      <View style={[styles.panel, sinScroll && styles.panelFlujo]}>
         <View style={styles.errorWrap}>
           <AvisoBanca tono="danger" icono="error-outline" texto={error} accessibilityLiveRegion="polite" />
           {onReintentar ? <Boton titulo="Reintentar" variante="secundario" onPress={onReintentar} /> : null}
@@ -97,7 +103,7 @@ export function CargaExtractoDetalle({
 
   if (!carga) {
     return (
-      <View style={[styles.panel, styles.panelCentrado]}>
+      <View style={[styles.panel, styles.panelCentrado, sinScroll && styles.panelFlujo]}>
         <EstadoVacio icon="description" mensaje={vacioTexto} />
       </View>
     );
@@ -111,13 +117,18 @@ export function CargaExtractoDetalle({
   const lineasConError = Number(carga.lineasConError) || 0;
   const avisosTotal = Number(carga.avisosTotal) || 0;
 
+  const Contenedor = sinScroll ? View : ScrollView;
+  const propsContenedor = sinScroll
+    ? { style: styles.scrollContenido }
+    : {
+        style: styles.scroll,
+        contentContainerStyle: styles.scrollContenido,
+        keyboardShouldPersistTaps: 'handled' as const,
+      };
+
   return (
-    <View style={styles.panel}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContenido}
-        keyboardShouldPersistTaps="handled"
-      >
+    <View style={[styles.panel, sinScroll && styles.panelFlujo]}>
+      <Contenedor {...propsContenedor}>
         {mostrarCabecera ? (
           <View style={styles.cabecera}>
             <MaterialIcons name="insert-drive-file" size={20} color={colors.textSecondary} />
@@ -212,7 +223,7 @@ export function CargaExtractoDetalle({
           truncadas={Boolean(carga.avisosTruncados)}
           total={avisosTotal || avisos.length}
         />
-      </ScrollView>
+      </Contenedor>
     </View>
   );
 }
@@ -229,6 +240,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   panelCentrado: { justifyContent: 'center' },
+  /** Sin alto propio: lo da el contenido. */
+  panelFlujo: { flex: 0, flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
   scroll: { flex: 1, minHeight: 0, position: 'relative', zIndex: 0 },
   scrollContenido: { padding: SPACING.lg, gap: SPACING.lg },
   esqueleto: { padding: SPACING.lg, gap: SPACING.md },

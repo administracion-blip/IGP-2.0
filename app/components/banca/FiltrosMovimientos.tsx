@@ -9,6 +9,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { colors, SPACING } from '../../constants/theme';
 import { RangoFechas } from '../RangoFechas';
+import { RangoFechasTactil } from './RangoFechasTactil';
 import { SelectorDesplegable, type OpcionDesplegable } from '../SelectorDesplegable';
 import { ChipFiltro } from '../cajas/cierres-teoricos/ChipFiltro';
 import { Boton } from '../ui/Boton';
@@ -49,7 +50,7 @@ export function FiltrosMovimientos({
   onAlternarPendientes,
   onLimpiar,
 }: Props) {
-  const { isDesktop, shouldStackToolbar } = useBreakpoint();
+  const { isDesktop, isCompact, shouldStackToolbar } = useBreakpoint();
   const tactil = !isDesktop;
   const apilado = shouldStackToolbar;
   return (
@@ -106,16 +107,25 @@ export function FiltrosMovimientos({
           />
         </View>
       ) : null}
-      <RangoFechas
-        desdeIso={filtros.desde}
-        hastaIso={filtros.hasta}
-        onChangeDesde={(iso) => onCambiarFiltros({ desde: iso })}
-        onChangeHasta={(iso) => onCambiarFiltros({ hasta: iso })}
-        placeholderDesde="Desde"
-        placeholderHasta="Hasta"
-        cellWidth={124}
-        modoToolbar
-      />
+      {isCompact ? (
+        <RangoFechasTactil
+          desdeIso={filtros.desde}
+          hastaIso={filtros.hasta}
+          onChangeDesde={(iso) => onCambiarFiltros({ desde: iso })}
+          onChangeHasta={(iso) => onCambiarFiltros({ hasta: iso })}
+        />
+      ) : (
+        <RangoFechas
+          desdeIso={filtros.desde}
+          hastaIso={filtros.hasta}
+          onChangeDesde={(iso) => onCambiarFiltros({ desde: iso })}
+          onChangeHasta={(iso) => onCambiarFiltros({ hasta: iso })}
+          placeholderDesde="Desde"
+          placeholderHasta="Hasta"
+          cellWidth={124}
+          modoToolbar
+        />
+      )}
       <ChipFiltro
         titulo="Sin conciliar"
         activo={Boolean(filtros.estado)}

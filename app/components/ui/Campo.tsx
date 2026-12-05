@@ -1,4 +1,5 @@
 import { Platform, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import {
   colors,
   fontFamily,
@@ -43,6 +44,7 @@ export function Campo({
   onSubmitEditing,
   returnKeyType,
 }: Props) {
+  const { isPhone } = useBreakpoint();
   return (
     <View style={styles.bloque}>
       {etiqueta ? <Text style={styles.etiqueta}>{etiqueta}</Text> : null}
@@ -62,6 +64,8 @@ export function Campo({
         {...inputCursorProps}
         style={[
           styles.input,
+          // 16 px en móvil: por debajo, Safari iOS hace zoom al enfocar el campo.
+          isPhone && styles.inputMovil,
           Platform.OS === 'web' ? (inputCursorStyle as TextStyle) : null,
           multiline && styles.inputMulti,
           error ? styles.inputError : null,
@@ -88,6 +92,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSizes[14],
   },
+  inputMovil: { fontSize: fontSizes[16] },
   inputMulti: { minHeight: MIN_TOUCH * 2, textAlignVertical: 'top' },
   inputError: { borderColor: colors.danger },
   inputOff: { backgroundColor: colors.bg },

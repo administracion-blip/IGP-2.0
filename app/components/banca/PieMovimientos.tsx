@@ -19,12 +19,14 @@ type Props = {
   masCargando: boolean;
   hayFiltro: boolean;
   onCargarMas: () => void;
+  /** Sin línea superior: cuando el pie va en su propia tarjeta (móvil). */
+  sinBorde?: boolean;
 };
 
-export function PieMovimientos({ cantidad, totales, cursor, masCargando, hayFiltro, onCargarMas }: Props) {
+export function PieMovimientos({ cantidad, totales, cursor, masCargando, hayFiltro, onCargarMas, sinBorde }: Props) {
   const { shouldStackToolbar } = useBreakpoint();
   return (
-    <View style={[styles.pie, shouldStackToolbar && styles.pieApilado]}>
+    <View style={[styles.pie, sinBorde && styles.pieSinBorde, shouldStackToolbar && styles.pieApilado]}>
       <View style={styles.pieTotales}>
         <Text style={styles.pieTexto}>{cantidad} movimiento(s) en pantalla</Text>
         <Dato etiqueta="Cargos" valor={formatMoneda(-totales.cargos)} cargo />
@@ -69,6 +71,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
+  pieSinBorde: { paddingTop: 0, borderTopWidth: 0 },
   pieApilado: { flexDirection: 'column', alignItems: 'stretch' },
   pieTotales: { flexDirection: 'row', alignItems: 'center', gap: SPACING.lg, flexWrap: 'wrap' },
   pieTexto: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: colors.textSecondary },

@@ -8,6 +8,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { colors, SPACING } from '../../constants/theme';
 import { RangoFechas } from '../RangoFechas';
+import { RangoFechasTactil } from './RangoFechasTactil';
 import { SelectorDesplegable, type OpcionDesplegable } from '../SelectorDesplegable';
 import { Boton } from '../ui/Boton';
 import type { FiltrosCargas as FiltrosCargasValor } from '../../types/banca';
@@ -30,7 +31,7 @@ type Props = {
 };
 
 export function FiltrosCargas({ filtros, onCambiarFiltros, onLimpiar }: Props) {
-  const { isDesktop, shouldStackToolbar } = useBreakpoint();
+  const { isDesktop, isCompact, shouldStackToolbar } = useBreakpoint();
   const apilado = shouldStackToolbar;
   return (
     <View style={[styles.filtros, apilado && styles.filtrosApilados]}>
@@ -45,16 +46,27 @@ export function FiltrosCargas({ filtros, onCambiarFiltros, onLimpiar }: Props) {
         compact={isDesktop}
         style={apilado ? styles.selectorApilado : styles.selector}
       />
-      <RangoFechas
-        desdeIso={filtros.desde}
-        hastaIso={filtros.hasta}
-        onChangeDesde={(iso) => onCambiarFiltros({ desde: iso })}
-        onChangeHasta={(iso) => onCambiarFiltros({ hasta: iso })}
-        placeholderDesde="Importado desde"
-        placeholderHasta="Importado hasta"
-        cellWidth={136}
-        modoToolbar
-      />
+      {isCompact ? (
+        <RangoFechasTactil
+          desdeIso={filtros.desde}
+          hastaIso={filtros.hasta}
+          onChangeDesde={(iso) => onCambiarFiltros({ desde: iso })}
+          onChangeHasta={(iso) => onCambiarFiltros({ hasta: iso })}
+          etiquetaDesde="Importado desde"
+          etiquetaHasta="Importado hasta"
+        />
+      ) : (
+        <RangoFechas
+          desdeIso={filtros.desde}
+          hastaIso={filtros.hasta}
+          onChangeDesde={(iso) => onCambiarFiltros({ desde: iso })}
+          onChangeHasta={(iso) => onCambiarFiltros({ hasta: iso })}
+          placeholderDesde="Importado desde"
+          placeholderHasta="Importado hasta"
+          cellWidth={136}
+          modoToolbar
+        />
+      )}
       {filtros.estado || filtros.desde || filtros.hasta ? (
         <Boton
           titulo="Quitar filtros"
