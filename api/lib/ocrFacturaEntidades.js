@@ -450,9 +450,32 @@ export function extraerNumerosFacturaCandidatos(text, cifsConocidos = new Set())
 }
 
 /**
- * total_factura = base_imponible + total_iva - retencion (coherencia con redondeo 2 decimales).
+ * Normaliza el array de páginas del PDF o del OCR. `null` si no hay texto útil:
+ * el resumen sigue leyéndose en el texto unido, como hasta ahora.
  */
-export function parseTextoFacturaCompleto(text) {
+export function paginasParaResumenIva(paginas) {
+  if (!Array.isArray(paginas)) return null;
+  const out = paginas.map((p) => String(p ?? ''));
+  if (!out.some((p) => p.trim())) return null;
+  return out;
+}
+
+/**
+ * Texto sobre el que se busca el resumen de IVA.
+ * Checkpoint B: se aceptan las páginas, pero el resumen sigue en el texto unido.
+ * El checkpoint C buscará el bloque desde la última página antes de caer aquí.
+ */
+export function textoUnidoParaDesglose(text, _paginas) {
+  return String(text ?? '');
+}
+
+/**
+ * total_factura = base_imponible + total_iva - retencion (coherencia con redondeo 2 decimales).
+ * `opciones.paginas`: texto de cada página, en orden. No cambia CIF, proveedor, fecha ni número.
+ */
+export function parseTextoFacturaCompleto(text, opciones = {}) {
+  const paginas = paginasParaResumenIva(opciones?.paginas);
+  const textoDesglose = textoUnidoParaDesglose(text, paginas);
   const parseImporte = (str) => normalizeImporteFacturaEsp(str);
   let m;
 
@@ -615,7 +638,7 @@ export function parseTextoFacturaCompleto(text) {
   }
 
   const { lineas: desglose_impuestos, meta: desglose_parse_meta } = parseDesgloseFiscalFromText(
-    text,
+    textoDesglose,
     parseImporte,
   );
   const usarAgregadosDesglose = debeUsarAgregadosDesglose(desglose_impuestos);
