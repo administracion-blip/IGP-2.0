@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { MaterialIcons } from '@expo/vector-icons';
 import { PAGE_SIZE, type EstadoCierresTeoricos } from '../../../hooks/useCierresTeoricos';
 import { colors, fontSizes, radius, MIN_TOUCH, SPACING } from '../../../constants/theme';
+import { Boton } from '../../ui/Boton';
 import { EstadoVacio } from '../../ui/EstadoVacio';
 import { Tarjeta } from '../../ui/Tarjeta';
 import { PaginacionCierres } from './PaginacionCierres';
@@ -24,6 +25,8 @@ type Props = Pick<
 > & {
   /** Hay cierres cargados pero los filtros los ocultan todos. */
   hayCargados: boolean;
+  /** «Restablecer filtros» cuando los filtros ocultan todos los cierres. */
+  onRestablecer?: () => void;
 };
 
 /**
@@ -86,6 +89,9 @@ export function ListaCierresMovil(p: Props) {
                   ? 'Ningún cierre coincide con los filtros.'
                   : 'No hay cierres en el rango elegido.'
             }
+            accion={!p.loading && p.hayCargados && p.onRestablecer ? (
+              <Boton titulo="Restablecer filtros" variante="secundario" onPress={p.onRestablecer} />
+            ) : undefined}
           />
         </Tarjeta>
       ) : (

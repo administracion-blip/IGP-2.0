@@ -119,8 +119,6 @@ export function useCierresTeoricosExportes({ closeoutsFiltrados, paymentCols, ge
       14, 21,
     );
 
-    const localIdx = exportColumnas.indexOf('Local');
-    const totalIdx = exportColumnas.indexOf('InvoicePayments');
     const moneyW = 22;
     const columnStyles: Record<number, Record<string, unknown>> = {};
     exportColumnas.forEach((col, i) => {

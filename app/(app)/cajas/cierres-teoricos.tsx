@@ -6,23 +6,29 @@
  *  - descargas Excel/PDF: `useCierresTeoricosExportes`;
  *  - bloques visuales: `app/components/cajas/cierres-teoricos/`.
  *
+ * Puerta: sin el permiso cierres.ver no se carga ni se pide nada.
+ *
  * Escritorio y tablet: panel de filtros y tabla. Móvil: fila resumen que abre la hoja de
  * filtros, tarjetas por cierre, barra inferior con las filas marcadas y botón «+».
  *
  * La carga pide al servidor solo el rango Desde/Hasta (por defecto, los dos meses en curso).
  */
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useAuth } from '../../contexts/AuthContext';
 import { useCierresTeoricos } from '../../hooks/useCierresTeoricos';
 import { useCierresTeoricosExportes } from '../../hooks/useCierresTeoricosExportes';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
-import { colors, fontSizes, SPACING } from '../../constants/theme';
+import { colors, MIN_TOUCH, SPACING } from '../../constants/theme';
 import { Boton } from '../../components/ui/Boton';
 import { EstadoVacio } from '../../components/ui/EstadoVacio';
+import { Skeleton } from '../../components/ui/Skeleton';
+import { Tarjeta } from '../../components/ui/Tarjeta';
 import { MensajeHoras } from '../../components/rrhh/horas-facturacion/MensajeHoras';
 import { AvisoSincronizacion } from '../../components/cajas/cierres-teoricos/AvisoSincronizacion';
 import { CabeceraCierres } from '../../components/cajas/cierres-teoricos/CabeceraCierres';
+import { EsqueletoCierres } from '../../components/cajas/cierres-teoricos/EsqueletoCierres';
 import {
   BarraSeleccionMovil,
   BotonAnadirMovil,
@@ -39,7 +45,34 @@ import {
   resumenLocalesCierres,
 } from '../../components/cajas/cierres-teoricos/modelo';
 
+/** Puerta de la pantalla: sin el permiso cierres.ver no se monta el contenido ni se piden datos. */
 export default function CierresTeoricosScreen() {
+  const { hasPermiso, user, permisosStatus } = useAuth();
+  const puedeVer = hasPermiso('cierres.ver');
+  const permisoPendiente = !!user && user.Rol !== 'Administrador' && permisosStatus !== 'loaded';
+
+  if (permisoPendiente) {
+    return (
+      <View style={styles.simple} accessibilityLabel="Cargando cierres teóricos">
+        <Skeleton ancho="40%" alto={28} />
+        <Skeleton alto={MIN_TOUCH} />
+        <Skeleton alto={MIN_TOUCH} />
+      </View>
+    );
+  }
+
+  if (!puedeVer) {
+    return (
+      <View style={styles.simple}>
+        <EstadoVacio icon="lock-outline" mensaje="No tienes permiso para ver esta pantalla." />
+      </View>
+    );
+  }
+
+  return <ContenidoCierres />;
+}
+
+function ContenidoCierres() {
   const router = useRouter();
   const { isPhone } = useBreakpoint();
   const c = useCierresTeoricos();
@@ -52,27 +85,11 @@ export default function CierresTeoricosScreen() {
   /** Alto de la barra inferior de móvil: el botón «+» se coloca justo encima. */
   const [alturaBarra, setAlturaBarra] = useState(0);
 
-  // Pantalla completa solo en la primera carga; al cambiar fechas o locales, el resto sigue usable.
-  if (c.loading && !c.primeraCargaHecha) {
-    return (
-      <View style={styles.centrada}>
-        <ActivityIndicator size="large" color={colors.accent} />
-        <Text style={styles.textoCarga}>Cargando cierres…</Text>
-      </View>
-    );
-  }
-
-  if (c.error && !c.primeraCargaHecha) {
-    return (
-      <View style={styles.centrada}>
-        <EstadoVacio
-          icon="error-outline"
-          mensaje={c.error}
-          accion={<Boton titulo="Reintentar" onPress={c.reintentar} />}
-        />
-      </View>
-    );
-  }
+  // Carga inicial y cambios de rango o de local: esqueleto en lugar de datos. El refresco silencioso
+  // de cada minuto no pasa por aquí (no activa loading).
+  const cargando = c.loading;
+  const hayError = !!c.error && !c.loading;
+  const mostrarDatos = !cargando && !hayError;
 
   const rangoTexto = `${formatBusinessDayLabel(c.filtroFechaDesde)} al ${formatBusinessDayLabel(c.filtroFechaHasta)}`;
   const nMarcados = c.selectedRowIds.length > 0 ? c.selectedRowIds.length : c.hayFilasMarcadas ? 1 : 0;
@@ -137,12 +154,19 @@ export default function CierresTeoricosScreen() {
         />
       ) : null}
       {!c.showFilterPanel && c.rangoError ? <MensajeHoras tono="warning">{c.rangoError}</MensajeHoras> : null}
-      {c.error ? (
-        <MensajeHoras tono="danger" accion={{ titulo: 'Reintentar', onPress: c.reintentar }}>
-          {c.error}
-        </MensajeHoras>
-      ) : null}
     </>
+  );
+
+  const estadoError = (
+    <Tarjeta elevada>
+      <View accessibilityRole="alert" accessibilityLiveRegion="assertive">
+        <EstadoVacio
+          icon="error-outline"
+          mensaje={c.error ?? ''}
+          accion={<Boton titulo="Reintentar" onPress={c.reintentar} />}
+        />
+      </View>
+    </Tarjeta>
   );
 
   const resumen = (
@@ -215,6 +239,10 @@ export default function CierresTeoricosScreen() {
           {/* Por encima del resto: el menú «Descargar» se abre sobre las tarjetas. */}
           <View style={styles.cabecera}>{cabecera}</View>
           {avisos}
+          {cargando ? <EsqueletoCierres /> : null}
+          {hayError ? estadoError : null}
+          {/* Montado siempre: oculto durante la carga, conserva lo que el usuario había abierto. */}
+          <View style={mostrarDatos ? styles.datosMovil : styles.oculto}>
           {resumen}
           <ListaCierresMovil
             columnas={c.columnas}
@@ -229,10 +257,12 @@ export default function CierresTeoricosScreen() {
             setCurrentPage={c.setCurrentPage}
             loading={c.loading}
             hayCargados={c.closeoutsPermitidos.length > 0}
+            onRestablecer={c.limpiarFiltrosPanel}
           />
+          </View>
         </ScrollView>
 
-        {nMarcados > 0 ? (
+        {mostrarDatos && nMarcados > 0 ? (
           <BarraSeleccionMovil
             seleccionados={nMarcados}
             puedeEditar={c.puedeEditar}
@@ -245,7 +275,7 @@ export default function CierresTeoricosScreen() {
             onAltura={setAlturaBarra}
           />
         ) : null}
-        {c.puedeCrear ? (
+        {mostrarDatos && c.puedeCrear ? (
           <BotonAnadirMovil onPress={c.openAddModal} alturaBarra={nMarcados > 0 ? alturaBarra : 0} />
         ) : null}
 
@@ -266,8 +296,12 @@ export default function CierresTeoricosScreen() {
       <View style={styles.cabecera}>{cabecera}</View>
       {avisos}
       {c.showFilterPanel ? <FiltrosCierres {...propsFiltros} /> : null}
-      {resumen}
+      {cargando ? <EsqueletoCierres /> : null}
+      {hayError ? estadoError : null}
 
+      {/* Montado siempre: oculto durante la carga, conserva el ancho de columnas que el usuario eligió. */}
+      <View style={mostrarDatos ? styles.datos : styles.oculto}>
+      {resumen}
       <TablaCierres
         columnas={c.columnas}
         paymentCols={c.paymentCols}
@@ -294,7 +328,9 @@ export default function CierresTeoricosScreen() {
         setCurrentPage={c.setCurrentPage}
         loading={c.loading}
         hayCargados={c.closeoutsPermitidos.length > 0}
+        onRestablecer={c.limpiarFiltrosPanel}
       />
+      </View>
 
       {modales}
     </ScrollView>
@@ -308,7 +344,9 @@ const styles = StyleSheet.create({
   paginaMovil: { padding: SPACING.md, gap: SPACING.md },
   // Deja sitio al botón «+» y a la barra de filas marcadas, que flotan sobre el final de la lista.
   pieMovil: { paddingBottom: SPACING.xl * 3 },
-  centrada: { flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', gap: SPACING.md, padding: SPACING.lg },
-  textoCarga: { fontSize: fontSizes[14], color: colors.textSecondary },
+  simple: { flex: 1, backgroundColor: colors.bg, padding: SPACING.lg, gap: SPACING.md },
+  datos: { gap: SPACING.lg },
+  datosMovil: { gap: SPACING.md },
+  oculto: { display: 'none' },
   cabecera: { position: 'relative', zIndex: 300 },
 });

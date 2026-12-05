@@ -17,7 +17,8 @@ type Props = {
 export function VentanaCierres({ visible, onCerrar, titulo, subtitulo, children, pie }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCerrar}>
-      <Pressable style={styles.velo} onPress={onCerrar} accessibilityLabel="Cerrar ventana">
+      {/* El velo cierra al pulsar fuera, pero no es una parada del teclado: se cierra con Escape. */}
+      <Pressable style={styles.velo} onPress={onCerrar} focusable={false} accessible={false}>
         <Pressable
           style={styles.ventana}
           onPress={(e) => e.stopPropagation()}

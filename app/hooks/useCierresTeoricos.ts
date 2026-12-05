@@ -417,7 +417,7 @@ export function useCierresTeoricos() {
     });
   }, []);
 
-  /** Vuelve a los valores por defecto: los dos meses en curso y todos los locales. */
+  /** Vuelve a los valores por defecto: dos meses en curso, todos los locales, sin búsqueda y solo con facturación. */
   const limpiarFiltrosPanel = useCallback(() => {
     const porDefecto = rangoDosMesesEnCurso(fechaJornadaNegocioIso());
     setFiltroFechaDesde(porDefecto.desde);
@@ -425,6 +425,8 @@ export function useCierresTeoricos() {
     setFiltroLocales([]);
     setFiltroTpvIds(new Set());
     setFiltroDiasSemana(new Set());
+    setFiltroBusquedaInput('');
+    setSoloConFacturacion(true);
   }, []);
 
   useEffect(() => {

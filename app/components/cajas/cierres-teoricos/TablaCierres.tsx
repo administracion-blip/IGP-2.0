@@ -9,7 +9,15 @@ import { Tarjeta } from '../../ui/Tarjeta';
 import { BarraSeleccionCierres } from './BarraSeleccionCierres';
 import { CeldaConTooltip } from './CeldaConTooltip';
 import { PaginacionCierres } from './PaginacionCierres';
-import { enteroEs, esColumnaMoneda, etiquetaColumna, stableRowId } from './modelo';
+import { EstadoVacio } from '../../ui/EstadoVacio';
+import {
+  enteroEs,
+  esColumnaMoneda,
+  etiquetaColumna,
+  formatBusinessDayLabel,
+  getBusinessDay,
+  stableRowId,
+} from './modelo';
 
 const ANCHO_POR_DEFECTO = 104;
 const ANCHO_MIN = 56;
@@ -62,6 +70,8 @@ type Props = Pick<
 > & {
   /** Hay cierres cargados pero los filtros los ocultan todos. */
   hayCargados: boolean;
+  /** «Restablecer filtros» cuando los filtros ocultan todos los cierres. */
+  onRestablecer?: () => void;
 };
 
 /**
@@ -97,6 +107,14 @@ export function TablaCierres(p: Props) {
   }, []);
 
   const pararResize = useCallback(() => { resizeRef.current = null; }, []);
+
+  /** Teclado: flechas izquierda y derecha cambian el ancho (Mayús = salto grande). */
+  const cambiarAncho = useCallback((col: string, delta: number) => {
+    setAnchos((prev) => ({
+      ...prev,
+      [col]: Math.min(ANCHO_MAX, Math.max(ANCHO_MIN, (prev[col] ?? ANCHO_POR_DEFECTO) + delta)),
+    }));
+  }, []);
 
   const resizeWeb = useCallback((col: string) => (e: { nativeEvent: { clientX: number } }) => {
     empezarResize(col, e.nativeEvent.clientX);
@@ -168,6 +186,15 @@ export function TablaCierres(p: Props) {
         />
       ) : null}
 
+      {p.paginatedList.length === 0 ? (
+        <EstadoVacio
+          icon={p.hayCargados ? 'search-off' : 'inbox'}
+          mensaje={p.hayCargados ? 'Ningún cierre coincide con los filtros.' : 'No hay cierres en el rango elegido.'}
+          accion={p.hayCargados && p.onRestablecer ? (
+            <Boton titulo="Restablecer filtros" variante="secundario" onPress={p.onRestablecer} />
+          ) : undefined}
+        />
+      ) : (
       <ScrollView horizontal style={styles.scrollH} showsHorizontalScrollIndicator>
         <View>
           <View style={styles.filaCabecera}>
@@ -195,7 +222,24 @@ export function TablaCierres(p: Props) {
                 )}
                 <View
                   style={[styles.asa, Platform.OS === 'web' && (styles.asaWeb as object)]}
-                  {...(Platform.OS === 'web' ? { onMouseDown: resizeWeb(col) } : (resizeNativo[col]?.panHandlers || {}))}
+                  {...(Platform.OS === 'web'
+                    ? ({
+                        onMouseDown: resizeWeb(col),
+                        // Teclado: Tab llega al borde de la columna y las flechas cambian su ancho.
+                        tabIndex: 0,
+                        role: 'separator',
+                        'aria-orientation': 'vertical',
+                        'aria-label': `Cambiar el ancho de la columna ${etiquetaColumna(col) || 'casilla'}`,
+                        'aria-valuenow': anchoDe(col),
+                        'aria-valuemin': ANCHO_MIN,
+                        'aria-valuemax': ANCHO_MAX,
+                        onKeyDown: (e: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+                          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                          e.preventDefault();
+                          cambiarAncho(col, (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 48 : 16));
+                        },
+                      } as object)
+                    : (resizeNativo[col]?.panHandlers || {}))}
                 >
                   <View style={styles.asaLinea} />
                 </View>
@@ -208,17 +252,7 @@ export function TablaCierres(p: Props) {
             nestedScrollEnabled
             showsVerticalScrollIndicator
           >
-            {p.paginatedList.length === 0 ? (
-              <View style={styles.vacia}>
-                <Text style={styles.textoVacio}>
-                  {p.loading
-                    ? 'Cargando…'
-                    : p.hayCargados
-                      ? 'Ningún cierre coincide con los filtros.'
-                      : 'No hay cierres en el rango elegido.'}
-                </Text>
-              </View>
-            ) : (
+            {(
               p.paginatedList.map((item, idx) => {
                 const rowKey = stableRowId(item);
                 const resaltada = p.selectedRowKey === rowKey;
@@ -227,6 +261,8 @@ export function TablaCierres(p: Props) {
                   <Pressable
                     key={`${rowKey}-${idx}`}
                     onPress={() => p.handleRowPress(rowKey, item)}
+                    accessibilityLabel={`Cierre de ${p.getValorCelda(item, 'Local')} del ${formatBusinessDayLabel(getBusinessDay(item))}, total ${p.getValorCelda(item, 'InvoicePayments')}`}
+                    accessibilityState={{ selected: resaltada || marcada }}
                     style={[styles.fila, comoda && styles.filaComoda, (resaltada || marcada) && styles.filaResaltada]}
                   >
                     {p.columnas.map((col) => {
@@ -269,6 +305,7 @@ export function TablaCierres(p: Props) {
           </ScrollView>
         </View>
       </ScrollView>
+      )}
     </Tarjeta>
   );
 }
@@ -312,6 +349,4 @@ const styles = StyleSheet.create({
   textoCelda: { ...typography.tabla, color: colors.textPrimary },
   numero: { fontVariant: ['tabular-nums'], textAlign: 'right' },
   negrita: { fontWeight: '700', color: colors.textStrong },
-  vacia: { paddingVertical: SPACING.xl, paddingHorizontal: SPACING.lg, minWidth: 320 },
-  textoVacio: { fontSize: fontSizes[14], color: colors.textSecondary },
 });
