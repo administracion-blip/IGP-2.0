@@ -8,6 +8,7 @@ import { Boton } from '../../ui/Boton';
 import { Tarjeta } from '../../ui/Tarjeta';
 import { BarraSeleccionCierres } from './BarraSeleccionCierres';
 import { CeldaConTooltip } from './CeldaConTooltip';
+import { PaginacionCierres } from './PaginacionCierres';
 import { enteroEs, esColumnaMoneda, etiquetaColumna, stableRowId } from './modelo';
 
 const ANCHO_POR_DEFECTO = 104;
@@ -141,23 +142,7 @@ export function TablaCierres(p: Props) {
         </View>
         <View style={styles.acciones}>
           {p.totalCount > PAGE_SIZE ? (
-            <View style={styles.paginacion}>
-              <Boton
-                titulo="Anterior"
-                variante="secundario"
-                disabled={p.effectivePage <= 1}
-                onPress={() => p.setCurrentPage((n) => Math.max(1, n - 1))}
-                icono={<MaterialIcons name="chevron-left" size={18} color={colors.textStrong} />}
-              />
-              <Text style={styles.pagina}>Página {p.effectivePage} de {p.totalPages}</Text>
-              <Boton
-                titulo="Siguiente"
-                variante="secundario"
-                disabled={p.effectivePage >= p.totalPages}
-                onPress={() => p.setCurrentPage((n) => Math.min(p.totalPages, n + 1))}
-                icono={<MaterialIcons name="chevron-right" size={18} color={colors.textStrong} />}
-              />
-            </View>
+            <PaginacionCierres pagina={p.effectivePage} totalPaginas={p.totalPages} onCambiar={p.setCurrentPage} />
           ) : null}
           {p.puedeCrear ? (
             <Boton
@@ -294,8 +279,6 @@ const styles = StyleSheet.create({
   resumen: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexShrink: 1 },
   textoResumen: { fontSize: fontSizes[13], color: colors.textSecondary, flexShrink: 1 },
   acciones: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: SPACING.sm },
-  paginacion: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
-  pagina: { fontSize: fontSizes[13], color: colors.textPrimary, fontVariant: ['tabular-nums'] },
   scrollH: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface },
   scrollV: { maxHeight: ALTO_MAX_FILAS },
   filaCabecera: {

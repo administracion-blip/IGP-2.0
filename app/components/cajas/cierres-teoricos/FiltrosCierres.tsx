@@ -41,10 +41,14 @@ type Props = Pick<
   | 'soloConFacturacion'
   | 'setSoloConFacturacion'
   | 'limpiarFiltrosPanel'
->;
+>  & {
+  /** Móvil: los campos van apilados dentro de la hoja de filtros, sin tarjeta propia. */
+  enHoja?: boolean;
+};
 
 /** Panel de filtros: locales, fechas (piden datos al servidor), búsqueda, TPV y día de la semana. */
 export function FiltrosCierres(p: Props) {
+  const hoja = !!p.enHoja;
   const { isDesktop } = useBreakpoint();
   const tactil = !isDesktop;
   const [localesAbierto, setLocalesAbierto] = useState(false);
@@ -62,10 +66,10 @@ export function FiltrosCierres(p: Props) {
     p.setFiltroLocales((prev) => [...prev, ...ids.filter((id) => !prev.includes(id))]);
   const quitarLocales = (ids: string[]) => p.setFiltroLocales((prev) => prev.filter((id) => !ids.includes(id)));
 
-  return (
-    <Tarjeta elevada style={[styles.tarjeta, localesAbierto && styles.tarjetaAbierta]}>
-      <View style={styles.fila}>
-        <View style={styles.campoLocales}>
+  const contenido = (
+    <>
+      <View style={hoja ? styles.filaHoja : styles.fila}>
+        <View style={[styles.campoLocales, hoja && styles.campoHoja]}>
           <Text style={styles.etiqueta}>Locales</Text>
           <DesplegableMultiple
             etiqueta="Locales"
@@ -75,6 +79,7 @@ export function FiltrosCierres(p: Props) {
             onAlternar={alternarLocal}
             onSeleccionarTodos={marcarLocales}
             onLimpiarTodos={quitarLocales}
+            enLinea={hoja}
             abierto={localesAbierto}
             onAbiertoChange={setLocalesAbierto}
             buscadorPlaceholder="Buscar local…"
@@ -82,17 +87,17 @@ export function FiltrosCierres(p: Props) {
           />
         </View>
 
-        <View style={styles.campoFecha}>
+        <View style={[styles.campoFecha, hoja && styles.campoHoja]}>
           <Text style={styles.etiqueta}>Desde</Text>
           <InputFecha valueIso={p.filtroFechaDesde} onChangeIso={p.setFiltroFechaDesde} placeholder="dd/mm/aaaa" style={styles.fecha} />
         </View>
 
-        <View style={styles.campoFecha}>
+        <View style={[styles.campoFecha, hoja && styles.campoHoja]}>
           <Text style={styles.etiqueta}>Hasta</Text>
           <InputFecha valueIso={p.filtroFechaHasta} onChangeIso={p.setFiltroFechaHasta} placeholder="dd/mm/aaaa" style={styles.fecha} />
         </View>
 
-        <View style={styles.campoBusqueda}>
+        <View style={[styles.campoBusqueda, hoja && styles.campoHoja]}>
           <Text style={styles.etiqueta}>Buscar</Text>
           <TextInput
             value={p.filtroBusquedaInput}
@@ -168,8 +173,15 @@ export function FiltrosCierres(p: Props) {
         <Text style={[styles.ayuda, styles.nota]}>
           Al cambiar las fechas o los locales se vuelven a pedir los datos al servidor.
         </Text>
-        <Boton titulo="Restablecer filtros" variante="texto" onPress={p.limpiarFiltrosPanel} />
+        {hoja ? null : <Boton titulo="Restablecer filtros" variante="texto" onPress={p.limpiarFiltrosPanel} />}
       </View>
+    </>
+  );
+
+  if (hoja) return <View style={styles.cuerpoHoja}>{contenido}</View>;
+  return (
+    <Tarjeta elevada style={[styles.tarjeta, localesAbierto && styles.tarjetaAbierta]}>
+      {contenido}
     </Tarjeta>
   );
 }
@@ -184,6 +196,9 @@ const styles = StyleSheet.create({
   // La fila que ancla el desplegable sube por encima de los hermanos siguientes.
   // Ver `.cursor/rules/desplegables-zindex.mdc`.
   fila: { position: 'relative', zIndex: 20, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: SPACING.md },
+  filaHoja: { gap: SPACING.lg },
+  cuerpoHoja: { gap: SPACING.lg },
+  campoHoja: { width: '100%', maxWidth: 9999, minWidth: 0, flexBasis: 'auto', flexGrow: 0 },
   campoLocales: { position: 'relative', zIndex: 20, flexGrow: 1, flexBasis: 260, minWidth: 220, maxWidth: 420, gap: SPACING.xs },
   campoFecha: { width: 168, minWidth: 150, gap: SPACING.xs },
   campoBusqueda: { flexGrow: 1, flexBasis: 200, minWidth: 180, maxWidth: 360, gap: SPACING.xs },

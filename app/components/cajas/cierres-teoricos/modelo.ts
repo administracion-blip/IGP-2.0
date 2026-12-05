@@ -584,3 +584,13 @@ export function mediaPorDiaSemana(items: CloseOut[]): ResumenDiaSemana | null {
   const mediaSemanal = conDatos.reduce((s, d) => s + (d.media as number), 0) / conDatos.length;
   return { dias, mejor, peor, mediaSemanal };
 }
+
+/**
+ * Fila resumen de los filtros en móvil: «01/10/2026 – 31/12/2026 · Todos los locales (5) · 2 filtros más».
+ * `extras` cuenta los filtros que no son fechas ni locales (búsqueda, TPV, días de la semana).
+ */
+export function resumenFiltrosCierres(desde: string, hasta: string, localesTexto: string, extras: number): string {
+  const partes = [`${formatBusinessDayLabel(desde)} – ${formatBusinessDayLabel(hasta)}`, localesTexto];
+  if (extras > 0) partes.push(`${extras} ${extras === 1 ? 'filtro más' : 'filtros más'}`);
+  return partes.join(' · ');
+}

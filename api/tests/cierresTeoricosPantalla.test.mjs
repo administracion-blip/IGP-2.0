@@ -18,6 +18,7 @@ import {
   importeEnteroEs,
   importeEs,
   mediaPorDiaSemana,
+  resumenFiltrosCierres,
   totalFacturadoItem,
   resumenLocalesCierres,
   ultimaActualizacion,
@@ -239,4 +240,21 @@ test('semana: el total de un cierre es el de la tarjeta «Total facturado»', ()
   assert.equal(totalFacturadoItem(venta('A1', '2026-12-05', 12.5)), 12.5);
   assert.equal(totalFacturadoItem({ PK: 'A1' }), 0);
   assert.equal(totalFacturadoItem({ invoicePayments: [{ amount: 2 }, { Amount: 3 }] }), 5);
+});
+
+// ─── Móvil: fila resumen de filtros ───
+
+test('móvil: la fila de filtros resume fechas, locales y otros filtros', () => {
+  assert.equal(
+    resumenFiltrosCierres('2026-10-01', '2026-12-31', 'Todos los locales (5)', 0),
+    '01/10/2026 – 31/12/2026 · Todos los locales (5)',
+  );
+  assert.equal(
+    resumenFiltrosCierres('2026-12-01', '2026-12-05', 'Bar Sol', 1),
+    '01/12/2026 – 05/12/2026 · Bar Sol · 1 filtro más',
+  );
+  assert.equal(
+    resumenFiltrosCierres('2026-12-01', '2026-12-05', '2 locales', 3),
+    '01/12/2026 – 05/12/2026 · 2 locales · 3 filtros más',
+  );
 });

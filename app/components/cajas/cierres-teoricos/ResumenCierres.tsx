@@ -59,41 +59,38 @@ export function ResumenCierres({ totalFacturado, registros, ultimaActualizacionI
 
   return (
     <View style={styles.fila}>
-      <Tarjeta elevada style={styles.tarjeta}>
+      <Tarjeta elevada style={[styles.tarjeta, isPhone && styles.tarjetaMovilAncha]}>
         <Text style={styles.etiqueta}>Total facturado</Text>
-        <Text style={styles.valor} accessibilityLabel={`Total facturado ${importeEs(totalFacturado)}`}>
+        <Text style={[styles.valor, isPhone && styles.valorMovil]} accessibilityLabel={`Total facturado ${importeEs(totalFacturado)}`}>
           {importeEs(totalFacturado)}
         </Text>
         <Text style={styles.nota}>Suma de los cierres que se ven con los filtros</Text>
       </Tarjeta>
 
-      <Tarjeta elevada style={styles.tarjeta}>
+      <Tarjeta elevada style={[styles.tarjeta, isPhone && styles.tarjetaMovil]}>
         <Text style={styles.etiqueta}>Registros</Text>
-        <Text style={styles.valor}>{enteroEs(registros)}</Text>
+        <Text style={[styles.valor, isPhone && styles.valorMovil]}>{enteroEs(registros)}</Text>
         <Text style={styles.nota}>Del {rangoTexto}</Text>
       </Tarjeta>
 
-      <Tarjeta elevada style={styles.tarjeta}>
+      <Tarjeta elevada style={[styles.tarjeta, isPhone && styles.tarjetaMovil]}>
         <Text style={styles.etiqueta}>Última actualización</Text>
-        <Text style={styles.valor}>{ultimaActualizacionIso ? fechaHoraEs(ultimaActualizacionIso) : '—'}</Text>
+        <Text style={[styles.valor, isPhone && styles.valorMovil]}>{ultimaActualizacionIso ? fechaHoraEs(ultimaActualizacionIso) : '—'}</Text>
         <Text style={styles.nota}>Dato más reciente cargado desde Ágora</Text>
       </Tarjeta>
 
-      {/* Móvil: se diseña en el checkpoint E; por ahora solo escritorio y tablet. */}
-      {isPhone ? null : (
-        <Tarjeta elevada style={[styles.tarjeta, styles.tarjetaSemana]}>
-          <Text style={styles.etiqueta}>Por día de la semana</Text>
-          {porDiaSemana ? (
-            <>
-              <Text style={styles.valorSemana}>{mejor}</Text>
-              <Text style={styles.nota}>{peor}</Text>
-              <MiniBarrasSemana resumen={porDiaSemana} />
-            </>
-          ) : (
-            <Text style={styles.valor}>—</Text>
-          )}
-        </Tarjeta>
-      )}
+      <Tarjeta elevada style={[styles.tarjeta, styles.tarjetaSemana, isPhone && styles.tarjetaMovilAncha]}>
+        <Text style={styles.etiqueta}>Por día de la semana</Text>
+        {porDiaSemana ? (
+          <>
+            <Text style={styles.valorSemana}>{mejor}</Text>
+            <Text style={styles.nota}>{peor}</Text>
+            <MiniBarrasSemana resumen={porDiaSemana} />
+          </>
+        ) : (
+          <Text style={styles.valor}>—</Text>
+        )}
+      </Tarjeta>
     </View>
   );
 }
@@ -101,10 +98,14 @@ export function ResumenCierres({ totalFacturado, registros, ultimaActualizacionI
 const styles = StyleSheet.create({
   fila: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md },
   tarjeta: { flexGrow: 1, flexBasis: 220, minWidth: 200, gap: SPACING.xs },
+  // Móvil: Total y Por día de la semana a todo el ancho; Registros y Última, de dos en dos.
+  tarjetaMovil: { flexBasis: 140, minWidth: 140 },
+  tarjetaMovilAncha: { flexBasis: '100%', minWidth: 0 },
   // Más ancha: deja sitio a las barras de fondo sin pisar el texto.
   tarjetaSemana: { flexBasis: 260, minWidth: 240, position: 'relative', overflow: 'hidden' },
   etiqueta: { fontSize: fontSizes[13], fontWeight: '600', color: colors.textSecondary },
   valor: { fontSize: fontSizes[24], fontWeight: '700', color: colors.textStrong, fontVariant: ['tabular-nums'] },
+  valorMovil: { fontSize: fontSizes[18] },
   valorSemana: { fontSize: fontSizes[16], fontWeight: '700', color: colors.textStrong, fontVariant: ['tabular-nums'] },
   nota: { fontSize: fontSizes[13], color: colors.textSecondary, fontVariant: ['tabular-nums'] },
   barras: {
