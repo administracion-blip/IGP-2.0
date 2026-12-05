@@ -804,15 +804,101 @@ export function encontrarEntidadReceptora(sociedadCif, sociedadNombre, entidades
   return { index: -1, entity: null, receptor_resuelto_por: null, match_por: null };
 }
 
+/** Aviso breve cuando el CIF ganador era una sociedad de sede GRUPO PARIPE. */
+export const AVISO_CIF_PROVEEDOR_GRUPO_PARIPE =
+  'Se ha omitido un CIF de sede GRUPO PARIPE como proveedor.';
+
 /**
- * Reconciliación: excluye receptor; elige mejor emisor; respeta campos_manuales.
+ * Predicado o Set de CIF ya normalizados. Si no hay criterio, nadie es del grupo.
+ * @param {((cifNormalizado: string) => boolean)|Set<string>|undefined} esDelGrupo
+ */
+function predicadoCifGrupo(esDelGrupo) {
+  if (typeof esDelGrupo === 'function') return esDelGrupo;
+  if (esDelGrupo instanceof Set) return (cif) => esDelGrupo.has(cif);
+  return () => false;
+}
+
+/**
+ * Candidatos a proveedor que no son del grupo, de mayor a menor `netEmisorScore`.
+ * El orden de aparición en el documento no decide.
+ * @param {Array<{cif?: string, score_emisor?: number, score_receptor?: number}>} candidatos
+ * @param {((cifNormalizado: string) => boolean)|Set<string>} [esDelGrupo]
+ */
+function listarCandidatosFueraDeGrupo(candidatos, esDelGrupo) {
+  const pred = predicadoCifGrupo(esDelGrupo);
+  const lista = Array.isArray(candidatos) ? candidatos : [];
+  return lista
+    .filter((e) => {
+      const cif = normalizeCif(e?.cif || '');
+      if (!cif) return false;
+      return !pred(cif);
+    })
+    .sort((a, b) => netEmisorScore(b) - netEmisorScore(a));
+}
+
+/**
+ * Elige la entidad proveedora con mayor `netEmisorScore` que no sea del grupo.
+ * `esDelGrupo` recibe el CIF ya normalizado, o un Set de CIF normalizados.
+ * Si todos los candidatos son del grupo (o no hay ninguno), devuelve null.
+ *
+ * @param {Array<{cif?: string, score_emisor?: number, score_receptor?: number}>} candidatos
+ * @param {((cifNormalizado: string) => boolean)|Set<string>} [esDelGrupo]
+ * @returns {object|null}
+ */
+export function elegirEntidadProveedorExcluyendoGrupo(candidatos, esDelGrupo) {
+  return listarCandidatosFueraDeGrupo(candidatos, esDelGrupo)[0] ?? null;
+}
+
+/**
+ * El único IBAN válido colgado de entidades del grupo. Vacío si no hay ninguno
+ * o hay más de uno: no se adivina cuál es la cuenta del proveedor externo.
+ * Cubre el caso en que el documento trae una sola cuenta y el parseo se la
+ * asignó a la sociedad del grupo por tener mejor puntuación de emisor.
+ */
+export function ibanUnicoEnEntidadesGrupo(entidades, esDelGrupo) {
+  const pred = predicadoCifGrupo(esDelGrupo);
+  const ibans = new Set();
+  for (const e of Array.isArray(entidades) ? entidades : []) {
+    const cif = normalizeCif(e?.cif || '');
+    if (!cif || !pred(cif)) continue;
+    const iban = ibanValidoONada(e.iban_candidato);
+    if (iban) ibans.add(iban);
+  }
+  if (ibans.size !== 1) return '';
+  return [...ibans][0];
+}
+
+function unirAvisos(actual, extra) {
+  const a = String(actual || '').trim();
+  const b = String(extra || '').trim();
+  if (!b) return a || null;
+  if (!a) return b;
+  if (a.includes(b)) return a;
+  return `${a} ${b}`;
+}
+
+function vaciarProveedorDetectado(out) {
+  out.proveedor_cif = '';
+  out.proveedor_nombre = '';
+  out.empresa_id = '';
+  out.proveedor_iban = '';
+  out.nombre_sugerido_ocr = '';
+  out.proveedor_en_maestros = false;
+}
+
+/**
+ * Reconciliación: excluye receptor y cualquier CIF de sede GRUPO PARIPE;
+ * elige mejor emisor; respeta campos_manuales.
+ * El criterio de grupo llega por `deps` (`esCifGrupoParipe` o `cifsGrupoParipe`).
  */
 export async function reconciliarFacturaOcr(body, deps) {
   const {
     buscarEmpresaPorCif,
     getNombreFromEmpresaItem,
     getIdEmpresaFromItem,
-} = deps;
+    esCifGrupoParipe,
+    cifsGrupoParipe,
+  } = deps;
 
   const {
     sociedad_cif,
@@ -830,6 +916,14 @@ export async function reconciliarFacturaOcr(body, deps) {
   const receptorMatch = encontrarEntidadReceptora(sociedad_cif, sociedad_nombre, entidades_candidatas);
   const receptorCifNorm = receptorMatch.entity ? normalizeCif(receptorMatch.entity.cif) : socNorm;
 
+  const criterioGrupo =
+    typeof esCifGrupoParipe === 'function'
+      ? esCifGrupoParipe
+      : cifsGrupoParipe instanceof Set
+        ? cifsGrupoParipe
+        : undefined;
+  const esGrupo = predicadoCifGrupo(criterioGrupo);
+
   const candidatosProveedor = entidades_candidatas.filter((e) => {
     const ec = normalizeCif(e.cif || '');
     if (!ec) return false;
@@ -838,7 +932,11 @@ export async function reconciliarFacturaOcr(body, deps) {
     return true;
   });
 
-  const sorted = [...candidatosProveedor].sort((a, b) => netEmisorScore(b) - netEmisorScore(a));
+  const mejorAntesDeGrupo = [...candidatosProveedor].sort(
+    (a, b) => netEmisorScore(b) - netEmisorScore(a),
+  )[0];
+  const omitioCifGrupo = Boolean(mejorAntesDeGrupo && esGrupo(normalizeCif(mejorAntesDeGrupo.cif) || ''));
+  const sorted = listarCandidatosFueraDeGrupo(candidatosProveedor, criterioGrupo);
   let ambiguedadProveedor = false;
   if (sorted.length >= 2) {
     const n0 = netEmisorScore(sorted[0]);
@@ -922,32 +1020,51 @@ export async function reconciliarFacturaOcr(body, deps) {
 
   if (ambiguedadProveedor) {
     out.proveedor_resuelto_por = 'ambiguo_sin_cambio';
+    if (!campos_manuales.proveedor_cif && esGrupo(normalizeCif(out.proveedor_cif) || '')) {
+      vaciarProveedorDetectado(out);
+      out.warning = unirAvisos(out.warning, AVISO_CIF_PROVEEDOR_GRUPO_PARIPE);
+    }
     return out;
   }
 
   const best = sorted[0];
-  if (!best) {
+  if (!best && !campos_manuales.proveedor_cif) {
     out.proveedor_resuelto_por = 'sin_candidato';
-    out.warning =
-      (out.warning ? `${out.warning} ` : '') +
-      'No quedó ningún CIF candidato a proveedor tras excluir la sociedad receptora.';
+    if (omitioCifGrupo || esGrupo(normalizeCif(out.proveedor_cif) || '')) {
+      vaciarProveedorDetectado(out);
+      out.warning = unirAvisos(out.warning, AVISO_CIF_PROVEEDOR_GRUPO_PARIPE);
+    } else {
+      out.warning = unirAvisos(
+        out.warning,
+        'No quedó ningún CIF candidato a proveedor tras excluir la sociedad receptora.',
+      );
+    }
     return out;
   }
 
-  const bestCif = normalizeCif(best.cif) || best.cif;
-  if (!campos_manuales.proveedor_cif) {
+  const bestCif = best ? normalizeCif(best.cif) || best.cif : '';
+  if (best && !campos_manuales.proveedor_cif) {
     out.proveedor_cif = bestCif;
+    if (omitioCifGrupo) {
+      out.warning = unirAvisos(out.warning, AVISO_CIF_PROVEEDOR_GRUPO_PARIPE);
+    }
   }
-  out.proveedor_resuelto_por =
-    provEraReceptor && bestCif && provNorm && bestCif !== provNorm
-      ? 'reconciliacion_intercambio_rol'
-      : 'reconciliacion_exclusion';
+  if (best) {
+    out.proveedor_resuelto_por =
+      provEraReceptor && bestCif && provNorm && bestCif !== provNorm
+        ? 'reconciliacion_intercambio_rol'
+        : 'reconciliacion_exclusion';
+  } else {
+    out.proveedor_resuelto_por = 'sin_candidato';
+  }
 
   const cifParaMaestro = campos_manuales.proveedor_cif ? String(snap.proveedor_cif || '').trim() : bestCif;
   if (cifParaMaestro) {
     try {
       const emp = await buscarEmpresaPorCif(cifParaMaestro);
-      if (emp) {
+      if (emp && !campos_manuales.proveedor_cif && esGrupo(normalizeCif(cifParaMaestro) || '')) {
+        vaciarProveedorDetectado(out);
+      } else if (emp) {
         if (!campos_manuales.proveedor_nombre) {
           out.proveedor_nombre = getNombreFromEmpresaItem(emp);
         }
@@ -958,13 +1075,14 @@ export async function reconciliarFacturaOcr(body, deps) {
         out.proveedor_iban = '';
       } else {
         if (!campos_manuales.proveedor_nombre) {
-          out.proveedor_nombre = best.nombre_candidato || '';
-          out.nombre_sugerido_ocr = best.nombre_candidato || '';
+          out.proveedor_nombre = best?.nombre_candidato || '';
+          out.nombre_sugerido_ocr = best?.nombre_candidato || '';
           out.proveedor_en_maestros = false;
           out.empresa_id = '';
         }
-        if (!campos_manuales.proveedor_iban) {
-          out.proveedor_iban = ibanValidoONada(best.iban_candidato);
+        if (!campos_manuales.proveedor_iban && best) {
+          out.proveedor_iban = ibanValidoONada(best.iban_candidato)
+            || (omitioCifGrupo ? ibanUnicoEnEntidadesGrupo(entidades_candidatas, criterioGrupo) : '');
         }
       }
     } catch {

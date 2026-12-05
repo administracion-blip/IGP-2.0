@@ -93,3 +93,32 @@ export function getIdEmpresaFromItem(item) {
   const key = Object.keys(item).find((k) => k.toLowerCase() === 'id_empresa');
   return key ? String(item[key]) : '';
 }
+
+/** Sede tal como está en `igp_Empresas` (`Sede` o `sede`). */
+export function sedeDeEmpresaItem(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (item.Sede != null && String(item.Sede).trim() !== '') return String(item.Sede);
+  if (item.sede != null && String(item.sede).trim() !== '') return String(item.sede);
+  const key = Object.keys(item).find((k) => k.toLowerCase() === 'sede');
+  if (key && item[key] != null && String(item[key]).trim() !== '') return String(item[key]);
+  return '';
+}
+
+/**
+ * Misma regla que el frontend de empresas: la sede contiene «GRUPO PARIPE»
+ * sin distinguir mayúsculas.
+ */
+export function esEmpresaSedeGrupoParipe(item) {
+  return sedeDeEmpresaItem(item).toUpperCase().includes('GRUPO PARIPE');
+}
+
+/** CIF normalizados de las empresas cuya sede es del grupo. */
+export function cifsNormalizadosSedeGrupoParipe(items) {
+  const set = new Set();
+  for (const item of items || []) {
+    if (!esEmpresaSedeGrupoParipe(item)) continue;
+    const cif = normalizeCif(getCifFromEmpresaItem(item));
+    if (cif) set.add(cif);
+  }
+  return set;
+}

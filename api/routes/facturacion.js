@@ -31,11 +31,16 @@ import {
   getCifFromEmpresaItem,
   getNombreFromEmpresaItem,
   getIdEmpresaFromItem,
+  esEmpresaSedeGrupoParipe,
+  cifsNormalizadosSedeGrupoParipe,
 } from '../lib/empresaCif.js';
 import {
   parseTextoFacturaCompleto,
   reconciliarFacturaOcr,
   ibanValidoONada,
+  elegirEntidadProveedorExcluyendoGrupo,
+  ibanUnicoEnEntidadesGrupo,
+  AVISO_CIF_PROVEEDOR_GRUPO_PARIPE,
 } from '../lib/ocrFacturaEntidades.js';
 import { ibanPredeterminadoDeEmpresa } from '../lib/empresaIban.js';
 import {
@@ -2825,34 +2830,99 @@ router.post('/facturacion/ocr/enriquecer-ia', requirePermission('facturacion.cre
     merged.entidades_candidatas = Array.isArray(datos.entidades_candidatas) ? datos.entidades_candidatas : [];
     merged.ambiguedad_proveedor = datos.ambiguedad_proveedor;
 
+    let sustituyoGrupo = false;
     if (merged.proveedor_cif) {
-      try {
-        const emp = await buscarEmpresaPorCif(merged.proveedor_cif);
-        if (emp) {
-          merged.proveedor_nombre = getNombreFromEmpresaItem(emp);
-          merged.empresa_id = getIdEmpresaFromItem(emp);
-          merged.proveedor_en_maestros = true;
+      const maestro = await maestroEmpresasParaOcr();
+      const esGrupo = maestro.esCifGrupoParipe;
+      const cifIa = normalizeCif(merged.proveedor_cif) || '';
+      if (cifIa && esGrupo(cifIa)) {
+        sustituyoGrupo = true;
+        const elegido = elegirEntidadProveedorExcluyendoGrupo(merged.entidades_candidatas, esGrupo);
+        if (elegido) {
+          merged.proveedor_cif = normalizeCif(elegido.cif) || '';
+          merged.proveedor_nombre = elegido.nombre_candidato || '';
+          merged.proveedor_iban = ibanValidoONada(elegido.iban_candidato)
+            || ibanUnicoEnEntidadesGrupo(merged.entidades_candidatas, esGrupo);
+          merged.empresa_id = '';
+          merged.proveedor_en_maestros = false;
+          merged.nombre_sugerido_ocr = elegido.nombre_candidato || '';
+        } else {
+          merged.proveedor_cif = '';
+          merged.proveedor_nombre = '';
+          merged.empresa_id = '';
+          merged.proveedor_en_maestros = false;
           merged.nombre_sugerido_ocr = '';
           merged.proveedor_iban = '';
-          merged.confianza = {
-            ...merged.confianza,
-            proveedor_nombre: 'alta',
-            proveedor_cif: 'alta',
-          };
-        } else {
-          merged.proveedor_en_maestros = false;
-          merged.empresa_id = '';
-          merged.nombre_sugerido_ocr =
-            merged.proveedor_nombre || datos.nombre_sugerido_ocr || inferProveedorNombre(texto, merged.proveedor_cif) || '';
-          merged.proveedor_iban = ibanValidoONada(merged.proveedor_iban || datos.proveedor_iban);
         }
-      } catch (e) {
-        console.error('[OCR IA] buscarEmpresaPorCif:', e.message);
+        if (merged.ia_meta && typeof merged.ia_meta === 'object') {
+          const motivos = Array.isArray(merged.ia_meta.motivos) ? merged.ia_meta.motivos : [];
+          merged.ia_meta = {
+            ...merged.ia_meta,
+            revision_sugerida: true,
+            motivos: motivos.includes(AVISO_CIF_PROVEEDOR_GRUPO_PARIPE)
+              ? motivos
+              : [...motivos, AVISO_CIF_PROVEEDOR_GRUPO_PARIPE],
+          };
+        }
+      }
+
+      if (merged.proveedor_cif) {
+        try {
+          const emp = await buscarEmpresaPorCif(
+            merged.proveedor_cif,
+            Array.isArray(maestro.items) ? maestro.items : undefined,
+          );
+          if (emp && esEmpresaSedeGrupoParipe(emp)) {
+            merged.proveedor_cif = '';
+            merged.proveedor_nombre = '';
+            merged.empresa_id = '';
+            merged.proveedor_en_maestros = false;
+            merged.nombre_sugerido_ocr = '';
+            merged.proveedor_iban = '';
+          } else if (emp) {
+            merged.proveedor_nombre = getNombreFromEmpresaItem(emp);
+            merged.empresa_id = getIdEmpresaFromItem(emp);
+            merged.proveedor_en_maestros = true;
+            merged.nombre_sugerido_ocr = '';
+            merged.proveedor_iban = '';
+            merged.confianza = {
+              ...merged.confianza,
+              proveedor_nombre: 'alta',
+              proveedor_cif: 'alta',
+            };
+          } else {
+            merged.proveedor_en_maestros = false;
+            merged.empresa_id = '';
+            merged.nombre_sugerido_ocr = sustituyoGrupo
+              ? (merged.proveedor_nombre || '')
+              : (merged.proveedor_nombre || datos.nombre_sugerido_ocr || inferProveedorNombre(texto, merged.proveedor_cif) || '');
+            merged.proveedor_iban = sustituyoGrupo
+              ? ibanValidoONada(merged.proveedor_iban)
+              : ibanValidoONada(merged.proveedor_iban || datos.proveedor_iban);
+          }
+        } catch (e) {
+          console.error('[OCR IA] buscarEmpresaPorCif:', e.message);
+        }
+      } else {
+        merged.proveedor_en_maestros = false;
+        merged.empresa_id = '';
+        merged.proveedor_nombre = '';
+        merged.nombre_sugerido_ocr = '';
+        merged.proveedor_iban = '';
       }
     } else {
       merged.proveedor_en_maestros = false;
       merged.empresa_id = '';
       merged.proveedor_iban = '';
+      // Sin CIF, un nombre que sea el de una sociedad del grupo no sirve de sugerencia:
+      // la extracción lo había vaciado y la IA puede volver a escribirlo.
+      const maestroNombre = await maestroEmpresasParaOcr();
+      if (nombreEsDeSociedadGrupo(merged.proveedor_nombre, maestroNombre.items)) {
+        merged.proveedor_nombre = '';
+      }
+      if (nombreEsDeSociedadGrupo(merged.nombre_sugerido_ocr, maestroNombre.items)) {
+        merged.nombre_sugerido_ocr = '';
+      }
     }
 
     aplicarPostProcesadoPipeline(merged, texto);
@@ -2862,6 +2932,7 @@ router.post('/facturacion/ocr/enriquecer-ia', requirePermission('facturacion.cre
       merged.extraction_snapshot = {
         ...merged.extraction_snapshot,
         desglose_impuestos: [],
+        proveedor_cif: merged.proveedor_cif || '',
       };
     }
     if (!Array.isArray(merged.lineas_articulos)) {
@@ -3098,11 +3169,10 @@ function averageOcrConfidence(conf) {
  * 2) Fallback: mismos dígitos (≥7) por si difiere letra de control / OCR.
  * Si no hay match, log de diagnóstico en consola del API.
  */
-async function buscarEmpresaPorCif(cifRaw) {
-  const cif = normalizeCif(cifRaw);
-  if (!cif) return null;
-  let lastKey = null;
+/** Un Scan de `igp_Empresas` por petición. El filtro de sede y el match de CIF comparten esta lista. */
+async function cargarEmpresasMaestro() {
   const items = [];
+  let lastKey = null;
   do {
     const result = await docClient.send(
       new ScanCommand({
@@ -3113,25 +3183,37 @@ async function buscarEmpresaPorCif(cifRaw) {
     items.push(...(result.Items || []));
     lastKey = result.LastEvaluatedKey || null;
   } while (lastKey);
+  return items;
+}
 
+/**
+ * Misma coincidencia que `buscarEmpresaPorCif` (exacta y, si no, dígitos únicos).
+ * `log: false` cuando se consulta cada candidato del filtro de sede.
+ */
+function buscarEmpresaEnItems(items, cifRaw, { log = true } = {}) {
+  const cif = normalizeCif(cifRaw);
+  if (!cif) return null;
+  const lista = Array.isArray(items) ? items : [];
   const normFromItem = (item) => normalizeCif(getCifFromEmpresaItem(item));
 
-  let found = items.find((item) => normFromItem(item) === cif);
+  let found = lista.find((item) => normFromItem(item) === cif);
 
   if (!found) {
     const dOcr = cifDigitsOnly(cif);
     if (dOcr.length >= 7) {
-      const digitMatches = items.filter((item) => {
+      const digitMatches = lista.filter((item) => {
         const ni = normFromItem(item);
         if (!ni) return false;
         return cifDigitsOnly(ni) === dOcr;
       });
       if (digitMatches.length === 1) {
         found = digitMatches[0];
-        console.log(
-          `[OCR-maestro] Coincidencia por dígitos del CIF/NIF (OCR="${cif}" vs maestro="${normFromItem(found)}") id=${getIdEmpresaFromItem(found)}`,
-        );
-      } else if (digitMatches.length > 1) {
+        if (log) {
+          console.log(
+            `[OCR-maestro] Coincidencia por dígitos del CIF/NIF (OCR="${cif}" vs maestro="${normFromItem(found)}") id=${getIdEmpresaFromItem(found)}`,
+          );
+        }
+      } else if (digitMatches.length > 1 && log) {
         console.warn(
           `[OCR-maestro] Varios registros comparten los mismos dígitos (${dOcr}); no se aplica fallback. ids=${digitMatches.map(getIdEmpresaFromItem).join(',')}`,
         );
@@ -3139,17 +3221,77 @@ async function buscarEmpresaPorCif(cifRaw) {
     }
   }
 
-  if (!found) {
-    const withCif = items
+  if (!found && log) {
+    const withCif = lista
       .map((item) => ({ item, n: normFromItem(item) }))
       .filter((x) => x.n);
     const muestra = withCif.slice(0, 8).map((x) => x.n);
     console.warn(
-      `[OCR-maestro] Sin coincidencia para CIF buscado (raw="${String(cifRaw).slice(0, 32)}" → normalizado="${cif}"). Tabla=${tables.empresas} filas=${items.length} con_CIF_normalizado=${withCif.length}. Muestra primeros CIF en maestro: ${JSON.stringify(muestra)}`,
+      `[OCR-maestro] Sin coincidencia para CIF buscado (raw="${String(cifRaw).slice(0, 32)}" → normalizado="${cif}"). Tabla=${tables.empresas} filas=${lista.length} con_CIF_normalizado=${withCif.length}. Muestra primeros CIF en maestro: ${JSON.stringify(muestra)}`,
     );
   }
 
   return found || null;
+}
+
+/**
+ * CIF que corresponde a una empresa de sede GRUPO PARIPE.
+ * Exacto por CIF normalizado y, si no, el mismo fallback por dígitos que el maestro.
+ * El predicado recibe el CIF ya normalizado.
+ */
+function criterioCifGrupoParipe(items) {
+  const directos = cifsNormalizadosSedeGrupoParipe(items);
+  return (cifNorm) => {
+    const n = normalizeCif(cifNorm);
+    if (!n) return false;
+    if (directos.has(n)) return true;
+    const emp = buscarEmpresaEnItems(items, n, { log: false });
+    return Boolean(emp && esEmpresaSedeGrupoParipe(emp));
+  };
+}
+
+function normNombreEmpresa(val) {
+  return String(val ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** El nombre leído es exactamente el de una empresa con sede GRUPO PARIPE. */
+function nombreEsDeSociedadGrupo(nombre, items) {
+  const n = normNombreEmpresa(nombre);
+  if (n.length < 4 || !Array.isArray(items)) return false;
+  return items.some(
+    (item) => esEmpresaSedeGrupoParipe(item) && normNombreEmpresa(getNombreFromEmpresaItem(item)) === n,
+  );
+}
+
+/** Una lectura del maestro por petición OCR. Si falla, no se excluye sede (el OCR sigue). */
+async function maestroEmpresasParaOcr() {
+  try {
+    const items = await cargarEmpresasMaestro();
+    return { items, esCifGrupoParipe: criterioCifGrupoParipe(items) };
+  } catch (e) {
+    console.error('[OCR] No se pudo leer el maestro de empresas para excluir sede GRUPO PARIPE:', e.message);
+    return { items: null, esCifGrupoParipe: () => false };
+  }
+}
+
+/**
+ * Busca en `igp_Empresas` por CIF/NIF.
+ * 1) Coincidencia exacta tras normalizar (incl. homóglifos y atributo Cif/NIF).
+ * 2) Fallback: mismos dígitos (≥7) por si difiere letra de control / OCR.
+ * Si no hay match, log de diagnóstico en consola del API.
+ * `itemsPrecargados`: lista ya leída en esta petición; si no, un Scan.
+ */
+async function buscarEmpresaPorCif(cifRaw, itemsPrecargados) {
+  const cif = normalizeCif(cifRaw);
+  if (!cif) return null;
+  const items = Array.isArray(itemsPrecargados) ? itemsPrecargados : await cargarEmpresasMaestro();
+  return buscarEmpresaEnItems(items, cifRaw);
 }
 
 /**
@@ -3290,7 +3432,6 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
   const {
     cifs,
     entidades_candidatas,
-    proveedor_cif,
     ambiguedad_proveedor,
     fechas,
     fecha_emision_probable,
@@ -3309,15 +3450,44 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
     numFacturas,
     importes_coherentes,
   } = parseo;
-  const nombreOcrSugerido = inferProveedorNombre(text, proveedor_cif);
+
+  // El parseo puro no consulta Dynamo. El filtro de sede va aquí, con el maestro ya leído.
+  let proveedor_cif = parseo.proveedor_cif || '';
+  let empresasMaestro = null;
+  let omitioCifGrupo = false;
+  let entidadElegida = null;
+  let esCifGrupo = null;
+  const cifParseo = normalizeCif(proveedor_cif) || '';
+  const hayCandidatos = Array.isArray(entidades_candidatas) && entidades_candidatas.length > 0;
+  if (cifParseo || hayCandidatos) {
+    const maestro = await maestroEmpresasParaOcr();
+    empresasMaestro = maestro.items;
+    if (Array.isArray(empresasMaestro) && cifParseo && maestro.esCifGrupoParipe(cifParseo)) {
+      esCifGrupo = maestro.esCifGrupoParipe;
+      entidadElegida = elegirEntidadProveedorExcluyendoGrupo(entidades_candidatas, esCifGrupo);
+      proveedor_cif = entidadElegida ? (normalizeCif(entidadElegida.cif) || '') : '';
+      omitioCifGrupo = true;
+    }
+  }
+
+  // Al saltar el CIF del grupo no se usa el primer «S.L.» del texto: suele ser la sociedad receptora.
+  const nombreOcrSugerido = omitioCifGrupo
+    ? String(entidadElegida?.nombre_candidato || '').trim()
+    : inferProveedorNombre(text, proveedor_cif);
 
   let proveedor_nombre = '';
   let empresa_id = '';
   let proveedor_en_maestros = false;
   if (proveedor_cif) {
     try {
-      const emp = await buscarEmpresaPorCif(proveedor_cif);
-      if (emp) {
+      const emp = await buscarEmpresaPorCif(
+        proveedor_cif,
+        Array.isArray(empresasMaestro) ? empresasMaestro : undefined,
+      );
+      if (emp && esEmpresaSedeGrupoParipe(emp)) {
+        proveedor_cif = '';
+        omitioCifGrupo = true;
+      } else if (emp) {
         proveedor_nombre = getNombreFromEmpresaItem(emp);
         empresa_id = getIdEmpresaFromItem(emp);
         proveedor_en_maestros = true;
@@ -3360,7 +3530,10 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
   const entidadProveedor = (entidades_candidatas || []).find(
     (e) => normalizeCif(e.cif || '') === (proveedorCifCanon || normalizeCif(proveedor_cif || '')),
   );
-  const ibanOcrSugerido = ibanValidoONada(entidadProveedor?.iban_candidato);
+  let ibanOcrSugerido = ibanValidoONada(entidadProveedor?.iban_candidato);
+  if (!ibanOcrSugerido && omitioCifGrupo && esCifGrupo && proveedor_cif) {
+    ibanOcrSugerido = ibanUnicoEnEntidadesGrupo(entidades_candidatas, esCifGrupo);
+  }
 
   const result = {
     proveedor_cif: proveedorCifCanon || proveedor_cif || '',
@@ -3410,6 +3583,17 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
   };
 
   aplicarPostProcesadoPipeline(result, text);
+  if (omitioCifGrupo && result.ocr_pipeline_meta) {
+    const prev = Array.isArray(result.ocr_pipeline_meta.motivos_revision)
+      ? result.ocr_pipeline_meta.motivos_revision
+      : [];
+    if (!prev.includes(AVISO_CIF_PROVEEDOR_GRUPO_PARIPE)) {
+      result.ocr_pipeline_meta = {
+        ...result.ocr_pipeline_meta,
+        motivos_revision: [...prev, AVISO_CIF_PROVEEDOR_GRUPO_PARIPE],
+      };
+    }
+  }
   /** No enviar líneas de desglose al cliente: el usuario las introduce a mano en registro masivo. */
   result.desglose_impuestos = [];
   if (result.extraction_snapshot && typeof result.extraction_snapshot === 'object') {
@@ -3422,10 +3606,13 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
 }
 
 async function ejecutarReconciliarFacturaOcr(body) {
+  const maestro = await maestroEmpresasParaOcr();
   return reconciliarFacturaOcr(body, {
-    buscarEmpresaPorCif,
+    buscarEmpresaPorCif: (cif) =>
+      buscarEmpresaPorCif(cif, Array.isArray(maestro.items) ? maestro.items : undefined),
     getNombreFromEmpresaItem,
     getIdEmpresaFromItem,
+    esCifGrupoParipe: maestro.esCifGrupoParipe,
   });
 }
 
