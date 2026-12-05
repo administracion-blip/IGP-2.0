@@ -49,6 +49,7 @@ import {
   addExcelStyleFields,
   normalizeCloseOutForResponse,
 } from '../lib/agora/closeoutReadHelpers.js';
+import { leerRangoCierres } from '../lib/agora/rangoCierres.js';
 import {
   enrichItemsOpenCloseDatesFromAuxiliary,
   accumulateOpenCloseEnrichmentTotals,
@@ -852,14 +853,14 @@ async function workplacesDelListado(req, workplaceId) {
 // --- Fase C: lectura / dashboard de cierres ---
 
 router.get('/agora/closeouts', requirePermission('cierres.ver'), async (req, res) => {
-  const businessDay = (req.query.businessDay && String(req.query.businessDay).trim()) || '';
+  const rango = leerRangoCierres(req.query);
+  if (rango.error) return res.status(400).json({ error: rango.error });
   const workplaceId = (req.query.workplaceId && String(req.query.workplaceId).trim()) || '';
   if (workplaceId && !(await permiteLecturaLocal(req, { workplaceId }))) {
     return res.status(403).json({ error: MENSAJE_SIN_ACCESO_LOCAL });
   }
-  const dia = businessDay && /^\d{4}-\d{2}-\d{2}$/.test(businessDay) ? businessDay : '';
   const workplaces = await workplacesDelListado(req, workplaceId);
-  let list = await queryCierresPorWorkplace(workplaces, dia, dia ? `${dia}\uffff` : '');
+  let list = await queryCierresPorWorkplace(workplaces, rango.skFrom, rango.skTo);
   if (!workplaceId) list = await filtrarLecturaPorLocal(req, list, (i) => ({ workplaceId: String(i.PK ?? i.pk ?? '') }));
   list.sort((a, b) => ((a.SK ?? a.sk) || '').localeCompare((b.SK ?? b.sk) || ''));
   for (const item of list) {
