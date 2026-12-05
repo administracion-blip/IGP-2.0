@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Platform } from 'react-native';
+import { registrarGuardiaSalida } from '../lib/guardiaSalida';
 
 /** Tiempo que la huella del formulario debe quedarse quieta para tomarla como punto de partida. */
 const MS_ESTABILIZACION = 700;
@@ -51,6 +52,12 @@ export function useAvisoSalida(hayCambios: boolean, pedirSalida: () => Promise<b
   const salirRef = useRef(salir);
   pedirRef.current = pedirSalida;
   salirRef.current = salir;
+
+  // Navegación del layout global (menú lateral, Informes IA, Ajustes, cerrar sesión).
+  useEffect(() => {
+    if (!hayCambios) return;
+    return registrarGuardiaSalida(() => pedirRef.current());
+  }, [hayCambios]);
 
   useEffect(() => {
     if (!hayCambios) return;

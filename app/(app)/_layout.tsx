@@ -20,6 +20,7 @@ import { ProductosCacheProvider } from '../contexts/ProductosCache';
 import { ComprasProveedorCacheProvider } from '../contexts/ComprasProveedorCache';
 import { LocalesProvider } from '../contexts/LocalesContext';
 import { fetchImagenApp } from '../lib/personalizacion';
+import { confirmarSalidaPantalla } from '../lib/guardiaSalida';
 import { MODULOS as MENU_ITEMS, moduloDeRuta } from '../constants/modulos';
 import { SPACING } from '../constants/layout';
 import { colors, iconSize, radius, shadowCard, sidebar, typography } from '../constants/theme';
@@ -126,6 +127,7 @@ function AppLayoutContent() {
   }, [user, loading, router]);
 
   async function handleLogout() {
+    if (!(await confirmarSalidaPantalla())) return;
     await logout();
     router.replace('/login');
   }
@@ -140,10 +142,17 @@ function AppLayoutContent() {
     return !item.permiso || hasPermiso(item.permiso);
   });
 
-  const irMenu = useCallback((route: string) => {
-    if (isPhone) setSidebarOpen(false);
+  /** Navega a otra ruta preguntando antes si la pantalla actual tiene cambios sin guardar. */
+  const navegar = useCallback(async (route: string) => {
+    if (!(await confirmarSalidaPantalla())) return false;
     router.push(route as never);
-  }, [router, isPhone]);
+    return true;
+  }, [router]);
+
+  const irMenu = useCallback(async (route: string) => {
+    if (!(await navegar(route))) return;
+    if (isPhone) setSidebarOpen(false);
+  }, [navegar, isPhone]);
 
   if (loading) {
     return (
@@ -185,7 +194,7 @@ function AppLayoutContent() {
           <SoftPulseBorderWrap preset="ia" borderRadius={radius.sm} style={styles.headerIaWrap}>
             <TouchableOpacity
               style={styles.headerIaBtn}
-              onPress={() => router.push('/informes-ia' as never)}
+              onPress={() => { void navegar('/informes-ia'); }}
               activeOpacity={0.85}
               accessibilityLabel="Informes IA"
             >
@@ -220,7 +229,7 @@ function AppLayoutContent() {
                 style={styles.configDropdownItem}
                 onPress={() => {
                   setConfigOpen(false);
-                  router.push('/permisos');
+                  void navegar('/permisos');
                 }}
                 activeOpacity={0.7}
               >
@@ -233,7 +242,7 @@ function AppLayoutContent() {
                 style={[styles.configDropdownItem, styles.configDropdownItemBorder]}
                 onPress={() => {
                   setConfigOpen(false);
-                  router.push('/ajustes');
+                  void navegar('/ajustes');
                 }}
                 activeOpacity={0.7}
               >
