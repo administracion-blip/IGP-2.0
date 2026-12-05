@@ -13,6 +13,8 @@ type Props = {
   /** Icono u otro nodo a la izquierda del título. */
   icono?: ReactNode;
   accessibilityLabel?: string;
+  /** Ocupa todo el ancho del contenedor. */
+  anchoCompleto?: boolean;
 };
 
 const FONDO: Record<Variante, string> = {
@@ -44,6 +46,7 @@ export function Boton({
   cargando,
   icono,
   accessibilityLabel,
+  anchoCompleto,
 }: Props) {
   const bloqueado = disabled || cargando;
   const colorTexto = TEXTO[variante];
@@ -56,6 +59,7 @@ export function Boton({
       accessibilityState={{ disabled: !!bloqueado, busy: !!cargando }}
       style={({ pressed }) => [
         styles.base,
+        anchoCompleto && styles.ancho,
         {
           backgroundColor: pressed ? FONDO_PULSADO[variante] : FONDO[variante],
           borderWidth: variante === 'secundario' ? 1 : 0,
@@ -88,6 +92,7 @@ const styles = StyleSheet.create({
   },
   /** Un solo uso: el botón desactivado se atenúa sin un token de opacidad. */
   off: { opacity: 0.5 },
+  ancho: { alignSelf: 'stretch', width: '100%' },
   fila: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   texto: {
     ...typography.boton,

@@ -10,7 +10,7 @@
  *
  * Son globales (compartidos por todos los usuarios).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, errorMessage } from '../utils/api';
 
 export const PK_RATIO_HORAS_LOCAL = 'RATIO_HORAS_LOCAL';
@@ -27,6 +27,8 @@ function ratioDeItem(it: AjusteItem): number {
 
 export function useRatiosHoras() {
   const [ratios, setRatios] = useState<Record<string, number>>({});
+  const ratiosRef = useRef(ratios);
+  ratiosRef.current = ratios;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,14 +56,26 @@ export function useRatiosHoras() {
     cargar();
   }, [cargar]);
 
-  /** Guarda (optimista) el ratio de un local. */
-  const guardarRatio = useCallback(async (localId: string, ratio: number) => {
+  /**
+   * Guarda (optimista) el ratio de un local. Devuelve true si el servidor lo aceptó;
+   * si falla, vuelve al valor anterior y devuelve false (el detalle técnico solo va al log).
+   */
+  const guardarRatio = useCallback(async (localId: string, ratio: number): Promise<boolean> => {
     const valor = Number.isFinite(ratio) && ratio > 0 ? ratio : 0;
+    const anterior = ratiosRef.current[localId];
     setRatios((prev) => ({ ...prev, [localId]: valor }));
-    await apiFetch('/api/ajustes', {
-      method: 'POST',
-      body: JSON.stringify({ PK: PK_RATIO_HORAS_LOCAL, SK: localId, ratio: valor }),
-    });
+    try {
+      const res = await apiFetch('/api/ajustes', {
+        method: 'POST',
+        body: JSON.stringify({ PK: PK_RATIO_HORAS_LOCAL, SK: localId, ratio: valor }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return true;
+    } catch (e) {
+      console.error('No se pudo guardar el ratio €/hora', e);
+      setRatios((prev) => ({ ...prev, [localId]: anterior ?? 0 }));
+      return false;
+    }
   }, []);
 
   return { ratios, loading, error, cargar, guardarRatio };

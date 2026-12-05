@@ -39,6 +39,10 @@ const CLAVES_CERRADAS = new Set([
 const PREFIJOS_CERRADOS = [
   { pk: 'tareas', prefijoSk: 'ics_token#' },
   { pk: 'tareas', prefijoSk: 'calendar_pull#' },
+  // Albaranes de proveedor: el contador de la serie (un número repetido en Ágora
+  // sustituye el albarán anterior) y el estado interno de la sincronización.
+  { pk: 'albaranes_contador', prefijoSk: '' },
+  { pk: 'albaranes', prefijoSk: '' },
 ];
 
 /** Id de sincronización (SK) → permiso que la lanza en la pantalla de ajustes. */
@@ -52,6 +56,7 @@ const PERMISO_POR_SINCRONIZACION = {
   ventas_producto: 'ajustes.sincronizaciones.ventas_producto',
   ventas_hora: 'ajustes.sincronizaciones.ventas_hora',
   empleados_factorial: 'ajustes.sincronizaciones.empleados',
+  pedidos_proveedor: 'ajustes.sincronizaciones.pedidos_proveedor',
 };
 
 const PERMISOS_LECTURA_SINCRONIZACIONES = [
@@ -66,6 +71,10 @@ const REGLAS_POR_PK = {
     escribir: [PERMISO_POR_SINCRONIZACION[sk] ?? 'ajustes.ver'],
   }),
   RATIO_HORAS_LOCAL: () => ({ leer: ['rrhh.horas'], escribir: ['rrhh.horas'] }),
+  albaranes_config: () => ({
+    leer: ['albaranes.configurar', 'albaranes.ver'],
+    escribir: ['albaranes.configurar'],
+  }),
   AGRUPACION_OBJETIVOS: () => ({
     leer: ['objetivos.ver', 'rrhh.horas'],
     escribir: ['objetivos.ver', 'rrhh.horas'],

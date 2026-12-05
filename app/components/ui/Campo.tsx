@@ -1,4 +1,5 @@
 import { Platform, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import {
   colors,
   fontFamily,
@@ -21,6 +22,11 @@ type Props = {
   secureTextEntry?: boolean;
   multiline?: boolean;
   accessibilityLabel?: string;
+  /** Para códigos como un IBAN: characters pone todo en mayúsculas al escribir. */
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  autoCorrect?: boolean;
+  onSubmitEditing?: () => void;
+  returnKeyType?: 'done' | 'go' | 'next' | 'search' | 'send';
 };
 
 export function Campo({
@@ -33,7 +39,12 @@ export function Campo({
   secureTextEntry,
   multiline,
   accessibilityLabel,
+  autoCapitalize,
+  autoCorrect,
+  onSubmitEditing,
+  returnKeyType,
 }: Props) {
+  const { isPhone } = useBreakpoint();
   return (
     <View style={styles.bloque}>
       {etiqueta ? <Text style={styles.etiqueta}>{etiqueta}</Text> : null}
@@ -46,9 +57,15 @@ export function Campo({
         secureTextEntry={secureTextEntry}
         multiline={multiline}
         accessibilityLabel={accessibilityLabel ?? etiqueta}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
+        onSubmitEditing={onSubmitEditing}
+        returnKeyType={returnKeyType}
         {...inputCursorProps}
         style={[
           styles.input,
+          // 16 px en móvil: por debajo, Safari iOS hace zoom al enfocar el campo.
+          isPhone && styles.inputMovil,
           Platform.OS === 'web' ? (inputCursorStyle as TextStyle) : null,
           multiline && styles.inputMulti,
           error ? styles.inputError : null,
@@ -75,6 +92,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSizes[14],
   },
+  inputMovil: { fontSize: fontSizes[16] },
   inputMulti: { minHeight: MIN_TOUCH * 2, textAlignVertical: 'top' },
   inputError: { borderColor: colors.danger },
   inputOff: { backgroundColor: colors.bg },

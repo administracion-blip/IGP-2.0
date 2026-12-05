@@ -266,6 +266,24 @@ export const tables = {
    * PK = USER#<id_usuario> | GLOBAL, SK = ESC#<uuid>. Sin GSI.
    */
   previsionEscenarios: process.env.DDB_PREVISION_ESCENARIOS_TABLE || 'Igp_PrevisionEscenarios',
+  /**
+   * Albaranes de proveedor — bandeja antes de Ágora.
+   * PK = LOTE#<id> | ALB#<id>, SK = META | LINEA#<nnn> | INC#<nnn> | PRECIO#<productId>.
+   * GSIs: WarehouseId-CreadoEn-index (gsi_almacen, gsi_creado_en; solo albarán META),
+   * DocProveedor-index (gsi_doc_proveedor), Proveedor-Fecha-index (gsi_proveedor, gsi_fecha; INC#/PRECIO#).
+   */
+  albaranesProveedor: process.env.DDB_ALBARANES_PROVEEDOR || 'Igp_AlbaranesProveedor',
+  /**
+   * Albaranes de proveedor — copia de solo lectura de los pedidos de Ágora.
+   * PK = PO#<Serie>#<Number>, SK = META | LINEA#<nnn>.
+   * GSI Proveedor-Fecha-index (gsi_proveedor, gsi_fecha; solo META).
+   */
+  pedidosProveedorAgora: process.env.DDB_PEDIDOS_PROVEEDOR_AGORA || 'Igp_PedidosProveedorAgora',
+  /**
+   * Albaranes de proveedor — equivalencias descripción → producto/unidad de Ágora.
+   * PK = SUPPLIER#<id>, SK = DESC#<descripción normalizada>. Sin GSI.
+   */
+  equivalenciasProveedor: process.env.DDB_EQUIVALENCIAS_PROVEEDOR || 'Igp_EquivalenciasProveedor',
 };
 
 /**

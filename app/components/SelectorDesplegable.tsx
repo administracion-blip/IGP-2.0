@@ -90,6 +90,11 @@ type Props = {
    * resultados no selecciona. No altera el Tab nativo si no se activa.
    */
   tabConfirmaPrimero?: boolean;
+  /**
+   * Nombre accesible del campo cuando no hay label visible (p. ej. «Empresa»).
+   * Opcional: sin él, el trigger se comporta como siempre.
+   */
+  accessibilityLabel?: string;
 };
 
 /**
@@ -121,6 +126,7 @@ export function SelectorDesplegable({
   minCharsBusqueda,
   webCampoId,
   tabConfirmaPrimero = false,
+  accessibilityLabel,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [filtro, setFiltro] = useState('');
@@ -229,6 +235,13 @@ export function SelectorDesplegable({
         onPress={() => !disabled && setOpen(true)}
         activeOpacity={0.7}
         disabled={disabled}
+        {...(accessibilityLabel
+          ? {
+              accessibilityRole: 'button' as const,
+              accessibilityLabel: seleccionada ? `${accessibilityLabel}: ${seleccionada.titulo}` : accessibilityLabel,
+              accessibilityState: { expanded: open, disabled: !!disabled },
+            }
+          : {})}
         {...(Platform.OS === 'web' && webCampoId
           ? ({
               dataSet: { escCampo: webCampoId },
