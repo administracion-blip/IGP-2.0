@@ -135,6 +135,19 @@ test('fechas mal formadas, incompletas o contradictorias dan 400', async () => {
   }
 });
 
+test('las peticiones que construye el front las acepta el servidor', async () => {
+  const { urlCierres, urlCierresDelDia } = await import('../../app/components/cajas/cierres-teoricos/modelo.ts');
+  const unLocal = await get(urlCierres('2026-10-10', '2026-10-14', ['WP2']));
+  assert.equal(unLocal.status, 200);
+  assert.deepEqual(unLocal.body.closeouts.map((c) => c.PK), ['WP2', 'WP2']);
+  const varios = await get(urlCierres('2026-10-10', '2026-10-14', ['WP1', 'WP2']));
+  assert.equal(varios.status, 200);
+  assert.equal(varios.body.closeouts.length, 7);
+  const delDia = await get(urlCierresDelDia('2026-10-12', 'WP1'));
+  assert.equal(delDia.status, 200);
+  assert.deepEqual(delDia.body.closeouts.map((c) => c.SK), ['2026-10-12#1#1', '2026-10-12#2#1']);
+});
+
 test('leerRangoCierres: devuelve las claves de rango de Dynamo', () => {
   assert.deepEqual(leerRangoCierres({ businessDay: ' 2026-10-12 ' }), { skFrom: '2026-10-12', skTo: '2026-10-12\uffff' });
   assert.deepEqual(leerRangoCierres({ desde: '2026-10-01', hasta: '2026-10-31' }), {

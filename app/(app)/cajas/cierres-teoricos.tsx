@@ -18,6 +18,20 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { InputFecha } from '../../components/InputFecha';
 import { SelectorDesplegable } from '../../components/SelectorDesplegable';
 import { fechaJornadaNegocioIso } from '../../lib/jornadaNegocio';
+import {
+  buildSkForCloseout,
+  checkEditCollision,
+  checkShiftDayCollisions,
+  getBusinessDay,
+  ordenarParaRetroceder,
+  rangoDosMesesEnCurso,
+  stableRowId,
+  subtractOneDayISO,
+  urlCierres,
+  urlCierresDelDia,
+  validarRangoCierres,
+  type CloseOut,
+} from '../../components/cajas/cierres-teoricos/modelo';
 import * as XLSX from 'xlsx-js-style';
 import { apiFetch } from '../../utils/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -32,7 +46,8 @@ import {
   SPACING,
 } from '../../constants/theme';
 
-const REFETCH_INTERVAL_MS = 15_000;
+/** Refresco silencioso del rango cargado: el servidor solo trae datos nuevos de Ágora cada ~2 min. */
+const REFETCH_INTERVAL_MS = 60_000;
 const PAGE_SIZE = 100;
 const DEFAULT_COL_WIDTH = 72;
 const MIN_COL_WIDTH = 50;
@@ -95,8 +110,6 @@ const PAYMENT_ALIASES: Record<string, string> = {
   'prepago transferencia': 'Prepago Transferencia', transferencia: 'Prepago Transferencia',
   agorapay: 'AgoraPay',
 };
-type CloseOut = Record<string, unknown>;
-
 function normalizePaymentName(name: string): string {
   const k = name.trim().toLowerCase();
   return PAYMENT_ALIASES[k] ?? KNOWN_PAYMENT_ORDER.find((m) => m.toLowerCase() === k) ?? name;
@@ -142,39 +155,6 @@ function formatSyncSeconds(sec: number): string {
   return s > 0 ? `${m} min ${s} s` : `${m} min`;
 }
 
-function getBusinessDay(item: CloseOut): string {
-  const v = item.BusinessDay ?? item.businessDay;
-  if (v != null && String(v).trim()) return String(v).trim();
-  const sk = item.SK ?? item.sk;
-  if (typeof sk === 'string' && sk.includes('#')) return sk.split('#')[0];
-  return '';
-}
-
-/** Clave estable PK+SK para selección (JSON evita ambigüedad con separadores en SK). */
-function stableRowId(item: CloseOut): string {
-  const pk = String(item.PK ?? item.pk ?? '').trim();
-  const sk = String(item.SK ?? item.sk ?? '').trim();
-  return JSON.stringify([pk, sk]);
-}
-
-function subtractOneDayISO(iso: string): string | null {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return null;
-  const [y, m, d] = iso.trim().split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  date.setDate(date.getDate() - 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-/** Misma regla que el API (agora closeouts PUT). */
-function buildSkForCloseout(businessDay: string, item: CloseOut): string {
-  const posId = item.PosId ?? item.posId;
-  const number = String(item.Number ?? item.number ?? '1').trim() || '1';
-  if (posId != null && posId !== '' && String(posId) !== '0') {
-    return `${businessDay}#${posId}#${number}`;
-  }
-  return `${businessDay}#${number}`;
-}
-
 function findCloseoutByRowId(rowId: string, list: CloseOut[]): CloseOut | null {
   try {
     const [pk, sk] = JSON.parse(rowId) as [string, string];
@@ -182,41 +162,6 @@ function findCloseoutByRowId(rowId: string, list: CloseOut[]): CloseOut | null {
   } catch {
     return null;
   }
-}
-
-/** Devuelve mensaje de error si hay colisión, o null si está bien. */
-function checkShiftDayCollisions(selectedItems: CloseOut[], allCloseouts: CloseOut[]): string | null {
-  if (selectedItems.length === 0) return 'No hay registros seleccionados.';
-  const selectedSet = new Set(selectedItems.map(stableRowId));
-  const targets = new Map<string, CloseOut[]>();
-  for (const item of selectedItems) {
-    const newBd = subtractOneDayISO(getBusinessDay(item));
-    if (!newBd) return 'Algún registro no tiene fecha de negocio válida.';
-    const newSk = buildSkForCloseout(newBd, item);
-    const pk = String(item.PK ?? item.pk ?? '').trim();
-    const key = `${pk}|${newSk}`;
-    if (!targets.has(key)) targets.set(key, []);
-    targets.get(key)!.push(item);
-  }
-  for (const [, arr] of targets) {
-    if (arr.length > 1) {
-      return 'Varios registros seleccionados coincidirían en el mismo local, día y TPV al retroceder un día.';
-    }
-  }
-  for (const item of selectedItems) {
-    const newBd = subtractOneDayISO(getBusinessDay(item))!;
-    const newSk = buildSkForCloseout(newBd, item);
-    const pk = String(item.PK ?? item.pk ?? '').trim();
-    const occupant = allCloseouts.find(
-      (c) => String(c.PK ?? c.pk ?? '').trim() === pk && String(c.SK ?? c.sk ?? '').trim() === newSk,
-    );
-    if (!occupant) continue;
-    if (stableRowId(occupant) === stableRowId(item)) continue;
-    if (!selectedSet.has(stableRowId(occupant))) {
-      return 'Ya existe otro cierre en la fecha destino para ese local y TPV. Libera o mueve ese registro antes de continuar.';
-    }
-  }
-  return null;
 }
 
 function buildPutBodyFromItem(item: CloseOut, newBusinessDay: string, agoraCodeToNombre: Record<string, string>) {
@@ -353,9 +298,13 @@ export default function CierresTeoricosScreen() {
   const syncElapsedIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [syncFechaDesde, setSyncFechaDesde] = useState(() => fechaJornadaNegocioIso());
   const [syncFechaHasta, setSyncFechaHasta] = useState(() => fechaJornadaNegocioIso());
-  const [filtroFechaDesde, setFiltroFechaDesde] = useState('');
-  const [filtroFechaHasta, setFiltroFechaHasta] = useState('');
-  const [filtroLocal, setFiltroLocal] = useState('');
+  /** Rango pedido al servidor: por defecto, el mes anterior y el actual. */
+  const [filtroFechaDesde, setFiltroFechaDesde] = useState(() => rangoDosMesesEnCurso(fechaJornadaNegocioIso()).desde);
+  const [filtroFechaHasta, setFiltroFechaHasta] = useState(() => rangoDosMesesEnCurso(fechaJornadaNegocioIso()).hasta);
+  /** Locales elegidos (códigos de Ágora). Vacío = todos los permitidos. */
+  const [filtroLocales, setFiltroLocales] = useState<string[]>([]);
+  /** Solo hay "un local" cuando hay exactamente uno elegido (habilita el filtro de TPV). */
+  const filtroLocal = filtroLocales.length === 1 ? filtroLocales[0] : '';
   const [filtroTpvIds, setFiltroTpvIds] = useState<Set<string>>(() => new Set());
   const [filtroDiasSemana, setFiltroDiasSemana] = useState<Set<number>>(() => new Set());
   const [currentPage, setCurrentPage] = useState(1);
@@ -402,28 +351,67 @@ export default function CierresTeoricosScreen() {
     }, 0);
   }, [formPayments, formPaymentMethods]);
 
+  /** Mensaje si el rango Desde/Hasta no se puede pedir (vacío, mal formado, invertido o de más de un año). */
+  const rangoError = useMemo(
+    () => validarRangoCierres(filtroFechaDesde, filtroFechaHasta),
+    [filtroFechaDesde, filtroFechaHasta],
+  );
+  /**
+   * Petición del listado: cambia solo con Desde, Hasta o al pasar de "un local" a
+   * "varios/ninguno" (o a otro local). Entre selecciones de varios locales no se repite.
+   */
+  const urlListado = useMemo(
+    () => urlCierres(filtroFechaDesde, filtroFechaHasta, filtroLocales),
+    [filtroFechaDesde, filtroFechaHasta, filtroLocales],
+  );
+  /** Solo cuenta la última petición: una respuesta antigua no pisa a una más reciente. */
+  const cargaIdRef = useRef(0);
+  const cargandoRef = useRef(false);
+  const [primeraCargaHecha, setPrimeraCargaHecha] = useState(false);
+
   const refetchCloseouts = useCallback((silent = false) => {
+    if (!urlListado) {
+      cargaIdRef.current += 1;
+      cargandoRef.current = false;
+      setLoading(false);
+      return;
+    }
+    const id = ++cargaIdRef.current;
     if (!silent) {
+      cargandoRef.current = true;
       setLoading(true);
       setError(null);
     }
-    apiFetch('/api/agora/closeouts')
+    apiFetch(urlListado)
       .then((res) => safeJson<{ closeouts?: CloseOut[]; error?: string }>(res))
       .then((data) => {
+        if (id !== cargaIdRef.current) return;
         if (data.error) {
           if (!silent) setError(data.error);
           if (!silent) setCloseouts([]);
         } else {
           setCloseouts(Array.isArray(data.closeouts) ? data.closeouts : []);
+          setPrimeraCargaHecha(true);
         }
       })
       .catch((e) => {
+        if (id !== cargaIdRef.current) return;
         if (!silent) setError(e.message || 'Error de conexión');
         if (!silent) setCloseouts([]);
       })
       .finally(() => {
-        if (!silent) setLoading(false);
+        if (id !== cargaIdRef.current) return;
+        cargandoRef.current = false;
+        setLoading(false);
       });
+  }, [urlListado]);
+
+  /** Cierres de un día y local, para comprobar el destino antes de mover o cambiar una fecha. */
+  const cargarCierresDelDia = useCallback(async (businessDay: string, workplaceId: string): Promise<CloseOut[]> => {
+    const res = await apiFetch(urlCierresDelDia(businessDay, workplaceId));
+    const data = await safeJson<{ closeouts?: CloseOut[]; error?: string }>(res);
+    if (!res.ok || data.error) throw new Error(data.error || `Error ${res.status}`);
+    return Array.isArray(data.closeouts) ? data.closeouts : [];
   }, []);
 
   const localesPermitidos = useMemo(
@@ -542,8 +530,18 @@ export default function CierresTeoricosScreen() {
 
   useEffect(() => { refetchCloseouts(); }, [refetchCloseouts]);
 
+  /** Al cambiar lo que se pide, las filas marcadas pueden dejar de existir en pantalla. */
   useEffect(() => {
-    const id = setInterval(() => refetchCloseouts(true), REFETCH_INTERVAL_MS);
+    setSelectedRowIds([]);
+    setSelectedRowKey(null);
+  }, [urlListado]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (cargandoRef.current) return;
+      if ((globalThis as { document?: { hidden?: boolean } }).document?.hidden) return;
+      refetchCloseouts(true);
+    }, REFETCH_INTERVAL_MS);
     return () => clearInterval(id);
   }, [refetchCloseouts]);
 
@@ -617,7 +615,7 @@ export default function CierresTeoricosScreen() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filtroLocal, filtroTpvIds, filtroDiasSemana, filtroFechaDesde, filtroFechaHasta, filtroBusqueda, soloConFacturacion]);
+  }, [filtroLocales, filtroTpvIds, filtroDiasSemana, filtroFechaDesde, filtroFechaHasta, filtroBusqueda, soloConFacturacion]);
 
   const toggleFiltroTpv = useCallback((tpvId: string) => {
     setFiltroTpvIds((prev) => {
@@ -637,10 +635,12 @@ export default function CierresTeoricosScreen() {
     });
   }, []);
 
+  /** Vuelve a los valores por defecto: los dos meses en curso y todos los locales. */
   const limpiarFiltrosPanel = useCallback(() => {
-    setFiltroFechaDesde('');
-    setFiltroFechaHasta('');
-    setFiltroLocal('');
+    const porDefecto = rangoDosMesesEnCurso(fechaJornadaNegocioIso());
+    setFiltroFechaDesde(porDefecto.desde);
+    setFiltroFechaHasta(porDefecto.hasta);
+    setFiltroLocales([]);
     setFiltroTpvIds(new Set());
     setFiltroDiasSemana(new Set());
   }, []);
@@ -678,8 +678,9 @@ export default function CierresTeoricosScreen() {
 
   const closeoutsFiltrados = useMemo(() => {
     let list = closeoutsPermitidos;
-    if (filtroLocal) {
-      list = list.filter((i) => (i.PK ?? i.pk) === filtroLocal);
+    if (filtroLocales.length > 0) {
+      const codigos = new Set(filtroLocales);
+      list = list.filter((i) => codigos.has(String(i.PK ?? i.pk ?? '').trim()));
     }
     if (filtroLocal && filtroTpvIds.size > 0) {
       list = list.filter((i) => filtroTpvIds.has(String(i.PosId ?? i.posId ?? '')));
@@ -730,7 +731,7 @@ export default function CierresTeoricosScreen() {
       return localA.localeCompare(localB);
     });
     return list;
-  }, [closeoutsPermitidos, filtroBusqueda, filtroLocal, filtroTpvIds, filtroDiasSemana, filtroFechaDesde, filtroFechaHasta, soloConFacturacion, agoraCodeToNombre]);
+  }, [closeoutsPermitidos, filtroBusqueda, filtroLocales, filtroLocal, filtroTpvIds, filtroDiasSemana, filtroFechaDesde, filtroFechaHasta, soloConFacturacion, agoraCodeToNombre]);
 
   const { paginatedList, totalPages, totalCount, effectivePage } = useMemo(() => {
     const total = closeoutsFiltrados.length;
@@ -827,14 +828,35 @@ export default function CierresTeoricosScreen() {
       await confirmar('Selección', 'Marca al menos un cierre con la casilla de la izquierda.', { soloAceptar: true });
       return;
     }
-    const err = checkShiftDayCollisions(items, closeouts);
-    if (err) {
-      await confirmar('No se puede retroceder la fecha', err, { soloAceptar: true });
-      return;
-    }
     setShiftSaving(true);
     try {
+      // El día de destino puede estar fuera del rango cargado: se pide al servidor.
+      const destinos = new Map<string, { pk: string; dia: string }>();
       for (const item of items) {
+        const dia = subtractOneDayISO(getBusinessDay(item));
+        const pk = String(item.PK ?? item.pk ?? '').trim();
+        if (dia && pk) destinos.set(`${pk}|${dia}`, { pk, dia });
+      }
+      let enDestino: CloseOut[] = [];
+      try {
+        const listas = await Promise.all([...destinos.values()].map((d) => cargarCierresDelDia(d.dia, d.pk)));
+        enDestino = listas.flat();
+      } catch (e) {
+        console.error('[cierres-teoricos] comprobación del día de destino', e);
+        await confirmar(
+          'No se puede retroceder la fecha',
+          'No se pudo comprobar si el día de destino está libre. Inténtalo de nuevo.',
+          { soloAceptar: true },
+        );
+        return;
+      }
+      const err = checkShiftDayCollisions(items, enDestino);
+      if (err) {
+        await confirmar('No se puede retroceder la fecha', err, { soloAceptar: true });
+        return;
+      }
+      // Del día más antiguo al más reciente, para no pisar a otro cierre marcado.
+      for (const item of ordenarParaRetroceder(items)) {
         const newBd = subtractOneDayISO(getBusinessDay(item));
         if (!newBd) throw new Error('Fecha inválida');
         const body = buildPutBodyFromItem(item, newBd, agoraCodeToNombre);
@@ -853,7 +875,7 @@ export default function CierresTeoricosScreen() {
     } finally {
       setShiftSaving(false);
     }
-  }, [selectedRowIds, closeouts, closeoutsPermitidos, agoraCodeToNombre, refetchCloseouts, confirmar]);
+  }, [selectedRowIds, closeoutsPermitidos, agoraCodeToNombre, refetchCloseouts, cargarCierresDelDia, confirmar]);
 
   const openDeleteModal = useCallback(async () => {
     if (selectedRowIds.length > 0) {
@@ -894,6 +916,24 @@ export default function CierresTeoricosScreen() {
     try {
       if (editingItem) {
         const editPk = String(editingItem.PK ?? editingItem.pk ?? '').trim();
+        // Si cambia la clave (fecha, TPV o número), el servidor mueve el cierre y pisaría al que
+        // ya esté en el destino, que puede estar fuera del rango cargado: se comprueba antes.
+        const nuevoSk = buildSkForCloseout(bd, { PosId: formPosId.trim() || null, Number: formNumber.trim() || '1' });
+        if (nuevoSk !== String(editingItem.SK ?? editingItem.sk ?? '').trim()) {
+          let enDestino: CloseOut[];
+          try {
+            enDestino = await cargarCierresDelDia(bd, editPk);
+          } catch (e) {
+            console.error('[cierres-teoricos] comprobación del día de destino', e);
+            setFormError('No se pudo comprobar si el día de destino está libre. Inténtalo de nuevo.');
+            return;
+          }
+          const choque = checkEditCollision(editingItem, editPk, nuevoSk, enDestino);
+          if (choque) {
+            setFormError(choque);
+            return;
+          }
+        }
         const res = await apiFetch('/api/agora/closeouts', {
           method: 'PUT',
           body: JSON.stringify({
@@ -934,7 +974,7 @@ export default function CierresTeoricosScreen() {
     } finally {
       setSaving(false);
     }
-  }, [formBusinessDay, formLocal, formPosId, formPosName, formNumber, formPayments, formPaymentMethods, editingItem, agoraCodeToNombre, refetchCloseouts]);
+  }, [formBusinessDay, formLocal, formPosId, formPosName, formNumber, formPayments, formPaymentMethods, editingItem, agoraCodeToNombre, refetchCloseouts, cargarCierresDelDia]);
 
   const handleDelete = useCallback(async () => {
     if (deletingItems.length === 0) return;
@@ -1227,7 +1267,8 @@ export default function CierresTeoricosScreen() {
     return map;
   }, [columnas, startResize, onResizeMove, stopResize]);
 
-  if (loading && closeouts.length === 0) {
+  // Pantalla completa solo en la primera carga; al cambiar fechas o locales, el resto de la pantalla sigue usable.
+  if (loading && !primeraCargaHecha) {
     return (
       <View style={styles.container}>
         <View style={styles.headerRow}>
@@ -1244,7 +1285,7 @@ export default function CierresTeoricosScreen() {
     );
   }
 
-  if (error && closeouts.length === 0) {
+  if (error && !primeraCargaHecha) {
     return (
       <View style={styles.container}>
         <View style={styles.headerRow}>
@@ -1436,20 +1477,22 @@ export default function CierresTeoricosScreen() {
             <Text style={styles.filterLabel}>Local</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterLocalesWrap} contentContainerStyle={styles.filterLocalesContent}>
           <TouchableOpacity
-                style={[styles.filterChip, !filtroLocal && styles.filterChipActive]}
-                onPress={() => setFiltroLocal('')}
+                style={[styles.filterChip, filtroLocales.length === 0 && styles.filterChipActive]}
+                onPress={() => setFiltroLocales([])}
           >
-                <Text style={[styles.filterChipText, !filtroLocal && styles.filterChipTextActive]}>Todos</Text>
+                <Text style={[styles.filterChipText, filtroLocales.length === 0 && styles.filterChipTextActive]}>Todos</Text>
           </TouchableOpacity>
               {localesPermitidos.map((loc) => {
                 const code = loc.code;
                 const nombre = loc.nombre || code || '—';
-                const sel = code !== '' && filtroLocal === code;
+                const sel = code !== '' && filtroLocales.includes(code);
                 return (
           <TouchableOpacity
                     key={code || nombre}
                     style={[styles.filterChip, sel && styles.filterChipActive]}
-                    onPress={() => setFiltroLocal(sel ? '' : code)}
+                    onPress={() =>
+                      setFiltroLocales((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]))
+                    }
                   >
                     <Text style={[styles.filterChipText, sel && styles.filterChipTextActive]} numberOfLines={1}>
                       {nombre}
@@ -1698,12 +1741,30 @@ export default function CierresTeoricosScreen() {
         </Pressable>
       </Modal>
 
+      {rangoError ? <Text style={styles.avisoRango}>{rangoError}</Text> : null}
+      {error ? (
+        <View style={styles.avisoError}>
+          <Text style={[styles.errorText, styles.avisoErrorTexto]}>{error}</Text>
+          <TouchableOpacity style={styles.retryBtn} onPress={() => refetchCloseouts()}>
+            <MaterialIcons name="refresh" size={20} color={colors.accent} />
+            <Text style={styles.retryBtnText}>Reintentar</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <View style={styles.infoRow}>
-        <Text style={styles.infoLine}>
-          {totalCount === 0
-            ? 'No hay cierres. Se sincronizan automáticamente cada 2 min desde Ágora.'
-            : `${totalCount} cierre${totalCount !== 1 ? 's' : ''} (ordenado por Business Day, más reciente primero; luego por local). Casillas: selección múltiple.${puedeEditar ? ' Doble clic en una fila para editar.' : ''}`}
-        </Text>
+        {loading ? (
+          <View style={styles.cargandoRango}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={styles.infoLine}>Cargando cierres…</Text>
+          </View>
+        ) : (
+          <Text style={styles.infoLine}>
+            {totalCount === 0
+              ? 'No hay cierres en el rango elegido. Se sincronizan automáticamente cada 2 min desde Ágora.'
+              : `${totalCount} cierre${totalCount !== 1 ? 's' : ''} (ordenado por Business Day, más reciente primero; luego por local). Casillas: selección múltiple.${puedeEditar ? ' Doble clic en una fila para editar.' : ''}`}
+          </Text>
+        )}
         {totalCount > PAGE_SIZE && (
           <View style={styles.pagination}>
                 <TouchableOpacity
@@ -1770,7 +1831,7 @@ export default function CierresTeoricosScreen() {
               {paginatedList.length === 0 ? (
                 <View style={styles.emptyRow}>
                   <Text style={styles.emptyText}>
-                    {closeoutsPermitidos.length === 0 ? 'No hay cierres. Sincronizando…' : 'Ningún resultado con el filtro'}
+                    {closeoutsPermitidos.length === 0 ? 'No hay cierres en el rango elegido' : 'Ningún resultado con el filtro'}
                   </Text>
                 </View>
               ) : (
@@ -1947,6 +2008,10 @@ const styles = StyleSheet.create({
   modalBtnPrimaryText: { fontSize: fontSizes[13], color: colors.surface, fontFamily: fontFamily.semibold, fontWeight: typography.boton.fontWeight, marginLeft: 6 },
   infoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACING.sm, flexWrap: 'wrap', gap: SPACING.sm },
   infoLine: { fontFamily: fontFamily.regular, fontSize: typography.etiqueta.fontSize, color: colors.textMuted, flex: 1 },
+  cargandoRango: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flex: 1 },
+  avisoRango: { fontFamily: fontFamily.regular, fontSize: fontSizes[13], color: colors.danger, marginBottom: SPACING.sm },
+  avisoError: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: SPACING.sm, marginBottom: SPACING.sm },
+  avisoErrorTexto: { textAlign: 'left' },
   pagination: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
   pageBtn: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 10, backgroundColor: colors.bg, borderRadius: RADIO_MEDIO },
   pageBtnDisabled: { opacity: 0.5 },
