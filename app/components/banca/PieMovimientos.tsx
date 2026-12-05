@@ -1,13 +1,14 @@
 /**
  * Pie de la vista «Movimientos»: cuántos movimientos hay en pantalla, totales de
  * cargos, abonos y neto, y el botón «Cargar más movimientos» (paginación por cursor).
- * Mismo aspecto y comportamiento que tenía en la pantalla (checkpoint B: solo trocear).
+ * Va dentro de la misma tarjeta que la tabla, bajo una línea separadora.
  */
 
-import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { MIN_TOUCH } from '../../constants/layout';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { colors, fontFamily, fontSizes, statusColors, SPACING } from '../../constants/theme';
+import { Boton } from '../ui/Boton';
 import { formatMoneda } from '../../utils/facturacion';
 
 type Props = {
@@ -21,45 +22,38 @@ type Props = {
 };
 
 export function PieMovimientos({ cantidad, totales, cursor, masCargando, hayFiltro, onCargarMas }: Props) {
-  const { isCompact, shouldStackToolbar } = useBreakpoint();
+  const { shouldStackToolbar } = useBreakpoint();
   return (
     <View style={[styles.pie, shouldStackToolbar && styles.pieApilado]}>
       <View style={styles.pieTotales}>
         <Text style={styles.pieTexto}>{cantidad} movimiento(s) en pantalla</Text>
-        <Text style={styles.pieSeparador}>·</Text>
-        <Text style={styles.pieEtiqueta}>Cargos</Text>
-        <Text style={[styles.pieImporte, styles.importeCargo]}>{formatMoneda(-totales.cargos)}</Text>
-        <Text style={styles.pieSeparador}>·</Text>
-        <Text style={styles.pieEtiqueta}>Abonos</Text>
-        <Text style={[styles.pieImporte, styles.importeAbono]}>{formatMoneda(totales.abonos)}</Text>
-        <Text style={styles.pieSeparador}>·</Text>
-        <Text style={styles.pieEtiqueta}>Neto</Text>
-        <Text
-          style={[styles.pieImporte, totales.neto < 0 ? styles.importeCargo : styles.importeAbono]}
-        >
-          {formatMoneda(totales.neto)}
-        </Text>
+        <Dato etiqueta="Cargos" valor={formatMoneda(-totales.cargos)} cargo />
+        <Dato etiqueta="Abonos" valor={formatMoneda(totales.abonos)} cargo={false} />
+        <Dato etiqueta="Neto" valor={formatMoneda(totales.neto)} cargo={totales.neto < 0} />
       </View>
       {cursor ? (
-        <TouchableOpacity
-          style={[styles.btnMas, isCompact && styles.btnMasComodo]}
+        <Boton
+          titulo={masCargando ? 'Cargando…' : 'Cargar más movimientos'}
+          variante="secundario"
           onPress={onCargarMas}
+          cargando={masCargando}
           disabled={masCargando}
-        >
-          {masCargando ? (
-            <ActivityIndicator size="small" color="#0ea5e9" />
-          ) : (
-            <MaterialIcons name="expand-more" size={16} color="#0ea5e9" />
-          )}
-          <Text style={styles.btnMasTexto}>
-            {masCargando ? 'Cargando…' : 'Cargar más movimientos'}
-          </Text>
-        </TouchableOpacity>
-      ) : (
-        <Text style={styles.pieNota}>
-          {hayFiltro && cantidad > 0 ? 'No hay más movimientos con estos filtros.' : ''}
-        </Text>
-      )}
+          icono={<MaterialIcons name="expand-more" size={18} color={colors.textStrong} />}
+        />
+      ) : hayFiltro && cantidad > 0 ? (
+        <Text style={styles.pieNota}>No hay más movimientos con estos filtros.</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function Dato({ etiqueta, valor, cargo }: { etiqueta: string; valor: string; cargo: boolean }) {
+  return (
+    <View style={styles.dato}>
+      <Text style={styles.datoEtiqueta}>{etiqueta}</Text>
+      <Text style={[styles.datoValor, { color: cargo ? statusColors.danger.text : statusColors.success.text }]}>
+        {valor}
+      </Text>
     </View>
   );
 }
@@ -69,44 +63,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    marginHorizontal: 10,
-    marginBottom: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
+    gap: SPACING.md,
     flexWrap: 'wrap',
+    paddingTop: SPACING.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
   pieApilado: { flexDirection: 'column', alignItems: 'stretch' },
-  pieTotales: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  pieTexto: { fontSize: 11, color: '#64748b', fontWeight: '600' },
-  pieEtiqueta: {
-    fontSize: 10,
-    color: '#94a3b8',
+  pieTotales: { flexDirection: 'row', alignItems: 'center', gap: SPACING.lg, flexWrap: 'wrap' },
+  pieTexto: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: colors.textSecondary },
+  dato: { flexDirection: 'row', alignItems: 'baseline', gap: SPACING.sm },
+  datoEtiqueta: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[12],
+    color: colors.textSecondary,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
-    fontWeight: '600',
   },
-  pieImporte: { fontSize: 12, fontWeight: '700' },
-  importeCargo: { color: '#dc2626' },
-  importeAbono: { color: '#16a34a' },
-  pieSeparador: { fontSize: 11, color: '#cbd5e1' },
-  pieNota: { fontSize: 10, color: '#94a3b8' },
-  btnMas: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#f0f9ff',
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null),
+  datoValor: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[14],
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  btnMasComodo: { minHeight: MIN_TOUCH },
-  btnMasTexto: { fontSize: 11, fontWeight: '700', color: '#0369a1' },
+  pieNota: { fontSize: fontSizes[12], color: colors.textSecondary },
 });

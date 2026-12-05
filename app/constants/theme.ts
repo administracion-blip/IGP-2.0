@@ -13,6 +13,8 @@ export const colors = {
   textStrong: '#0f172a',
   textSecondary: '#64748b',
   textMuted: '#64748b',
+  /** Placeholders e iconos apagados. Contraste bajo: no usar para texto que haya que leer. */
+  textDisabled: '#94a3b8',
   accent: '#0ea5e9',
   accentMuted: '#e0f2fe',
   accentPressed: '#0284c7',
@@ -124,8 +126,25 @@ export const excepcionColors = {
   },
 } as const;
 
-export const radius = {
-  sm: 6,
+/**
+ * Colores del badge de banco de Banca. Mismos hex que ya usaba estiloBadgeBanco.
+ * Qué nombre de banco cae en cada clave lo decide lib/banca (claveBanco).
+ * cajas agrupa Unicaja, Abanca, Kutxabank, Ibercaja y Cajamar; sinBanco es «—»
+ * y otro cualquier entidad sin color propio.
+ */
+export const bancoColors = {
+  bbva: { bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' },
+  santander: { bg: '#fef2f2', text: '#b91c1c', border: '#fecaca' },
+  caixabank: { bg: '#fff7ed', text: '#c2410c', border: '#fed7aa' },
+  sabadell: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' },
+  bankinter: { bg: '#f5f3ff', text: '#6d28d9', border: '#ddd6fe' },
+  ing: { bg: '#fff7ed', text: '#ea580c', border: '#fdba74' },
+  cajas: { bg: '#f0fdf4', text: '#166534', border: '#bbf7d0' },
+  sinBanco: { bg: '#f1f5f9', text: '#64748b', border: '#e2e8f0' },
+  otro: { bg: '#f8fafc', text: '#334155', border: '#cbd5e1' },
+} as const;
+
+export const radius = {  sm: 6,
   md: 10,
   lg: 12,
   xl: 16,

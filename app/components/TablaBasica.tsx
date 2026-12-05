@@ -159,6 +159,11 @@ export type TablaBasicaProps<T = Record<string, unknown>> = {
    * `getRowStyle`, `getColumnCellStyle` y `getRowKey` deben ser referencias estables.
    */
   virtualizada?: boolean;
+  /**
+   * Dentro de una Tarjeta de la pantalla: sin el relleno ni el fondo propios de la tabla,
+   * para que el marco lo ponga la tarjeta. No cambia columnas, filas ni comportamiento.
+   */
+  embebida?: boolean;
 };
 
 type FilaTablaProps<T> = {
@@ -303,6 +308,7 @@ export function TablaBasica<T = Record<string, unknown>>(props: TablaBasicaProps
     rightPanel,
     variant = 'default',
     virtualizada = false,
+    embebida = false,
   } = props;
 
   // Modo "cómodo": en teléfono o tablet vertical ampliamos filas, tipografía y
@@ -462,7 +468,7 @@ export function TablaBasica<T = Record<string, unknown>>(props: TablaBasicaProps
 
   if (error != null && error !== '' && datos.length === 0 && !isTasksVariant) {
     return (
-      <View style={[styles.center, styles.centerDefault]}>
+      <View style={[styles.center, styles.centerDefault, embebida && styles.centerEmbebida]}>
         <MaterialIcons name="error-outline" size={48} color="#f87171" />
         <Text style={[styles.errorText, styles.errorTextDefault]}>{error}</Text>
         {onRetry && (
@@ -537,7 +543,7 @@ export function TablaBasica<T = Record<string, unknown>>(props: TablaBasicaProps
   );
 
   return (
-    <View style={[styles.container, !isTasksVariant && styles.containerDefault]}>
+    <View style={[styles.container, !isTasksVariant && styles.containerDefault, embebida && styles.containerEmbebida]}>
       {!hideHeader && (
         <View style={styles.headerRow}>
           <TouchableOpacity
@@ -976,6 +982,8 @@ const styles = StyleSheet.create({
   },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
   centerDefault: { backgroundColor: tasksColor.fondoApp, gap: SPACING.md },
+  centerEmbebida: { backgroundColor: 'transparent' },
+  containerEmbebida: { padding: 0, backgroundColor: 'transparent' },
   tasksSkeletonWrap: {
     paddingVertical: tasksSpace[2],
   },

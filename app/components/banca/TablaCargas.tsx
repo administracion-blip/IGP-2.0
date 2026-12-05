@@ -106,6 +106,7 @@ export function TablaCargas({
       onBack={onVolver}
       hideHeader
       hideToolbarActions
+      embebida
       columnas={COLUMNAS_CARGAS}
       datos={cargas}
       getValorCelda={valorCelda}

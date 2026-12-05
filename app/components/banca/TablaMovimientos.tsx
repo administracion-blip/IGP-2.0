@@ -1,13 +1,15 @@
 /**
- * Tabla de la vista «Movimientos»: `TablaBasica` con sus siete columnas, badge de
- * banco, chip «Sin asignar» e importe coloreado según cargo/abono.
- * Mismo aspecto y comportamiento que tenía en la pantalla (checkpoint B: solo trocear).
+ * Tabla de la vista «Movimientos»: `TablaBasica` embebida en su tarjeta, con siete
+ * columnas, etiqueta de banco, etiqueta «Sin asignar» e importe coloreado según
+ * cargo/abono.
  */
 
 import { useCallback } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { fontFamily, fontSizes, statusColors } from '../../constants/theme';
 import { TablaBasica } from '../TablaBasica';
+import { Etiqueta } from '../ui/Etiqueta';
 import { formatMoneda } from '../../utils/facturacion';
 import { formatFecha } from '../../utils/formatFecha';
 import {
@@ -85,7 +87,7 @@ export function TablaMovimientos({
       onBack={onVolver}
       hideHeader
       hideToolbarActions
-      dense
+      embebida
       columnas={COLUMNAS_MOVIMIENTOS}
       datos={movimientos}
       getValorCelda={valorCelda}
@@ -100,47 +102,32 @@ export function TablaMovimientos({
       onEditar={() => {}}
       onBorrar={() => {}}
       columnasMoneda={['Importe']}
-      defaultColWidth={88}
+      defaultColWidth={96}
       getRowKey={(m, idx) => `${m.movementHash || 'mov'}-${idx}`}
       getColumnCellStyle={(col) => {
-        if (col === 'Fecha') return { cell: { minWidth: 88 } };
-        if (col === 'Banco') return { cell: { minWidth: 96 } };
-        if (col === 'Concepto') return { cell: { minWidth: isCompact ? 160 : 220 } };
-        if (col === 'Beneficiario') return { cell: { minWidth: isCompact ? 160 : 220 } };
-        if (col === 'Importe') return { cell: { minWidth: 100 } };
-        if (col === 'Cuenta') return { cell: { minWidth: 180 } };
-        if (col === 'Empresa') return { cell: { minWidth: 140 } };
+        if (col === 'Fecha') return { cell: { minWidth: 96 } };
+        if (col === 'Banco') return { cell: { minWidth: 112 } };
+        if (col === 'Concepto') return { cell: { minWidth: isCompact ? 180 : 240 } };
+        if (col === 'Beneficiario') return { cell: { minWidth: isCompact ? 180 : 240 } };
+        if (col === 'Importe') return { cell: { minWidth: 120 } };
+        if (col === 'Cuenta') return { cell: { minWidth: 200 } };
+        if (col === 'Empresa') return { cell: { minWidth: 160 } };
         return undefined;
       }}
       renderCell={(m, col, defaultText) => {
         if (col === 'Banco') {
-          const colores = estiloBadgeBanco(defaultText);
-          return (
-            <View
-              style={[
-                styles.badgeBanco,
-                { backgroundColor: colores.fondo, borderColor: colores.borde },
-              ]}
-            >
-              <Text style={[styles.badgeBancoTexto, { color: colores.texto }]} numberOfLines={1}>
-                {defaultText}
-              </Text>
-            </View>
-          );
+          const c = estiloBadgeBanco(defaultText);
+          return <Etiqueta texto={defaultText} fondo={c.fondo} colorTexto={c.texto} borde={c.borde} legible />;
         }
         if (col === 'Importe') {
           return (
-            <Text style={[styles.importe, esCargo(m) ? styles.importeCargo : styles.importeAbono]}>
+            <Text style={[styles.importe, { color: esCargo(m) ? statusColors.danger.text : statusColors.success.text }]}>
               {defaultText}
             </Text>
           );
         }
         if (col === 'Empresa' && !String(m.empresaNombre || '').trim()) {
-          return (
-            <View style={styles.chipSinEmpresa}>
-              <Text style={styles.chipSinEmpresaTexto}>Sin asignar</Text>
-            </View>
-          );
+          return <Etiqueta texto="Sin asignar" tono="warning" legible />;
         }
         return null;
       }}
@@ -155,26 +142,12 @@ export function TablaMovimientos({
 }
 
 const styles = StyleSheet.create({
-  badgeBanco: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-    maxWidth: '100%',
+  importe: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[13],
+    fontWeight: '700',
+    textAlign: 'right',
+    width: '100%',
+    fontVariant: ['tabular-nums'],
   },
-  badgeBancoTexto: { fontSize: 10, fontWeight: '700' },
-  importe: { fontSize: 10, fontWeight: '700', textAlign: 'right', width: '100%' },
-  importeCargo: { color: '#dc2626' },
-  importeAbono: { color: '#16a34a' },
-  chipSinEmpresa: {
-    alignSelf: 'flex-start',
-    paddingVertical: 1,
-    paddingHorizontal: 6,
-    borderRadius: 6,
-    backgroundColor: '#fffbeb',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-  },
-  chipSinEmpresaTexto: { fontSize: 9, fontWeight: '700', color: '#b45309' },
 });

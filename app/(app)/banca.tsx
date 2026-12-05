@@ -16,10 +16,10 @@
  */
 
 import { useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalToast } from '../components/Toast';
+import { useAuth } from '../contexts/AuthContext';
 import { useConfirmar } from '../hooks/useConfirmar';
 import { useBanca } from '../hooks/useBanca';
 import { BarraFiltrosBanca } from '../components/banca/BarraFiltrosBanca';
@@ -31,11 +31,17 @@ import { ImportarExtractoModal } from '../components/banca/ImportarExtractoModal
 import { PieMovimientos } from '../components/banca/PieMovimientos';
 import { TablaCargas } from '../components/banca/TablaCargas';
 import { TablaMovimientos } from '../components/banca/TablaMovimientos';
+import { Boton } from '../components/ui/Boton';
+import { EstadoVacio } from '../components/ui/EstadoVacio';
+import { Skeleton } from '../components/ui/Skeleton';
+import { Tarjeta } from '../components/ui/Tarjeta';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+import { colors, MIN_TOUCH, SPACING } from '../constants/theme';
 
 export default function BancaScreen() {
   const router = useRouter();
   const { shouldStackPanels } = useBreakpoint();
+  const { user, permisosStatus } = useAuth();
   const { show: mostrarToast, ToastView } = useLocalToast();
   const { confirmar, ConfirmarView } = useConfirmar();
   const [modalVisible, setModalVisible] = useState(false);
@@ -46,23 +52,40 @@ export default function BancaScreen() {
 
   // --------------------------------------------------------------------- gates
 
+  // Mientras los permisos no han cargado (y no es administrador) no se decide nada:
+  // evita mostrar «sin permiso» un instante a quien sí lo tiene.
+  const permisoPendiente = !!user && user.Rol !== 'Administrador' && permisosStatus !== 'loaded';
+  if (permisoPendiente) {
+    return (
+      <View style={styles.pagina}>
+        <Skeleton ancho="40%" alto={28} />
+        <Skeleton alto={MIN_TOUCH} />
+        <Skeleton alto={MIN_TOUCH} />
+        <Skeleton alto={MIN_TOUCH * 4} />
+      </View>
+    );
+  }
+
   if (!b.puedeVer) {
     return (
-      <View style={styles.center}>
-        <MaterialIcons name="lock" size={48} color="#94a3b8" />
-        <Text style={styles.sinPermisoTexto}>No tienes permiso para acceder a Banca</Text>
-        <TouchableOpacity style={styles.volverLink} onPress={volver}>
-          <MaterialIcons name="arrow-back" size={18} color="#0ea5e9" />
-          <Text style={styles.volverLinkTexto}>Volver al inicio</Text>
-        </TouchableOpacity>
+      <View style={styles.pagina}>
+        <Tarjeta>
+          <EstadoVacio
+            icon="lock-outline"
+            mensaje="No tienes permiso para acceder a Banca."
+            accion={<Boton titulo="Volver al inicio" variante="texto" onPress={volver} />}
+          />
+        </Tarjeta>
       </View>
     );
   }
 
   const enMovimientos = b.vista === 'movimientos';
+  // Sin filtro no hay petición: en lugar de una tabla vacía se invita a elegir uno.
+  const invitarAFiltrar = enMovimientos && !b.hayFiltro && !b.movimientosCargando && !b.movimientosError;
 
   return (
-    <View style={styles.container}>
+    <View style={styles.pagina}>
       <CabeceraBanca
         vista={b.vista}
         onCambiarVista={b.setVista}
@@ -106,65 +129,76 @@ export default function BancaScreen() {
         )}
       </BarraFiltrosBanca>
 
-      {enMovimientos ? (
-        <>
-          <TablaMovimientos
-            movimientos={b.movimientosFiltrados}
-            loading={b.movimientosCargando}
-            error={b.movimientosError}
-            onRetry={() => void b.cargarMovimientos()}
-            busqueda={b.busquedaMovimientos}
-            onBusquedaChange={b.setBusquedaMovimientos}
-            filaSeleccionada={b.filaMovimiento}
-            onSeleccionarFila={b.setFilaMovimiento}
-            hayFiltro={b.hayFiltro}
-            onVolver={volver}
-          />
-          <PieMovimientos
-            cantidad={b.movimientosFiltrados.length}
-            totales={b.totales}
-            cursor={b.cursor}
-            masCargando={b.masCargando}
-            hayFiltro={b.hayFiltro}
-            onCargarMas={() => void b.cargarMovimientos(b.cursor)}
-          />
-        </>
-      ) : (
-        <TablaCargas
-          cargas={b.cargasFiltradas}
-          formatos={b.formatos}
-          loading={b.cargasCargando}
-          error={b.cargasError}
-          onRetry={() => void b.cargarCargas()}
-          busqueda={b.busquedaCargas}
-          onBusquedaChange={b.setBusquedaCargas}
-          filaSeleccionada={b.filaCarga}
-          onSeleccionarFila={b.setFilaCarga}
-          puedeImportar={b.puedeImportar}
-          hayCargaSeleccionada={Boolean(b.cargaSeleccionada)}
-          borrandoCarga={b.borrandoCarga}
-          onBorrarCarga={() => void b.borrarCargaSeleccionada()}
-          onVolver={volver}
-          panelDetalle={
-            // Apilado (móvil/tablet vertical) el detalle empuja la tabla hacia
-            // arriba: ahí solo se muestra cuando hay una carga elegida.
-            !shouldStackPanels || b.filaCarga != null ? (
-              <CargaExtractoDetalle
-                carga={b.detalle}
-                formatos={b.formatos}
-                urlOriginal={b.detalleUrl}
-                cargando={b.detalleCargando}
-                error={b.detalleError}
-                onReintentar={
-                  b.hashSeleccionado ? () => void b.cargarDetalle(b.hashSeleccionado) : undefined
-                }
-                onCargaActualizada={b.trasAsignarCuenta}
-                vacioTexto="Selecciona una carga para ver sus cuentas, descuadres e incidencias."
+      <Tarjeta style={styles.tarjetaTabla}>
+        {enMovimientos ? (
+          <>
+            {invitarAFiltrar ? (
+              <EstadoVacio
+                icon="account-balance"
+                mensaje="Elige una empresa, una cuenta o marca «Sin conciliar» para consultar movimientos."
               />
-            ) : undefined
-          }
-        />
-      )}
+            ) : null}
+            {/* La tabla sigue montada aunque no se vea, para conservar sus anchos y su búsqueda. */}
+            <View style={invitarAFiltrar ? styles.oculto : styles.tablaYPie}>
+              <TablaMovimientos
+                movimientos={b.movimientosFiltrados}
+                loading={b.movimientosCargando}
+                error={b.movimientosError}
+                onRetry={() => void b.cargarMovimientos()}
+                busqueda={b.busquedaMovimientos}
+                onBusquedaChange={b.setBusquedaMovimientos}
+                filaSeleccionada={b.filaMovimiento}
+                onSeleccionarFila={b.setFilaMovimiento}
+                hayFiltro={b.hayFiltro}
+                onVolver={volver}
+              />
+              <PieMovimientos
+                cantidad={b.movimientosFiltrados.length}
+                totales={b.totales}
+                cursor={b.cursor}
+                masCargando={b.masCargando}
+                hayFiltro={b.hayFiltro}
+                onCargarMas={() => void b.cargarMovimientos(b.cursor)}
+              />
+            </View>
+          </>
+        ) : (
+          <TablaCargas
+            cargas={b.cargasFiltradas}
+            formatos={b.formatos}
+            loading={b.cargasCargando}
+            error={b.cargasError}
+            onRetry={() => void b.cargarCargas()}
+            busqueda={b.busquedaCargas}
+            onBusquedaChange={b.setBusquedaCargas}
+            filaSeleccionada={b.filaCarga}
+            onSeleccionarFila={b.setFilaCarga}
+            puedeImportar={b.puedeImportar}
+            hayCargaSeleccionada={Boolean(b.cargaSeleccionada)}
+            borrandoCarga={b.borrandoCarga}
+            onBorrarCarga={() => void b.borrarCargaSeleccionada()}
+            onVolver={volver}
+            panelDetalle={
+              // Apilado (móvil/tablet vertical) el detalle empuja la tabla hacia
+              // arriba: ahí solo se muestra cuando hay una carga elegida.
+              !shouldStackPanels || b.filaCarga != null ? (
+                <CargaExtractoDetalle
+                  carga={b.detalle}
+                  formatos={b.formatos}
+                  urlOriginal={b.detalleUrl}
+                  cargando={b.detalleCargando}
+                  error={b.detalleError}
+                  onReintentar={
+                    b.hashSeleccionado ? () => void b.cargarDetalle(b.hashSeleccionado) : undefined
+                  }
+                  onCargaActualizada={b.trasAsignarCuenta}
+                  vacioTexto="Selecciona una carga para ver sus cuentas, descuadres e incidencias."
+                />
+              ) : undefined
+            }
+          />
+        )}
+      </Tarjeta>
 
       {b.puedeImportar ? (
         <ImportarExtractoModal
@@ -183,16 +217,8 @@ export default function BancaScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#e2e8f0' },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    padding: 24,
-    backgroundColor: '#e2e8f0',
-  },
-  sinPermisoTexto: { fontSize: 13, color: '#64748b', textAlign: 'center' },
-  volverLink: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8 },
-  volverLinkTexto: { fontSize: 12, color: '#0ea5e9', fontWeight: '600' },
+  pagina: { flex: 1, backgroundColor: colors.bg, padding: SPACING.lg, gap: SPACING.lg },
+  tarjetaTabla: { flex: 1, minHeight: 320, zIndex: 1 },
+  tablaYPie: { flex: 1, minHeight: 0, gap: SPACING.md },
+  oculto: { display: 'none' },
 });

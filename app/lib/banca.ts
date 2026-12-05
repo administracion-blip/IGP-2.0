@@ -8,6 +8,7 @@
 
 import { limpiarIban } from './iban';
 import { formatMoneda } from '../utils/facturacion';
+import { bancoColors } from '../constants/theme';
 import type {
   DescuadreCuenta,
   FiltrosCargas,
@@ -68,20 +69,26 @@ export function etiquetaBancoMovimiento(movimiento: MovimientoBanca): string {
   return '—';
 }
 
+/** Clave de `bancoColors` que corresponde al nombre del banco (mismo orden de reglas de siempre). */
+export function claveBanco(nombreBanco: string): keyof typeof bancoColors {
+  const n = String(nombreBanco || '').toUpperCase();
+  if (n.includes('BBVA')) return 'bbva';
+  if (n.includes('SANTANDER')) return 'santander';
+  if (n.includes('CAIXA') || n.includes('CAIXABANK')) return 'caixabank';
+  if (n.includes('SABADELL')) return 'sabadell';
+  if (n.includes('BANKINTER')) return 'bankinter';
+  if (n.includes('ING')) return 'ing';
+  if (n.includes('UNICAJA') || n.includes('ABANCA') || n.includes('KUTXA') || n.includes('IBERCAJA') || n.includes('CAJAMAR')) {
+    return 'cajas';
+  }
+  if (nombreBanco === '—' || !nombreBanco) return 'sinBanco';
+  return 'otro';
+}
+
 /** Colores del badge de banco en la tabla de movimientos. */
 export function estiloBadgeBanco(nombreBanco: string): { fondo: string; texto: string; borde: string } {
-  const n = String(nombreBanco || '').toUpperCase();
-  if (n.includes('BBVA')) return { fondo: '#eff6ff', texto: '#1d4ed8', borde: '#bfdbfe' };
-  if (n.includes('SANTANDER')) return { fondo: '#fef2f2', texto: '#b91c1c', borde: '#fecaca' };
-  if (n.includes('CAIXA') || n.includes('CAIXABANK')) return { fondo: '#fff7ed', texto: '#c2410c', borde: '#fed7aa' };
-  if (n.includes('SABADELL')) return { fondo: '#ecfdf5', texto: '#047857', borde: '#a7f3d0' };
-  if (n.includes('BANKINTER')) return { fondo: '#f5f3ff', texto: '#6d28d9', borde: '#ddd6fe' };
-  if (n.includes('ING')) return { fondo: '#fff7ed', texto: '#ea580c', borde: '#fdba74' };
-  if (n.includes('UNICAJA') || n.includes('ABANCA') || n.includes('KUTXA') || n.includes('IBERCAJA') || n.includes('CAJAMAR')) {
-    return { fondo: '#f0fdf4', texto: '#166534', borde: '#bbf7d0' };
-  }
-  if (nombreBanco === '—' || !nombreBanco) return { fondo: '#f1f5f9', texto: '#64748b', borde: '#e2e8f0' };
-  return { fondo: '#f8fafc', texto: '#334155', borde: '#cbd5e1' };
+  const c = bancoColors[claveBanco(nombreBanco)];
+  return { fondo: c.bg, texto: c.text, borde: c.border };
 }
 
 /**
