@@ -131,6 +131,7 @@ export default function CierresTeoricosScreen() {
         registros={c.totalCount}
         ultimaActualizacionIso={c.ultimaActualizacionIso}
         rangoTexto={rangoTexto}
+        porDiaSemana={c.resumenDiaSemana}
       />
 
       <TablaCierres

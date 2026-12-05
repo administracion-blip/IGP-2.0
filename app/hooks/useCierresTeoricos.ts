@@ -25,11 +25,13 @@ import {
   getDiaSemanaId,
   getInvoicePaymentsTotal,
   getUniquePaymentMethods,
+  mediaPorDiaSemana,
   normalizePaymentName,
   ordenarParaRetroceder,
   rangoDosMesesEnCurso,
   stableRowId,
   subtractOneDayISO,
+  totalFacturadoItem,
   ultimaActualizacion,
   urlCierres,
   urlCierresDelDia,
@@ -796,14 +798,13 @@ export function useCierresTeoricos() {
     }
   }, [deletingItems, refetchCloseouts]);
 
-  const totalFacturado = useMemo(() => {
-    return closeoutsFiltrados.reduce((sum, item) => {
-      const arr = item.InvoicePayments ?? item.invoicePayments;
-      if (!Array.isArray(arr)) return sum;
-      const rowTotal = arr.reduce((s, p) => s + (Number(p?.Amount ?? (p as { amount?: number }).amount ?? 0) || 0), 0);
-      return sum + rowTotal;
-    }, 0);
-  }, [closeoutsFiltrados]);
+  const totalFacturado = useMemo(
+    () => closeoutsFiltrados.reduce((sum, item) => sum + totalFacturadoItem(item), 0),
+    [closeoutsFiltrados],
+  );
+
+  /** Media facturada por día de la semana (lunes a domingo) de lo que se ve con los filtros. */
+  const resumenDiaSemana = useMemo(() => mediaPorDiaSemana(closeoutsFiltrados), [closeoutsFiltrados]);
 
   useEffect(() => {
     if (currentPage > totalPages && totalPages > 0) setCurrentPage(1);
@@ -827,7 +828,7 @@ export function useCierresTeoricos() {
     loading, error, primeraCargaHecha, rangoError, reintentar: () => refetchCloseouts(),
     // datos
     closeoutsPermitidos, closeoutsFiltrados, paginatedList, totalPages, totalCount, effectivePage, setCurrentPage,
-    totalFacturado, ultimaActualizacionIso,
+    totalFacturado, ultimaActualizacionIso, resumenDiaSemana,
     columnas, paymentCols, getValorCelda,
     agoraCodeToNombre, posIdToNombre, localesPermitidos,
     // filtros

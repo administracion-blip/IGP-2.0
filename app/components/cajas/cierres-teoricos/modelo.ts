@@ -509,3 +509,78 @@ export function resumenLocalesCierres(
   if (seleccionados.length === 1) return nombrePorCodigo[seleccionados[0]] || seleccionados[0];
   return `${seleccionados.length} locales`;
 }
+
+/** Total facturado de un cierre: suma de `InvoicePayments` (es lo que suma la tarjeta «Total facturado»). */
+export function totalFacturadoItem(item: CloseOut): number {
+  const arr = item.InvoicePayments ?? item.invoicePayments;
+  if (!Array.isArray(arr)) return 0;
+  return arr.reduce((s, p) => s + (Number(p?.Amount ?? (p as { amount?: number }).amount ?? 0) || 0), 0);
+}
+
+/** 1.234 € (sin decimales; para cifras de resumen). */
+export function importeEnteroEs(n: number): string {
+  return `${enteroEs(n)} €`;
+}
+
+export type MediaDiaSemana = {
+  /** Como `Date.getDay()`: 0 = domingo … 6 = sábado. */
+  id: number;
+  /** «Lun», «Mar»… */
+  label: string;
+  /** Media de lo facturado por día de negocio con cierres; null si no hay ninguno en el rango. */
+  media: number | null;
+  /** Cuántos días con cierres entran en la media. */
+  dias: number;
+};
+
+export type ResumenDiaSemana = {
+  /** Siete entradas, de lunes a domingo. */
+  dias: MediaDiaSemana[];
+  /** Mayor media. Con empate, el primero de lunes a domingo. */
+  mejor: MediaDiaSemana;
+  /** Menor media. Con empate, el primero de lunes a domingo. */
+  peor: MediaDiaSemana;
+  /** Media de las medias de los días de la semana que tienen datos. */
+  mediaSemanal: number;
+};
+
+/**
+ * Facturación media por día de la semana. Para cada día de negocio con al menos un cierre se
+ * suma lo facturado de todos sus cierres (locales y TPV); después se promedia por día de la
+ * semana. Los días sin cierres no cuentan. Devuelve null si no hay ningún cierre válido.
+ */
+export function mediaPorDiaSemana(items: CloseOut[]): ResumenDiaSemana | null {
+  const totalPorDia = new Map<string, number>();
+  for (const item of items) {
+    const dia = getBusinessDay(item);
+    if (getDiaSemanaId(dia) === null) continue;
+    totalPorDia.set(dia, (totalPorDia.get(dia) ?? 0) + totalFacturadoItem(item));
+  }
+  if (totalPorDia.size === 0) return null;
+
+  const suma = new Map<number, number>();
+  const cuenta = new Map<number, number>();
+  for (const [dia, total] of totalPorDia) {
+    const id = getDiaSemanaId(dia) as number;
+    suma.set(id, (suma.get(id) ?? 0) + total);
+    cuenta.set(id, (cuenta.get(id) ?? 0) + 1);
+  }
+
+  // `DIAS_FILTRO` ya va de lunes a domingo.
+  const dias: MediaDiaSemana[] = DIAS_FILTRO.map(({ id, label }) => {
+    const n = cuenta.get(id) ?? 0;
+    // A céntimos: evita que un empate real se rompa por decimales de coma flotante.
+    const media = n > 0 ? Math.round(((suma.get(id) as number) / n) * 100) / 100 : null;
+    return { id, label, media, dias: n };
+  });
+
+  const conDatos = dias.filter((d) => d.media !== null);
+  let mejor = conDatos[0];
+  let peor = conDatos[0];
+  for (const d of conDatos) {
+    if ((d.media as number) > (mejor.media as number)) mejor = d;
+    if ((d.media as number) < (peor.media as number)) peor = d;
+  }
+  const mediaSemanal = conDatos.reduce((s, d) => s + (d.media as number), 0) / conDatos.length;
+  return { dias, mejor, peor, mediaSemanal };
+}

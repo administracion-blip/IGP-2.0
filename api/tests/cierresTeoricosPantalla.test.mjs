@@ -15,7 +15,10 @@ import {
   esColumnaMoneda,
   etiquetaColumna,
   fechaHoraEs,
+  importeEnteroEs,
   importeEs,
+  mediaPorDiaSemana,
+  totalFacturadoItem,
   resumenLocalesCierres,
   ultimaActualizacion,
   valorCelda,
@@ -138,4 +141,102 @@ test('locales: el texto del desplegable', () => {
   assert.equal(resumenLocalesCierres(['A1'], 5, nombres), 'Bar Sol');
   assert.equal(resumenLocalesCierres(['ZZ'], 5, nombres), 'ZZ');
   assert.equal(resumenLocalesCierres(['A1', 'B2'], 5, nombres), '2 locales');
+});
+
+// ─── Por día de la semana ───
+// 2026-12-05 es sábado: 07 lun, 08 mar, 09 mié, 10 jue, 11 vie, 12 sáb, 13 dom.
+
+const venta = (pk, dia, importe, pos = '1') => ({
+  PK: pk,
+  SK: `${dia}#${pos}#1`,
+  BusinessDay: dia,
+  InvoicePayments: [{ MethodName: 'Efectivo', Amount: importe }],
+});
+
+test('semana: sin cierres no hay resumen', () => {
+  assert.equal(mediaPorDiaSemana([]), null);
+  assert.equal(mediaPorDiaSemana([{ PK: 'A1', BusinessDay: 'no es fecha' }]), null);
+});
+
+test('semana: media por día de la semana, mejor y peor', () => {
+  const r = mediaPorDiaSemana([
+    venta('A1', '2026-12-05', 3000), // sáb
+    venta('A1', '2026-12-12', 3200), // sáb  -> media 3100
+    venta('A1', '2026-12-09', 1100), // mié  -> 1100
+    venta('A1', '2026-12-07', 2000), // lun  -> 2000
+  ]);
+  assert.ok(r);
+  assert.equal(r.mejor.label, 'Sáb');
+  assert.equal(r.mejor.media, 3100);
+  assert.equal(r.mejor.dias, 2);
+  assert.equal(r.peor.label, 'Mié');
+  assert.equal(r.peor.media, 1100);
+  assert.equal(importeEnteroEs(r.mejor.media), '3.100 €');
+});
+
+test('semana: siempre siete días, de lunes a domingo, y los vacíos quedan en null', () => {
+  const r = mediaPorDiaSemana([venta('A1', '2026-12-05', 500)]);
+  assert.deepEqual(r.dias.map((d) => d.label), ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']);
+  assert.deepEqual(r.dias.map((d) => d.media), [null, null, null, null, null, 500, null]);
+  assert.equal(r.mediaSemanal, 500);
+});
+
+test('semana: los días sin cierres no cuentan en la media', () => {
+  // Dos sábados en el rango, pero solo uno con cierres: la media es la de ese sábado.
+  const r = mediaPorDiaSemana([venta('A1', '2026-12-05', 1000)]);
+  assert.equal(r.dias[5].media, 1000);
+  assert.equal(r.dias[5].dias, 1);
+});
+
+test('semana: los cierres del mismo día (locales y TPV) se suman antes de promediar', () => {
+  const r = mediaPorDiaSemana([
+    venta('A1', '2026-12-05', 1000, '1'),
+    venta('A1', '2026-12-05', 500, '2'),
+    venta('B2', '2026-12-05', 250, '1'),
+    venta('A1', '2026-12-12', 1750),
+  ]);
+  // sáb 05 = 1750, sáb 12 = 1750
+  assert.equal(r.dias[5].media, 1750);
+  assert.equal(r.dias[5].dias, 2);
+});
+
+test('semana: con empate gana el primero de lunes a domingo', () => {
+  const r = mediaPorDiaSemana([
+    venta('A1', '2026-12-08', 900), // mar
+    venta('A1', '2026-12-10', 900), // jue
+    venta('A1', '2026-12-13', 900), // dom
+  ]);
+  assert.equal(r.mejor.label, 'Mar');
+  assert.equal(r.peor.label, 'Mar');
+});
+
+test('semana: el empate no se rompe por decimales de coma flotante', () => {
+  const r = mediaPorDiaSemana([
+    venta('A1', '2026-12-07', 0.1 + 0.2), // lun
+    venta('A1', '2026-12-08', 0.3), // mar
+  ]);
+  assert.equal(r.mejor.label, 'Lun');
+  assert.equal(r.peor.label, 'Lun');
+});
+
+test('semana: con un solo día (filtro «Sáb») mejor y peor coinciden', () => {
+  const r = mediaPorDiaSemana([venta('A1', '2026-12-05', 1200), venta('A1', '2026-12-12', 1400)]);
+  assert.equal(r.mejor.label, 'Sáb');
+  assert.equal(r.peor.label, 'Sáb');
+  assert.equal(r.mejor.media, 1300);
+});
+
+test('semana: la media semanal es la de las medias de los días con datos', () => {
+  const r = mediaPorDiaSemana([
+    venta('A1', '2026-12-07', 1000), // lun
+    venta('A1', '2026-12-08', 2000), // mar
+    venta('A1', '2026-12-09', 3000), // mié
+  ]);
+  assert.equal(r.mediaSemanal, 2000);
+});
+
+test('semana: el total de un cierre es el de la tarjeta «Total facturado»', () => {
+  assert.equal(totalFacturadoItem(venta('A1', '2026-12-05', 12.5)), 12.5);
+  assert.equal(totalFacturadoItem({ PK: 'A1' }), 0);
+  assert.equal(totalFacturadoItem({ invoicePayments: [{ amount: 2 }, { Amount: 3 }] }), 5);
 });
