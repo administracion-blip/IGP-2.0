@@ -13,20 +13,9 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { MIN_TOUCH } from '../../constants/layout';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { colors, fontFamily, fontSizes, radius, statusColors, SPACING } from '../../constants/theme';
 import { apiFetch, errorMessage } from '../../utils/api';
 import { formatFecha } from '../../utils/formatFecha';
 import { limpiarIban, validarIban } from '../../lib/iban';
@@ -38,6 +27,10 @@ import {
   textoErrorImportacion,
 } from '../../lib/banca';
 import { SelectorDesplegable } from '../SelectorDesplegable';
+import { Boton } from '../ui/Boton';
+import { Campo } from '../ui/Campo';
+import { Ventana } from '../ui/Ventana';
+import { AvisoBanca } from './AvisoBanca';
 import { CargaExtractoDetalle } from './CargaExtractoDetalle';
 import type { CargaExtracto, FormatoExtracto, Solapamiento } from '../../types/banca';
 
@@ -61,11 +54,11 @@ function zonaDropWebStyle(activa: boolean, deshabilitada: boolean): React.CSSPro
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    padding: 22,
-    border: `2px dashed ${deshabilitada ? '#e2e8f0' : activa ? '#0ea5e9' : '#cbd5e1'}`,
-    borderRadius: 10,
-    backgroundColor: deshabilitada ? '#f8fafc' : activa ? '#f0f9ff' : '#ffffff',
+    gap: SPACING.sm,
+    padding: SPACING.xl,
+    border: `2px dashed ${deshabilitada ? colors.border : activa ? colors.accent : colors.borderStrong}`,
+    borderRadius: radius.md,
+    backgroundColor: deshabilitada ? colors.bg : activa ? colors.accentMuted : colors.surface,
     boxSizing: 'border-box',
     cursor: deshabilitada ? 'not-allowed' : 'pointer',
   };
@@ -78,7 +71,6 @@ export function ImportarExtractoModal({
   onClose,
   onImportado,
 }: Props) {
-  const { isCompact } = useBreakpoint();
   const esWeb = Platform.OS === 'web';
 
   const [fase, setFase] = useState<Fase>('seleccion');
@@ -285,428 +277,251 @@ export function ImportarExtractoModal({
     0,
   );
 
+  const resultado = fase === 'resultado';
+
+  const pie = resultado ? (
+    <>
+      <Boton
+        titulo="Nueva importación"
+        variante="secundario"
+        onPress={reiniciar}
+        icono={<MaterialIcons name="upload-file" size={18} color={colors.textStrong} />}
+      />
+      <Boton titulo="Cerrar" onPress={cerrar} />
+    </>
+  ) : (
+    <>
+      <Boton titulo="Cancelar" variante="secundario" onPress={cerrar} disabled={enviando} />
+      {fase === 'solapamiento' ? (
+        <Boton
+          titulo="Importar igualmente"
+          variante="peligro"
+          onPress={() => void enviar(true)}
+          disabled={enviando}
+          icono={<MaterialIcons name="playlist-add-check" size={18} color={colors.surface} />}
+        />
+      ) : (
+        <Boton
+          titulo={enviando ? 'Importando…' : 'Importar extracto'}
+          onPress={() => void enviar(false)}
+          disabled={!fichero || enviando || !esWeb}
+          cargando={enviando}
+          icono={<MaterialIcons name="cloud-upload" size={18} color={colors.surface} />}
+        />
+      )}
+    </>
+  );
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={cerrar}>
-      <View style={styles.overlay}>
-        <View style={styles.tarjeta}>
-          <View style={styles.cabecera}>
-            <MaterialIcons name="cloud-upload" size={18} color="#0ea5e9" />
-            <View style={styles.cabeceraTexto}>
-              <Text style={styles.titulo}>Importar extracto bancario</Text>
-              <Text style={styles.subtitulo}>
-                Sube el fichero tal como lo descargas de la banca electrónica. Subir dos veces el
-                mismo extracto no duplica movimientos.
+    <Ventana
+      visible={visible}
+      onCerrar={cerrar}
+      titulo="Importar extracto bancario"
+      subtitulo="Sube el fichero tal como lo descargas de la banca electrónica. Subir dos veces el mismo extracto no duplica movimientos."
+      ancho={640}
+      desplazable
+      // Un toque perdido fuera no debe tirar el fichero y el IBAN ya elegidos.
+      cierraAlTocarFuera={false}
+      pie={pie}
+    >
+      {resultado ? (
+        <>
+          <AvisoBanca
+            tono={yaCargado ? 'info' : 'success'}
+            icono={yaCargado ? 'info-outline' : 'check-circle'}
+            titulo={yaCargado ? 'Este extracto ya estaba cargado' : 'Extracto importado'}
+            texto={
+              yaCargado
+                ? mensajeResultado
+                  || 'El fichero ya se había subido antes, así que no se ha vuelto a procesar. Abajo tienes el resumen de aquella carga.'
+                : `Se han guardado ${Number(resumen?.movimientosNuevos) || 0} movimiento(s) nuevo(s) de ${Number(resumen?.movimientosLeidos) || 0} leído(s).`
+            }
+            accessibilityLiveRegion="polite"
+          />
+          <View style={styles.detalle}>
+            <CargaExtractoDetalle
+              carga={resumen}
+              formatos={formatos}
+              onCargaActualizada={(carga) => {
+                setResumen(carga);
+                // Refresca listados del padre sin toast de importación.
+                onImportado(carga, true);
+              }}
+            />
+          </View>
+        </>
+      ) : (
+        <>
+          {esWeb ? (
+            <div {...dropHandlers} style={zonaDropWebStyle(arrastrando, enviando)}>
+              <MaterialIcons
+                name={fichero ? 'insert-drive-file' : 'file-upload'}
+                size={32}
+                color={arrastrando ? colors.accent : colors.textSecondary}
+              />
+              <Text style={styles.zonaTitulo}>
+                {fichero
+                  ? fichero.name
+                  : arrastrando
+                    ? 'Suelta aquí el extracto'
+                    : 'Arrastra el extracto o pulsa para elegirlo'}
+              </Text>
+              <Text style={styles.zonaPista}>
+                {fichero
+                  ? `${tamanoLegible(fichero.size)} · pulsa para cambiarlo`
+                  : `${extensiones.join(', ')} · máximo 10 MB`}
+              </Text>
+            </div>
+          ) : (
+            <View style={styles.zonaNoWeb}>
+              <MaterialIcons name="desktop-windows" size={28} color={colors.textSecondary} />
+              <Text style={styles.zonaPista}>
+                La subida de extractos solo está disponible en la versión web. Los movimientos
+                ya importados sí se pueden consultar aquí.
               </Text>
             </View>
-            <TouchableOpacity
-              style={[styles.btnCerrar, isCompact && styles.pulsableComodo]}
-              onPress={cerrar}
-              disabled={enviando}
-              accessibilityLabel="Cerrar"
+          )}
+
+          <SelectorDesplegable
+            label="Formato del extracto"
+            icono="description"
+            tituloLista="Formato"
+            iconoLista="description"
+            placeholder="Detectar por la extensión"
+            opciones={opcionesFormato}
+            valorId={formatoClave}
+            onSeleccionar={setFormatoClave}
+            loading={formatosCargando}
+            disabled={enviando}
+            vacioTexto="El servidor no ha devuelto ningún formato de extracto."
+          />
+
+          <View style={styles.campo}>
+            <Campo
+              etiqueta={`IBAN de la cuenta ${ibanObligatorio ? '*' : '(opcional)'}`}
+              value={ibanTexto}
+              onChangeText={setIbanTexto}
+              placeholder="ES00 0000 0000 0000 0000 0000"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              editable={!enviando}
+            />
+            <Text style={styles.campoPista}>
+              {ibanObligatorio
+                ? 'Este formato no identifica la cuenta: indica a qué IBAN pertenecen los movimientos.'
+                : 'En los ficheros Norma 43 la cuenta viene dentro. Si lo rellenas se usa como comprobación: si no coincide, no se importa.'}
+            </Text>
+          </View>
+
+          {fase === 'solapamiento' ? (
+            <AvisoBanca
+              tono="warning"
+              icono="warning-amber"
+              titulo="Este extracto pisa un periodo ya cargado"
+              texto={`La cuenta ya tiene ${totalSolapado} movimiento(s) guardado(s) en las fechas que cubre el fichero. No se ha importado nada todavía.`}
+              accessibilityLiveRegion="polite"
             >
-              <MaterialIcons name="close" size={20} color={enviando ? '#cbd5e1' : '#64748b'} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView style={styles.cuerpo} contentContainerStyle={styles.cuerpoContenido}>
-            {fase === 'resultado' ? (
-              <>
-                <View style={yaCargado ? styles.avisoInfo : styles.avisoOk}>
-                  <MaterialIcons
-                    name={yaCargado ? 'info-outline' : 'check-circle'}
-                    size={18}
-                    color={yaCargado ? '#0369a1' : '#16a34a'}
-                  />
-                  <View style={styles.avisoTexto}>
-                    <Text style={[styles.avisoTitulo, yaCargado ? styles.avisoTituloInfo : styles.avisoTituloOk]}>
-                      {yaCargado ? 'Este extracto ya estaba cargado' : 'Extracto importado'}
-                    </Text>
-                    <Text style={styles.avisoCuerpo}>
-                      {yaCargado
-                        ? mensajeResultado
-                          || 'El fichero ya se había subido antes, así que no se ha vuelto a procesar. Abajo tienes el resumen de aquella carga.'
-                        : `Se han guardado ${Number(resumen?.movimientosNuevos) || 0} movimiento(s) nuevo(s) de ${Number(resumen?.movimientosLeidos) || 0} leído(s).`}
-                    </Text>
-                  </View>
-                </View>
-                <CargaExtractoDetalle
-                  carga={resumen}
-                  formatos={formatos}
-                  onCargaActualizada={(carga) => {
-                    setResumen(carga);
-                    // Refresca listados del padre sin toast de importación.
-                    onImportado(carga, true);
-                  }}
-                />
-              </>
-            ) : (
-              <>
-                {esWeb ? (
-                  <div {...dropHandlers} style={zonaDropWebStyle(arrastrando, enviando)}>
-                    <MaterialIcons
-                      name={fichero ? 'insert-drive-file' : 'file-upload'}
-                      size={30}
-                      color={arrastrando ? '#0ea5e9' : '#94a3b8'}
-                    />
-                    <Text style={styles.zonaTitulo}>
-                      {fichero
-                        ? fichero.name
-                        : arrastrando
-                          ? 'Suelta aquí el extracto'
-                          : 'Arrastra el extracto o pulsa para elegirlo'}
-                    </Text>
-                    <Text style={styles.zonaPista}>
-                      {fichero
-                        ? `${tamanoLegible(fichero.size)} · pulsa para cambiarlo`
-                        : `${extensiones.join(', ')} · máximo 10 MB`}
-                    </Text>
-                  </div>
-                ) : (
-                  <View style={styles.zonaNoWeb}>
-                    <MaterialIcons name="desktop-windows" size={26} color="#94a3b8" />
-                    <Text style={styles.zonaPista}>
-                      La subida de extractos solo está disponible en la versión web. Los movimientos
-                      ya importados sí se pueden consultar aquí.
-                    </Text>
-                  </View>
-                )}
-
-                <SelectorDesplegable
-                  label="Formato del extracto"
-                  icono="description"
-                  tituloLista="Formato"
-                  iconoLista="description"
-                  placeholder="Detectar por la extensión"
-                  opciones={opcionesFormato}
-                  valorId={formatoClave}
-                  onSeleccionar={setFormatoClave}
-                  loading={formatosCargando}
-                  disabled={enviando}
-                  vacioTexto="El servidor no ha devuelto ningún formato de extracto."
-                />
-
-                <View style={styles.campo}>
-                  <Text style={styles.campoEtiqueta}>
-                    IBAN de la cuenta {ibanObligatorio ? '*' : '(opcional)'}
+              {solapamientos.map((s, idx) => (
+                <View key={`${s.cuentaRef || s.iban || 'cuenta'}-${idx}`} style={styles.solapamientoBloque}>
+                  <Text style={styles.solapamientoCuenta}>{ibanLegible(s.iban || s.cuentaRef)}</Text>
+                  <Text style={styles.solapamientoDetalle}>
+                    Periodo del extracto: {formatFecha(s.desde)} – {formatFecha(s.hasta)} ·{' '}
+                    {Number(s.movimientosExistentes) || 0} movimiento(s) ya guardado(s)
                   </Text>
-                  <TextInput
-                    style={[styles.input, isCompact && styles.inputComodo]}
-                    value={ibanTexto}
-                    onChangeText={setIbanTexto}
-                    placeholder="ES00 0000 0000 0000 0000 0000"
-                    placeholderTextColor="#94a3b8"
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                    editable={!enviando}
-                  />
-                  <Text style={styles.campoPista}>
-                    {ibanObligatorio
-                      ? 'Este formato no identifica la cuenta: indica a qué IBAN pertenecen los movimientos.'
-                      : 'En los ficheros Norma 43 la cuenta viene dentro. Si lo rellenas se usa como comprobación: si no coincide, no se importa.'}
-                  </Text>
+                  {(s.cargas || []).map((carga, i) => (
+                    <Text key={`${carga.hashFichero || 'carga'}-${i}`} style={styles.solapamientoCarga}>
+                      · {String(carga.nombreFichero || '').trim() || 'Carga anterior sin nombre'} —{' '}
+                      {Number(carga.movimientos) || 0} movimiento(s)
+                    </Text>
+                  ))}
                 </View>
+              ))}
+              <Text style={styles.solapamientoAdvertencia}>
+                Si confirmas, el extracto se importará igualmente. Los apuntes idénticos ya
+                guardados no se repiten, pero los apuntes repetidos del mismo día (mismo importe
+                y misma fecha) pueden quedar duplicados, porque cada fichero los numera a su
+                manera. Confirma solo si sabes que el periodo anterior estaba incompleto.
+              </Text>
+            </AvisoBanca>
+          ) : null}
 
-                {fase === 'solapamiento' ? (
-                  <View style={styles.solapamiento}>
-                    <View style={styles.solapamientoCabecera}>
-                      <MaterialIcons name="warning-amber" size={18} color="#b45309" />
-                      <Text style={styles.solapamientoTitulo}>
-                        Este extracto pisa un periodo ya cargado
-                      </Text>
-                    </View>
-                    <Text style={styles.solapamientoTexto}>
-                      La cuenta ya tiene {totalSolapado} movimiento(s) guardado(s) en las fechas que
-                      cubre el fichero. No se ha importado nada todavía.
-                    </Text>
-                    {solapamientos.map((s, idx) => (
-                      <View key={`${s.cuentaRef || s.iban || 'cuenta'}-${idx}`} style={styles.solapamientoBloque}>
-                        <Text style={styles.solapamientoCuenta}>{ibanLegible(s.iban || s.cuentaRef)}</Text>
-                        <Text style={styles.solapamientoDetalle}>
-                          Periodo del extracto: {formatFecha(s.desde)} – {formatFecha(s.hasta)} ·{' '}
-                          {Number(s.movimientosExistentes) || 0} movimiento(s) ya guardado(s)
-                        </Text>
-                        {(s.cargas || []).map((carga, i) => (
-                          <Text key={`${carga.hashFichero || 'carga'}-${i}`} style={styles.solapamientoCarga}>
-                            · {String(carga.nombreFichero || '').trim() || 'Carga anterior sin nombre'} —{' '}
-                            {Number(carga.movimientos) || 0} movimiento(s)
-                          </Text>
-                        ))}
-                      </View>
-                    ))}
-                    <Text style={styles.solapamientoAdvertencia}>
-                      Si confirmas, el extracto se importará igualmente. Los apuntes idénticos ya
-                      guardados no se repiten, pero los apuntes repetidos del mismo día (mismo importe
-                      y misma fecha) pueden quedar duplicados, porque cada fichero los numera a su
-                      manera. Confirma solo si sabes que el periodo anterior estaba incompleto.
-                    </Text>
-                  </View>
-                ) : null}
+          {errorImport ? (
+            <AvisoBanca
+              tono="danger"
+              icono="error-outline"
+              titulo={errorImport.titulo}
+              texto={errorImport.mensaje}
+              accessibilityLiveRegion="assertive"
+            />
+          ) : null}
 
-                {errorImport ? (
-                  <View style={styles.avisoError}>
-                    <MaterialIcons name="error-outline" size={18} color="#dc2626" />
-                    <View style={styles.avisoTexto}>
-                      <Text style={[styles.avisoTitulo, styles.avisoTituloError]}>{errorImport.titulo}</Text>
-                      <Text style={styles.avisoCuerpo}>{errorImport.mensaje}</Text>
-                    </View>
-                  </View>
-                ) : null}
-
-                {enviando ? (
-                  <View style={styles.progreso}>
-                    <ActivityIndicator size="small" color="#0ea5e9" />
-                    <Text style={styles.progresoTexto}>
-                      Procesando el extracto… con varios miles de movimientos puede tardar un par de
-                      minutos. No cierres la ventana ni vuelvas a enviarlo.
-                    </Text>
-                  </View>
-                ) : null}
-              </>
-            )}
-          </ScrollView>
-
-          <View style={styles.acciones}>
-            {fase === 'resultado' ? (
-              <>
-                <TouchableOpacity
-                  style={[styles.btnSecundario, isCompact && styles.pulsableComodo]}
-                  onPress={reiniciar}
-                  accessibilityLabel="Nueva importación"
-                >
-                  <MaterialIcons name="upload-file" size={16} color="#475569" />
-                  <Text style={styles.btnSecundarioTexto}>Nueva importación</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.btnPrimario, isCompact && styles.pulsableComodo]}
-                  onPress={cerrar}
-                >
-                  <Text style={styles.btnPrimarioTexto}>Cerrar</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <>
-                <TouchableOpacity
-                  style={[styles.btnSecundario, isCompact && styles.pulsableComodo]}
-                  onPress={cerrar}
-                  disabled={enviando}
-                >
-                  <Text style={styles.btnSecundarioTexto}>Cancelar</Text>
-                </TouchableOpacity>
-                {fase === 'solapamiento' ? (
-                  <TouchableOpacity
-                    style={[styles.btnPeligro, isCompact && styles.pulsableComodo]}
-                    onPress={() => void enviar(true)}
-                    disabled={enviando}
-                  >
-                    <MaterialIcons name="playlist-add-check" size={16} color="#ffffff" />
-                    <Text style={styles.btnPeligroTexto}>Importar igualmente</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity
-                    style={[
-                      styles.btnPrimario,
-                      (!fichero || enviando || !esWeb) && styles.btnDeshabilitado,
-                      isCompact && styles.pulsableComodo,
-                    ]}
-                    onPress={() => void enviar(false)}
-                    disabled={!fichero || enviando || !esWeb}
-                  >
-                    {enviando ? (
-                      <ActivityIndicator size="small" color="#ffffff" />
-                    ) : (
-                      <MaterialIcons name="cloud-upload" size={16} color="#ffffff" />
-                    )}
-                    <Text style={styles.btnPrimarioTexto}>
-                      {enviando ? 'Importando…' : 'Importar extracto'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </>
-            )}
-          </View>
-        </View>
-      </View>
-    </Modal>
+          {enviando ? (
+            <View style={styles.progreso} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color={statusColors.info.text} />
+              <Text style={styles.progresoTexto}>
+                Procesando el extracto… con varios miles de movimientos puede tardar un par de
+                minutos. No cierres la ventana ni vuelvas a enviarlo.
+              </Text>
+            </View>
+          ) : null}
+        </>
+      )}
+    </Ventana>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
+  /** El detalle trae su propio marco; aquí solo le damos altura para que no se quede en 0. */
+  detalle: { height: 420 },
+  zonaTitulo: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[14],
+    fontWeight: '600',
+    color: colors.textPrimary,
+    textAlign: 'center',
   },
-  tarjeta: {
-    width: '100%',
-    maxWidth: 640,
-    maxHeight: '92%',
-    backgroundColor: '#ffffff',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    overflow: 'hidden',
-    ...(Platform.OS === 'web' ? ({ boxShadow: '0 16px 40px rgba(0,0,0,0.18)' } as object) : { elevation: 12 }),
-  },
-  cabecera: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
-  },
-  cabeceraTexto: { flex: 1, gap: 2 },
-  titulo: { fontSize: 15, fontWeight: '700', color: '#334155' },
-  subtitulo: { fontSize: 11, color: '#64748b', lineHeight: 16 },
-  btnCerrar: { padding: 4, borderRadius: 8 },
-  pulsableComodo: { minHeight: MIN_TOUCH, justifyContent: 'center' },
-  cuerpo: { maxHeight: 520 },
-  cuerpoContenido: { padding: 14, gap: 12 },
-  zonaTitulo: { fontSize: 13, fontWeight: '600', color: '#334155', textAlign: 'center' },
-  zonaPista: { fontSize: 11, color: '#94a3b8', textAlign: 'center', lineHeight: 16 },
+  zonaPista: { fontSize: fontSizes[13], color: colors.textSecondary, textAlign: 'center', lineHeight: 19 },
   zonaNoWeb: {
     alignItems: 'center',
-    gap: 6,
-    padding: 20,
-    borderRadius: 10,
-    borderWidth: 1,
+    gap: SPACING.sm,
+    padding: SPACING.xl,
+    borderRadius: radius.md,
+    borderWidth: 2,
     borderStyle: 'dashed',
-    borderColor: '#cbd5e1',
-    backgroundColor: '#f8fafc',
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bg,
   },
-  campo: { gap: 3 },
-  campoEtiqueta: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#94a3b8',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  campoPista: { fontSize: 11, color: '#94a3b8', lineHeight: 16 },
-  input: {
-    backgroundColor: '#f8fafc',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: '#334155',
-  },
-  inputComodo: { minHeight: MIN_TOUCH, fontSize: 14 },
-  avisoOk: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-  },
-  avisoInfo: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#f0f9ff',
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-  },
-  avisoError: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fecaca',
-  },
-  avisoTexto: { flex: 1, gap: 2 },
-  avisoTitulo: { fontSize: 12, fontWeight: '700' },
-  avisoTituloOk: { color: '#15803d' },
-  avisoTituloInfo: { color: '#0369a1' },
-  avisoTituloError: { color: '#b91c1c' },
-  avisoCuerpo: { fontSize: 11, color: '#475569', lineHeight: 16 },
-  solapamiento: {
-    gap: 6,
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#fffbeb',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-  },
-  solapamientoCabecera: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  solapamientoTitulo: { flex: 1, fontSize: 12, fontWeight: '700', color: '#92400e' },
-  solapamientoTexto: { fontSize: 11, color: '#92400e', lineHeight: 16 },
+  campo: { gap: SPACING.xs },
+  campoPista: { fontSize: fontSizes[12], color: colors.textSecondary, lineHeight: 18 },
   solapamientoBloque: {
-    gap: 2,
-    padding: 8,
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#fde68a',
+    gap: SPACING.xs,
+    padding: SPACING.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
   },
-  solapamientoCuenta: { fontSize: 12, fontWeight: '700', color: '#0f172a', letterSpacing: 0.3 },
-  solapamientoDetalle: { fontSize: 11, color: '#475569', lineHeight: 16 },
-  solapamientoCarga: { fontSize: 11, color: '#64748b', lineHeight: 16 },
-  solapamientoAdvertencia: { fontSize: 11, color: '#b45309', lineHeight: 16, fontWeight: '500' },
+  solapamientoCuenta: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[13],
+    fontWeight: '700',
+    color: colors.textStrong,
+    letterSpacing: 0.3,
+    fontVariant: ['tabular-nums'],
+  },
+  solapamientoDetalle: { fontSize: fontSizes[13], color: colors.textPrimary, lineHeight: 19 },
+  solapamientoCarga: { fontSize: fontSizes[13], color: colors.textSecondary, lineHeight: 19 },
+  solapamientoAdvertencia: {
+    fontSize: fontSizes[13],
+    color: statusColors.warning.text,
+    lineHeight: 19,
+    fontWeight: '500',
+  },
   progreso: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderRadius: 8,
-    backgroundColor: '#f0f9ff',
-    borderWidth: 1,
-    borderColor: '#bae6fd',
+    gap: SPACING.md,
+    padding: SPACING.md,
+    borderRadius: radius.md,
+    backgroundColor: statusColors.info.bg,
   },
-  progresoTexto: { flex: 1, fontSize: 11, color: '#0369a1', lineHeight: 16 },
-  acciones: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    padding: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
-    flexWrap: 'wrap',
-  },
-  btnPrimario: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: '#0ea5e9',
-  },
-  btnPrimarioTexto: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
-  btnPeligro: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: '#d97706',
-  },
-  btnPeligroTexto: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
-  btnSecundario: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: '#e2e8f0',
-  },
-  btnSecundarioTexto: { fontSize: 12, fontWeight: '600', color: '#475569' },
-  btnDeshabilitado: { opacity: 0.5 },
+  progresoTexto: { flex: 1, fontSize: fontSizes[13], color: statusColors.info.text, lineHeight: 19 },
 });

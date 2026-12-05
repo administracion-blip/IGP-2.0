@@ -1,7 +1,7 @@
 /**
  * Aviso de Banca: bloque con fondo tintado y texto del mismo tono (`statusColors`),
  * con el estilo plano de los avisos de otras pantallas (ver AvisoSincronizacion).
- * Sirve para errores, descuadres, cuentas pendientes y avisos del lector.
+ * Sirve para errores, resultados, descuadres, cuentas pendientes y avisos del lector.
  */
 
 import type { ComponentProps, ReactNode } from 'react';
@@ -9,7 +9,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontFamily, fontSizes, radius, statusColors, SPACING } from '../../constants/theme';
 
-type Tono = 'info' | 'warning' | 'danger';
+type Tono = 'info' | 'success' | 'warning' | 'danger';
 
 type Props = {
   tono: Tono;

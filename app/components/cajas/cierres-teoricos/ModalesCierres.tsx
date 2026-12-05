@@ -15,7 +15,7 @@ import {
 import { InputFecha } from '../../InputFecha';
 import { SelectorDesplegable } from '../../SelectorDesplegable';
 import { Boton } from '../../ui/Boton';
-import { VentanaCierres } from './VentanaCierres';
+import { Ventana } from '../../ui/Ventana';
 import { formatBusinessDayLabel, formatMoneda, getBusinessDay, fechaIsoValida } from './modelo';
 
 // ─── Sincronizar ───
@@ -53,7 +53,7 @@ export function ModalSincronizarCierres(p: PropsSync) {
   };
 
   return (
-    <VentanaCierres
+    <Ventana
       visible={p.showSyncModal}
       onCerrar={() => { setAviso(null); p.setShowSyncModal(false); }}
       titulo="Sincronizar cierres"
@@ -79,7 +79,7 @@ export function ModalSincronizarCierres(p: PropsSync) {
       <Text style={styles.ayuda}>
         Puedes cerrar este cuadro: la sincronización continúa en segundo plano y verás el progreso arriba.
       </Text>
-    </VentanaCierres>
+    </Ventana>
   );
 }
 
@@ -116,7 +116,7 @@ export function ModalFormCierre(p: PropsForm) {
   const editando = !!p.editingItem;
 
   return (
-    <VentanaCierres
+    <Ventana
       visible={p.showFormModal}
       onCerrar={cerrar}
       titulo={editando ? 'Editar cierre' : 'Añadir cierre'}
@@ -216,7 +216,7 @@ export function ModalFormCierre(p: PropsForm) {
           <Text style={styles.valorTotal}>{formatMoneda(p.formTotalGross)}</Text>
         </View>
       </ScrollView>
-    </VentanaCierres>
+    </Ventana>
   );
 }
 
@@ -249,7 +249,7 @@ export function ModalBorrarCierre(p: PropsBorrar) {
       : `¿Eliminar ${p.deletingItems.length} registros seleccionados? Esta acción no se puede deshacer.`;
 
   return (
-    <VentanaCierres
+    <Ventana
       visible={p.showDeleteModal}
       onCerrar={cerrar}
       titulo={p.deletingItems.length > 1 ? 'Eliminar cierres' : 'Eliminar cierre'}
@@ -262,7 +262,7 @@ export function ModalBorrarCierre(p: PropsBorrar) {
       }
     >
       {p.formError ? <Text style={styles.error} accessibilityRole="alert">{p.formError}</Text> : null}
-    </VentanaCierres>
+    </Ventana>
   );
 }
 
