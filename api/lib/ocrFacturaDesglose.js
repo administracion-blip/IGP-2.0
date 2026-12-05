@@ -612,3 +612,14 @@ export function normalizarLineasDesgloseDesdeInput(arr) {
   }
   return dedupeLineasDesglose(out);
 }
+
+/**
+ * Filas que deben seguir en la respuesta.
+ * Si este paso leyó alguna, manda esa. Si no, se quedan las anteriores.
+ * Una lista vacía no borra lo ya leído y no se inventan filas.
+ */
+export function conservarFilasDesglose(anteriores, nuevas) {
+  const leidas = normalizarLineasDesgloseDesdeInput(nuevas);
+  if (leidas.length > 0) return leidas;
+  return normalizarLineasDesgloseDesdeInput(anteriores);
+}

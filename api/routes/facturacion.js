@@ -54,6 +54,7 @@ import {
   isIaEnriquecimientoDisponible,
 } from '../lib/ocrEnriquecerIa.js';
 import { aplicarPostProcesadoPipeline } from '../lib/ocrFacturaValidacion.js';
+import { conservarFilasDesglose } from '../lib/ocrFacturaDesglose.js';
 import { registrarPagoFactura, estadoTrasSaldoFirmado, excesoSegunSigno } from '../lib/facturacion/registrarPago.js';
 import { eliminarPagoFactura } from '../lib/facturacion/eliminarPago.js';
 import {
@@ -2926,12 +2927,12 @@ router.post('/facturacion/ocr/enriquecer-ia', requirePermission('facturacion.cre
     }
 
     aplicarPostProcesadoPipeline(merged, texto);
-    /** Mismo criterio que extraer: desglose solo manual en UI. No tocar lineas_articulos. */
-    merged.desglose_impuestos = [];
+    const filasIa = conservarFilasDesglose(datos.desglose_impuestos, merged.desglose_impuestos);
+    merged.desglose_impuestos = filasIa;
     if (merged.extraction_snapshot && typeof merged.extraction_snapshot === 'object') {
       merged.extraction_snapshot = {
         ...merged.extraction_snapshot,
-        desglose_impuestos: [],
+        desglose_impuestos: filasIa,
         proveedor_cif: merged.proveedor_cif || '',
       };
     }
@@ -3594,12 +3595,15 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
       };
     }
   }
-  /** No enviar líneas de desglose al cliente: el usuario las introduce a mano en registro masivo. */
-  result.desglose_impuestos = [];
+  const filasLeidas = conservarFilasDesglose(
+    result.extraction_snapshot?.desglose_impuestos,
+    result.desglose_impuestos,
+  );
+  result.desglose_impuestos = filasLeidas;
   if (result.extraction_snapshot && typeof result.extraction_snapshot === 'object') {
     result.extraction_snapshot = {
       ...result.extraction_snapshot,
-      desglose_impuestos: [],
+      desglose_impuestos: filasLeidas,
     };
   }
   return result;
