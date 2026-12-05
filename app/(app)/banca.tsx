@@ -95,13 +95,8 @@ export default function BancaScreen() {
       />
 
       <BarraFiltrosBanca
-        vista={b.vista}
         cargando={enMovimientos ? b.movimientosCargando : b.cargasCargando}
         onRefrescar={() => (enMovimientos ? void b.cargarMovimientos() : void b.cargarCargas())}
-        puedeImportar={b.puedeImportar}
-        hayCargaSeleccionada={Boolean(b.cargaSeleccionada)}
-        borrandoCarga={b.borrandoCarga}
-        onBorrarCarga={() => void b.borrarCargaSeleccionada()}
       >
         {enMovimientos ? (
           <FiltrosMovimientos

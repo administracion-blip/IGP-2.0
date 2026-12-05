@@ -2,21 +2,13 @@
  * Una cuenta del extracto dentro del detalle de una carga: IBAN, empresa, periodo,
  * saldos, contadores, descuadres y, si está pendiente, el aviso con el formulario
  * para asignarla a una empresa.
- * Mismo aspecto y comportamiento que tenían en `CargaExtractoDetalle` (checkpoint B).
+ * El estado y las llamadas son los de siempre; aquí solo cambia la presentación.
  */
 
 import { useCallback, useRef, useState } from 'react';
-import {
-  Platform,
-  ActivityIndicator,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { MIN_TOUCH } from '../../constants/layout';
+import { colors, fontFamily, fontSizes, radius, typography, MIN_TOUCH, SPACING } from '../../constants/theme';
 import { apiFetch, errorMessage } from '../../utils/api';
 import { formatFecha } from '../../utils/formatFecha';
 import { formatMoneda } from '../../utils/facturacion';
@@ -28,6 +20,10 @@ import {
   valorDescuadre,
 } from '../../lib/banca';
 import { SelectorDesplegable, type OpcionDesplegable } from '../SelectorDesplegable';
+import { Boton } from '../ui/Boton';
+import { Campo } from '../ui/Campo';
+import { Etiqueta } from '../ui/Etiqueta';
+import { AvisoBanca } from './AvisoBanca';
 import { Contador, Dato } from './PiezasDetalleCarga';
 import type { CargaExtracto, CuentaCarga } from '../../types/banca';
 
@@ -215,40 +211,33 @@ export function CuentaCargada({
   return (
     <View style={[styles.cuenta, cuenta.pendienteAsignar && styles.cuentaPendiente]}>
       <View style={styles.cuentaCabecera}>
-        <MaterialIcons name="account-balance" size={15} color="#0ea5e9" />
+        <MaterialIcons name="account-balance" size={18} color={colors.textSecondary} />
         <Text style={styles.cuentaIban} selectable>
           {ibanLegible(cuenta.iban || cuenta.cuentaRef)}
         </Text>
-        {cuenta.ibanValido === false ? (
-          <View style={styles.chipAviso}>
-            <Text style={styles.chipAvisoTexto}>IBAN no válido</Text>
-          </View>
-        ) : null}
+        {cuenta.ibanValido === false ? <Etiqueta texto="IBAN no válido" tono="danger" legible /> : null}
       </View>
 
       {cuenta.titular ? <Text style={styles.cuentaTitular}>{cuenta.titular}</Text> : null}
 
       {cuenta.pendienteAsignar ? (
-        <View style={[styles.avisoAmbar, formAbierto && styles.avisoAmbarFormulario]}>
-          <View style={styles.avisoAmbarCabecera}>
-            <MaterialIcons name="link-off" size={15} color="#b45309" />
-            <Text style={styles.avisoAmbarTexto}>
-              Esta cuenta no está dada de alta en ninguna empresa. Los movimientos se han guardado, pero
-              quedan sin empresa asociada: da de alta la cuenta en la ficha de la empresa para que
-              aparezcan al filtrar por empresa.
-            </Text>
-          </View>
-
-          {puedeAsignar && !formAbierto ? (
-            <TouchableOpacity
-              style={[styles.btnAsignar, compacta && styles.pulsableComodo]}
-              onPress={abrirFormulario}
-              accessibilityLabel="Asignar cuenta a una empresa"
-            >
-              <MaterialIcons name="link" size={16} color="#fff" />
-              <Text style={styles.btnAsignarTexto}>Asignar</Text>
-            </TouchableOpacity>
-          ) : null}
+        <View style={[styles.pendiente, formAbierto && styles.pendienteFormulario]}>
+          <AvisoBanca
+            tono="warning"
+            icono="link-off"
+            texto="Esta cuenta no está dada de alta en ninguna empresa. Los movimientos se han guardado, pero quedan sin empresa asociada: da de alta la cuenta en la ficha de la empresa para que aparezcan al filtrar por empresa."
+          >
+            {puedeAsignar && !formAbierto ? (
+              <View style={styles.accionAviso}>
+                <Boton
+                  titulo="Asignar"
+                  onPress={abrirFormulario}
+                  accessibilityLabel="Asignar cuenta a una empresa"
+                  icono={<MaterialIcons name="link" size={18} color={colors.surface} />}
+                />
+              </View>
+            ) : null}
+          </AvisoBanca>
 
           {puedeAsignar && formAbierto ? (
             <View style={styles.formAsignar}>
@@ -259,7 +248,7 @@ export function CuentaCargada({
                 </Text>
               </View>
 
-              <View style={[styles.campoForm, styles.campoDesplegable]}>
+              <View style={styles.campoDesplegable}>
                 <SelectorDesplegable
                   label="Empresa"
                   icono="business"
@@ -277,35 +266,25 @@ export function CuentaCargada({
                 />
               </View>
 
-              <View style={styles.campoForm}>
-                <Text style={styles.etiquetaForm}>Banco</Text>
-                <TextInput
-                  style={[styles.inputForm, compacta && styles.inputFormComodo]}
-                  value={bancoNombre}
-                  onChangeText={setBancoNombre}
-                  placeholder="Nombre del banco"
-                  placeholderTextColor="#94a3b8"
-                  editable={!enviando}
-                />
-              </View>
+              <Campo
+                etiqueta="Banco"
+                value={bancoNombre}
+                onChangeText={setBancoNombre}
+                placeholder="Nombre del banco"
+                editable={!enviando}
+              />
 
-              <View style={styles.campoForm}>
-                <Text style={styles.etiquetaForm}>Notas</Text>
-                <TextInput
-                  style={[styles.inputForm, styles.inputMultilinea, compacta && styles.inputFormComodo]}
-                  value={notas}
-                  onChangeText={setNotas}
-                  placeholder="Opcional"
-                  placeholderTextColor="#94a3b8"
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                  editable={!enviando}
-                />
-              </View>
+              <Campo
+                etiqueta="Notas"
+                value={notas}
+                onChangeText={setNotas}
+                placeholder="Opcional"
+                multiline
+                editable={!enviando}
+              />
 
-              <TouchableOpacity
-                style={[styles.checkFila, compacta && styles.pulsableComodo]}
+              <Pressable
+                style={styles.checkFila}
                 onPress={() => setPredeterminada((v) => !v)}
                 disabled={enviando}
                 accessibilityRole="checkbox"
@@ -314,45 +293,41 @@ export function CuentaCargada({
               >
                 <MaterialIcons
                   name={predeterminada ? 'check-box' : 'check-box-outline-blank'}
-                  size={22}
-                  color={predeterminada ? '#0ea5e9' : '#94a3b8'}
+                  size={24}
+                  color={predeterminada ? colors.accent : colors.textSecondary}
                 />
                 <Text style={styles.checkTexto}>Cuenta predeterminada</Text>
-              </TouchableOpacity>
+              </Pressable>
 
               {errorForm || empresasError ? (
-                <View style={styles.errorFormFila}>
-                  <MaterialIcons name="error-outline" size={14} color="#b91c1c" />
-                  <Text style={styles.errorFormTexto}>{errorForm || empresasError}</Text>
-                </View>
+                <AvisoBanca
+                  tono="danger"
+                  icono="error-outline"
+                  texto={errorForm || empresasError || ''}
+                  accessibilityLiveRegion="polite"
+                />
               ) : null}
 
               <View style={[styles.formAcciones, compacta && styles.formAccionesApiladas]}>
-                <TouchableOpacity
-                  style={[styles.btnSecundario, styles.btnFormAccion, compacta && styles.pulsableComodo]}
-                  onPress={cancelarFormulario}
-                  disabled={enviando}
-                  accessibilityLabel="Cancelar asignación"
-                >
-                  <Text style={styles.btnSecundarioTexto}>Cancelar</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.btnConfirmar,
-                    styles.btnFormAccion,
-                    enviando && styles.btnConfirmarDisabled,
-                    compacta && styles.pulsableComodo,
-                  ]}
-                  onPress={() => void confirmarAsignacion()}
-                  disabled={enviando}
-                  accessibilityLabel="Confirmar asignación de cuenta"
-                >
-                  {enviando ? (
-                    <ActivityIndicator size="small" color="#fff" />
-                  ) : (
-                    <Text style={styles.btnConfirmarTexto}>Confirmar</Text>
-                  )}
-                </TouchableOpacity>
+                <View style={styles.btnFormAccion}>
+                  <Boton
+                    titulo="Cancelar"
+                    variante="secundario"
+                    onPress={cancelarFormulario}
+                    disabled={enviando}
+                    accessibilityLabel="Cancelar asignación"
+                    anchoCompleto
+                  />
+                </View>
+                <View style={styles.btnFormAccion}>
+                  <Boton
+                    titulo="Confirmar"
+                    onPress={() => void confirmarAsignacion()}
+                    cargando={enviando}
+                    accessibilityLabel="Confirmar asignación de cuenta"
+                    anchoCompleto
+                  />
+                </View>
               </View>
             </View>
           ) : null}
@@ -374,22 +349,17 @@ export function CuentaCargada({
 
       <View style={styles.contadoresFila}>
         <Contador etiqueta="Movimientos" valor={Number(cuenta.movimientos) || 0} />
-        <Contador etiqueta="Nuevos" valor={Number(cuenta.nuevos) || 0} color="#16a34a" />
-        <Contador etiqueta="Ya existían" valor={Number(cuenta.duplicados) || 0} color="#64748b" />
+        <Contador etiqueta="Nuevos" valor={Number(cuenta.nuevos) || 0} tono="success" />
+        <Contador etiqueta="Ya existían" valor={Number(cuenta.duplicados) || 0} tono="neutral" />
       </View>
 
       {descuadres.length > 0 ? (
-        <View style={styles.descuadres}>
-          <View style={styles.bloqueIncidenciasCabecera}>
-            <MaterialIcons name="rule" size={16} color="#b91c1c" />
-            <Text style={[styles.bloqueIncidenciasTitulo, { color: '#b91c1c' }]}>
-              Descuadre contable ({descuadres.length})
-            </Text>
-          </View>
-          <Text style={styles.descuadreAyuda}>
-            Lo que suman los movimientos no coincide con lo que declara el banco. Revisa el extracto
-            antes de dar los datos por buenos.
-          </Text>
+        <AvisoBanca
+          tono="danger"
+          icono="rule"
+          titulo={`Descuadre contable (${descuadres.length})`}
+          texto="Lo que suman los movimientos no coincide con lo que declara el banco. Revisa el extracto antes de dar los datos por buenos."
+        >
           {descuadres.map((descuadre) => (
             <View key={descuadre.campo} style={styles.descuadreFila}>
               <Text style={styles.descuadreCampo}>{etiquetaDescuadre(descuadre.campo)}</Text>
@@ -401,131 +371,79 @@ export function CuentaCargada({
               </Text>
             </View>
           ))}
-        </View>
+        </AvisoBanca>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  chipAviso: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fecaca',
-  },
-  chipAvisoTexto: { fontSize: 10, fontWeight: '700', color: '#b91c1c' },
-  datosGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  datosGridCompacto: { gap: 8 },
-  contadoresFila: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  pulsableComodo: { minHeight: MIN_TOUCH, justifyContent: 'center' },
   cuenta: {
-    gap: 6,
-    padding: 10,
-    borderRadius: 10,
+    gap: SPACING.md,
+    padding: SPACING.lg,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#ffffff',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     position: 'relative',
     zIndex: 1,
   },
-  cuentaPendiente: { borderColor: '#fde68a', backgroundColor: '#fffdf5' },
-  cuentaCabecera: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  cuentaIban: { fontSize: 13, fontWeight: '700', color: '#0f172a', letterSpacing: 0.3 },
-  cuentaTitular: { fontSize: 12, color: '#475569' },
-  cuentaEmpresa: { fontSize: 12, color: '#475569', fontWeight: '500' },
-  avisoAmbar: {
-    gap: 8,
-    padding: 8,
-    borderRadius: 8,
-    backgroundColor: '#fffbeb',
-    borderWidth: 1,
-    borderColor: '#fde68a',
+  cuentaPendiente: { borderColor: colors.warning },
+  cuentaCabecera: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexWrap: 'wrap' },
+  cuentaIban: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[14],
+    fontWeight: '700',
+    color: colors.textStrong,
+    letterSpacing: 0.3,
+    fontVariant: ['tabular-nums'],
   },
-  avisoAmbarFormulario: {
+  cuentaTitular: { fontSize: fontSizes[13], color: colors.textPrimary },
+  cuentaEmpresa: { fontSize: fontSizes[13], color: colors.textPrimary, fontWeight: '500' },
+  pendiente: { gap: SPACING.md },
+  pendienteFormulario: {
     position: 'relative',
     zIndex: 20,
     ...(Platform.OS === 'web' ? {} : { elevation: 8 }),
   },
-  avisoAmbarCabecera: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  avisoAmbarTexto: { flex: 1, fontSize: 11, color: '#92400e', lineHeight: 16 },
-  btnAsignar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#d97706',
-  },
-  btnAsignarTexto: { fontSize: 12, fontWeight: '700', color: '#fff' },
-  formAsignar: { gap: 8, position: 'relative', zIndex: 21 },
-  campoForm: { gap: 4 },
+  accionAviso: { alignSelf: 'flex-start' },
+  formAsignar: { gap: SPACING.md, position: 'relative', zIndex: 21 },
+  campoForm: { gap: SPACING.xs },
   campoDesplegable: {
     position: 'relative',
     zIndex: 30,
     ...(Platform.OS === 'web' ? {} : { elevation: 10 }),
   },
-  etiquetaForm: { fontSize: 10, fontWeight: '600', color: '#92400e', textTransform: 'uppercase' },
+  etiquetaForm: { ...typography.etiqueta },
   ibanSoloLectura: {
-    fontSize: 13,
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[14],
     fontWeight: '700',
-    color: '#0f172a',
+    color: colors.textStrong,
     letterSpacing: 0.3,
-    paddingVertical: 6,
+    fontVariant: ['tabular-nums'],
   },
-  inputForm: {
-    borderWidth: 1,
-    borderColor: '#fde68a',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: '#0f172a',
-    backgroundColor: '#ffffff',
+  checkFila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    alignSelf: 'flex-start',
+    minHeight: MIN_TOUCH,
   },
-  inputFormComodo: { minHeight: MIN_TOUCH, paddingVertical: 10 },
-  inputMultilinea: { minHeight: 64, paddingTop: 8 },
-  checkFila: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' },
-  checkTexto: { fontSize: 12, color: '#78350f', fontWeight: '500' },
-  errorFormFila: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  errorFormTexto: { flex: 1, fontSize: 11, color: '#b91c1c', lineHeight: 16 },
-  formAcciones: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end' },
+  checkTexto: { fontSize: fontSizes[14], color: colors.textPrimary, fontWeight: '500' },
+  formAcciones: { flexDirection: 'row', gap: SPACING.sm, justifyContent: 'flex-end' },
   formAccionesApiladas: { flexDirection: 'column' },
-  btnFormAccion: { flexGrow: 1, minWidth: 110 },
-  btnConfirmar: {
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#0ea5e9',
-    alignItems: 'center',
-    justifyContent: 'center',
+  btnFormAccion: { flexGrow: 1, minWidth: 120 },
+  datosGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.lg },
+  datosGridCompacto: { gap: SPACING.md },
+  contadoresFila: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.lg },
+  descuadreFila: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, alignItems: 'center' },
+  descuadreCampo: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[13],
+    fontWeight: '700',
+    color: colors.textStrong,
+    minWidth: 160,
   },
-  btnConfirmarDisabled: { opacity: 0.7 },
-  btnConfirmarTexto: { fontSize: 12, fontWeight: '700', color: '#fff' },
-  descuadres: {
-    gap: 4,
-    padding: 8,
-    borderRadius: 8,
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fecaca',
-  },
-  descuadreAyuda: { fontSize: 11, color: '#b91c1c', lineHeight: 16 },
-  descuadreFila: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
-  descuadreCampo: { fontSize: 11, fontWeight: '700', color: '#7f1d1d', minWidth: 150 },
-  descuadreValor: { fontSize: 11, color: '#b91c1c' },
-  bloqueIncidenciasCabecera: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  bloqueIncidenciasTitulo: { fontSize: 12, fontWeight: '700' },
-  btnSecundario: {
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#e2e8f0',
-    alignItems: 'center',
-  },
-  btnSecundarioTexto: { fontSize: 12, fontWeight: '600', color: '#475569' },
+  descuadreValor: { fontSize: fontSizes[13], color: colors.textPrimary, fontVariant: ['tabular-nums'] },
 });

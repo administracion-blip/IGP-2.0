@@ -1,17 +1,20 @@
 /**
  * Piezas pequeñas del detalle de una carga de extracto: contador, dato y bloque de
  * incidencias (líneas con error o avisos del lector).
- * Mismo aspecto y comportamiento que tenían en `CargaExtractoDetalle` (checkpoint B).
  */
 
 import { StyleSheet, Text, View } from 'react-native';
-import { MaterialIcons } from '@expo/vector-icons';
+import { colors, fontFamily, fontSizes, statusColors, SPACING } from '../../constants/theme';
 import type { IncidenciaCarga } from '../../types/banca';
+import { AvisoBanca } from './AvisoBanca';
 
-export function Contador({ etiqueta, valor, color }: { etiqueta: string; valor: number; color?: string }) {
+type TonoContador = 'neutral' | 'success' | 'warning' | 'danger';
+
+/** Cifra grande con su etiqueta debajo. Sin tono, la cifra va en el color de texto fuerte. */
+export function Contador({ etiqueta, valor, tono }: { etiqueta: string; valor: number; tono?: TonoContador }) {
   return (
     <View style={styles.contador}>
-      <Text style={[styles.contadorValor, color ? { color } : null]}>{valor}</Text>
+      <Text style={[styles.contadorValor, tono ? { color: statusColors[tono].text } : null]}>{valor}</Text>
       <Text style={styles.contadorEtiqueta}>{etiqueta}</Text>
     </View>
   );
@@ -39,31 +42,21 @@ function textoIncidencia(incidencia: IncidenciaCarga): string {
 export function BloqueIncidencias({
   titulo,
   icono,
-  color,
-  fondo,
-  borde,
+  tono,
   incidencias,
   truncadas,
   total,
 }: {
   titulo: string;
   icono: 'error-outline' | 'warning-amber';
-  color: string;
-  fondo: string;
-  borde: string;
+  tono: 'danger' | 'warning';
   incidencias: IncidenciaCarga[];
   truncadas: boolean;
   total: number;
 }) {
   if (incidencias.length === 0) return null;
   return (
-    <View style={[styles.bloqueIncidencias, { backgroundColor: fondo, borderColor: borde }]}>
-      <View style={styles.bloqueIncidenciasCabecera}>
-        <MaterialIcons name={icono} size={16} color={color} />
-        <Text style={[styles.bloqueIncidenciasTitulo, { color }]}>
-          {titulo} ({total})
-        </Text>
-      </View>
+    <AvisoBanca tono={tono} icono={icono} titulo={`${titulo} (${total})`}>
       {incidencias.map((incidencia, idx) => (
         <Text key={`${incidencia.linea ?? 'x'}-${idx}`} style={styles.incidenciaTexto}>
           {textoIncidencia(incidencia)}
@@ -74,20 +67,33 @@ export function BloqueIncidencias({
           Solo se guardan las 100 primeras. Descarga el fichero original para revisar el resto.
         </Text>
       ) : null}
-    </View>
+    </AvisoBanca>
   );
 }
 
 const styles = StyleSheet.create({
-  dato: { minWidth: 120, gap: 1 },
-  datoEtiqueta: { fontSize: 10, fontWeight: '600', color: '#94a3b8', textTransform: 'uppercase' },
-  datoValor: { fontSize: 12, color: '#334155', fontWeight: '500' },
-  contador: { minWidth: 78, gap: 1 },
-  contadorValor: { fontSize: 16, fontWeight: '700', color: '#0f172a' },
-  contadorEtiqueta: { fontSize: 10, color: '#94a3b8' },
-  bloqueIncidencias: { gap: 4, padding: 10, borderRadius: 8, borderWidth: 1 },
-  bloqueIncidenciasCabecera: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  bloqueIncidenciasTitulo: { fontSize: 12, fontWeight: '700' },
-  incidenciaTexto: { fontSize: 11, color: '#475569', lineHeight: 16 },
-  incidenciaTruncada: { fontSize: 11, color: '#64748b', fontStyle: 'italic', marginTop: 2 },
+  dato: { minWidth: 140, gap: 2 },
+  datoEtiqueta: { fontFamily: fontFamily.semibold, fontSize: fontSizes[12], color: colors.textSecondary },
+  datoValor: {
+    fontSize: fontSizes[13],
+    fontWeight: '500',
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  contador: { minWidth: 88, gap: 2 },
+  contadorValor: {
+    fontFamily: fontFamily.bold,
+    fontSize: fontSizes[18],
+    fontWeight: '700',
+    color: colors.textStrong,
+    fontVariant: ['tabular-nums'],
+  },
+  contadorEtiqueta: { fontSize: fontSizes[12], color: colors.textSecondary },
+  incidenciaTexto: { fontSize: fontSizes[13], color: colors.textPrimary, lineHeight: 19 },
+  incidenciaTruncada: {
+    fontSize: fontSizes[12],
+    color: colors.textSecondary,
+    fontStyle: 'italic',
+    marginTop: SPACING.xs,
+  },
 });

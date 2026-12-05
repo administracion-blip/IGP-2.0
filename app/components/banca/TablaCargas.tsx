@@ -1,17 +1,17 @@
 /**
- * Tabla de la vista «Cargas»: `TablaBasica` con las once columnas del histórico,
- * botón «Borrar carga» en su barra y, a un lado (o debajo, si se apila), el panel
- * de detalle que le pasa la pantalla.
- * Mismo aspecto y comportamiento que tenía en la pantalla (checkpoint B: solo trocear).
+ * Tabla de la vista «Cargas»: `TablaBasica` embebida con las once columnas del
+ * histórico, botón «Borrar carga» en su barra y, a un lado (o debajo, si se apila),
+ * el panel de detalle que le pasa la pantalla.
  */
 
 import type { ReactNode } from 'react';
 import { useCallback } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { MIN_TOUCH } from '../../constants/layout';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { colors, fontFamily, fontSizes, statusColors } from '../../constants/theme';
 import { TablaBasica } from '../TablaBasica';
+import { Boton } from '../ui/Boton';
+import { Etiqueta } from '../ui/Etiqueta';
 import { formatCreadoEn, formatFecha } from '../../utils/formatFecha';
 import { etiquetaEstadoCarga, ibanLegible, nombreFormato, periodoCarga } from '../../lib/banca';
 import type { CargaExtracto, FormatoExtracto } from '../../types/banca';
@@ -29,6 +29,9 @@ export const COLUMNAS_CARGAS = [
   'Errores',
   'Avisos',
 ];
+
+/** Columnas de cifras: `TablaBasica` las alinea a la derecha con cifras de ancho fijo. */
+const COLUMNAS_CIFRAS = ['Leídos', 'Nuevos', 'Duplicados', 'Errores', 'Avisos'];
 
 type Props = {
   cargas: CargaExtracto[];
@@ -66,8 +69,6 @@ export function TablaCargas({
   panelDetalle,
   onVolver,
 }: Props) {
-  const { isCompact } = useBreakpoint();
-
   const valorCelda = useCallback(
     (c: CargaExtracto, col: string): string => {
       switch (col) {
@@ -100,6 +101,8 @@ export function TablaCargas({
     [formatos],
   );
 
+  const sinSeleccion = !hayCargaSeleccionada;
+
   return (
     <TablaBasica<CargaExtracto>
       title="Cargas"
@@ -120,71 +123,57 @@ export function TablaCargas({
       onCrear={() => {}}
       onEditar={() => {}}
       onBorrar={onBorrarCarga}
+      columnasMoneda={COLUMNAS_CIFRAS}
       defaultColWidth={96}
       getRowKey={(c, idx) => `${c.hashFichero || 'carga'}-${idx}`}
       getColumnCellStyle={(col) => {
-        if (col === 'Fichero') return { cell: { minWidth: 200 } };
-        if (col === 'Periodo') return { cell: { minWidth: 160 } };
-        if (col === 'Importado') return { cell: { minWidth: 140 } };
-        if (col === 'Cuentas') return { cell: { minWidth: 180 } };
-        if (col === 'Estado') return { cell: { minWidth: 130 } };
+        if (col === 'Fichero') return { cell: { minWidth: 220 } };
+        if (col === 'Periodo') return { cell: { minWidth: 170 } };
+        if (col === 'Importado') return { cell: { minWidth: 150 } };
+        if (col === 'Cuentas') return { cell: { minWidth: 200 } };
+        if (col === 'Estado') return { cell: { minWidth: 150 } };
         return undefined;
       }}
       extraToolbarRight={
         puedeImportar ? (
-          <TouchableOpacity
-            style={[
-              styles.btnBorrarCarga,
-              isCompact && styles.btnBorrarCargaComodo,
-              (!hayCargaSeleccionada || borrandoCarga) && styles.btnBorrarCargaDisabled,
-            ]}
+          <Boton
+            titulo="Borrar carga"
+            variante="secundario"
             onPress={onBorrarCarga}
-            disabled={!hayCargaSeleccionada || borrandoCarga}
-            accessibilityLabel="Borrar carga"
-          >
-            {borrandoCarga ? (
-              <ActivityIndicator size="small" color="#dc2626" />
-            ) : (
+            disabled={sinSeleccion || borrandoCarga}
+            cargando={borrandoCarga}
+            accessibilityLabel="Borrar carga seleccionada"
+            icono={
               <MaterialIcons
                 name="delete-outline"
-                size={16}
-                color={hayCargaSeleccionada ? '#dc2626' : '#cbd5e1'}
+                size={18}
+                color={sinSeleccion ? colors.textDisabled : statusColors.danger.text}
               />
-            )}
-            <Text
-              style={[
-                styles.btnBorrarCargaTexto,
-                !hayCargaSeleccionada && styles.btnBorrarCargaTextoDisabled,
-              ]}
-            >
-              Borrar carga
-            </Text>
-          </TouchableOpacity>
+            }
+          />
         ) : null
       }
       renderCell={(c, col) => {
         if (col === 'Estado') {
           const pendiente = c.estado === 'pendiente_cuenta';
           return (
-            <View style={[styles.chipEstado, pendiente ? styles.chipEstadoAviso : styles.chipEstadoOk]}>
-              <Text
-                style={[
-                  styles.chipEstadoTexto,
-                  pendiente ? styles.chipEstadoTextoAviso : styles.chipEstadoTextoOk,
-                ]}
-              >
-                {etiquetaEstadoCarga(c.estado)}
-              </Text>
-            </View>
+            <Etiqueta
+              texto={etiquetaEstadoCarga(c.estado)}
+              tono={pendiente ? 'warning' : 'success'}
+              legible
+            />
           );
         }
         if (col === 'Errores' || col === 'Avisos') {
-          const total = col === 'Errores'
-            ? Number(c.lineasConError) || 0
-            : Number(c.avisosTotal) || 0;
+          const total = col === 'Errores' ? Number(c.lineasConError) || 0 : Number(c.avisosTotal) || 0;
           if (total === 0) return null;
           return (
-            <Text style={col === 'Errores' ? styles.contadorError : styles.contadorAviso}>
+            <Text
+              style={[
+                styles.contador,
+                { color: col === 'Errores' ? statusColors.danger.text : statusColors.warning.text },
+              ]}
+            >
               {total}
             </Text>
           );
@@ -199,33 +188,12 @@ export function TablaCargas({
 }
 
 const styles = StyleSheet.create({
-  btnBorrarCarga: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: '#fff1f2',
-    borderWidth: 1,
-    borderColor: '#fecdd3',
+  contador: {
+    fontFamily: fontFamily.semibold,
+    fontSize: fontSizes[13],
+    fontWeight: '700',
+    textAlign: 'right',
+    width: '100%',
+    fontVariant: ['tabular-nums'],
   },
-  btnBorrarCargaComodo: { minHeight: MIN_TOUCH },
-  btnBorrarCargaDisabled: { opacity: 0.5 },
-  btnBorrarCargaTexto: { fontSize: 12, fontWeight: '700', color: '#dc2626' },
-  btnBorrarCargaTextoDisabled: { color: '#94a3b8' },
-  chipEstado: {
-    alignSelf: 'flex-start',
-    paddingVertical: 1,
-    paddingHorizontal: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  chipEstadoOk: { backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' },
-  chipEstadoAviso: { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
-  chipEstadoTexto: { fontSize: 9, fontWeight: '700' },
-  chipEstadoTextoOk: { color: '#15803d' },
-  chipEstadoTextoAviso: { color: '#b45309' },
-  contadorError: { fontSize: 10, fontWeight: '700', color: '#dc2626' },
-  contadorAviso: { fontSize: 10, fontWeight: '700', color: '#d97706' },
 });
