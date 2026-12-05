@@ -23,8 +23,7 @@ import { useFacturaDetalleModel } from './FacturaDetalleContext';
 /** Cabecera resumen: identidad de la factura y, siempre a la vista, Total · Pendiente · Vence. */
 export function FacturaDetalleCabecera() {
   const {
-    router,
-    backPath,
+    volverAlListado,
     titulo,
     modo,
     estado,
@@ -41,11 +40,6 @@ export function FacturaDetalleCabecera() {
     layout,
     visor,
   } = useFacturaDetalleModel();
-
-  const volver = () => {
-    if (router.canGoBack()) router.back();
-    else router.push(backPath as never);
-  };
 
   const contraparte = String(empresaNombre ?? '').trim();
   const pendiente = Number(saldoPendiente) || 0;
@@ -73,7 +67,7 @@ export function FacturaDetalleCabecera() {
       <View style={[styles.fila, layout.apilado && styles.filaApilada]}>
         <View style={styles.identidad}>
           <Pressable
-            onPress={volver}
+            onPress={() => void volverAlListado()}
             accessibilityRole="button"
             accessibilityLabel="Volver al listado"
             style={({ pressed }) => [styles.volver, pressed && styles.volverPulsado]}

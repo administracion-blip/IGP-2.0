@@ -35,6 +35,7 @@ import {
 import { errorFechaEmisionDemasiadoFutura } from '../lib/fechaEmisionLimite';
 import { useLocalToast, detectToastType } from '../components/Toast';
 import { useConfirmar } from './useConfirmar';
+import { useAvisoSalida, useCambiosSinGuardar } from './useCambiosSinGuardar';
 import { apiFetch, errorMessage } from '../utils/api';
 import { mismoId6 } from '../utils/idFormat';
 import { resolverIbanBeneficiarioFactura } from '../lib/resolverIbanFactura';
@@ -1203,6 +1204,43 @@ export function useFacturaDetalle() {
     }
   };
 
+  // ── Cambios sin guardar ──
+  // La huella es exactamente lo que se enviaría al guardar (sin datos del usuario ni la versión,
+  // que cambian solos), así que «hay cambios» significa «guardar cambiaría algo».
+  const huellaFormulario = JSON.stringify({
+    ...buildPayload(),
+    usuario_id: undefined,
+    usuario_nombre: undefined,
+    version: undefined,
+  });
+  const hayCambios = useCambiosSinGuardar({
+    huella: huellaFormulario,
+    listo: !loading && !saving && empresas.length > 0 && series.length > 0,
+    activo: esEditable,
+  });
+
+  const salirDeLaFicha = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.push(backPath as never);
+  }, [router, backPath]);
+
+  const pedirSalidaSinGuardar = useCallback(
+    () => confirmar(
+      'Cambios sin guardar',
+      'Tienes cambios sin guardar. Si sales ahora, se perderán.',
+      { confirmarLabel: 'Salir sin guardar', cancelarLabel: 'Seguir editando', variant: 'danger' },
+    ),
+    [confirmar],
+  );
+
+  /** Vuelta al listado desde la propia ficha: pregunta antes si hay cambios sin guardar. */
+  const volverAlListado = useCallback(async () => {
+    if (hayCambios && !(await pedirSalidaSinGuardar())) return;
+    salirDeLaFicha();
+  }, [hayCambios, pedirSalidaSinGuardar, salirDeLaFicha]);
+
+  useAvisoSalida(hayCambios, pedirSalidaSinGuardar, salirDeLaFicha);
+
   // ── Title ──
   const titulo = modo === 'crear'
     ? esVenta ? 'Nueva factura de venta' : 'Nueva factura de gasto'
@@ -1374,6 +1412,8 @@ export function useFacturaDetalle() {
     descargarAdjunto,
     auditLog,
     titulo,
+    hayCambios,
+    volverAlListado,
   };
 }
 
