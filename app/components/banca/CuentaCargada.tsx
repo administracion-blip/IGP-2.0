@@ -9,13 +9,14 @@ import { useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontFamily, fontSizes, radius, typography, MIN_TOUCH, SPACING } from '../../constants/theme';
-import { apiFetch, errorMessage } from '../../utils/api';
+import { apiFetch } from '../../utils/api';
 import { formatFecha } from '../../utils/formatFecha';
 import { formatMoneda } from '../../utils/facturacion';
 import {
   bancoDesdeIban,
   etiquetaDescuadre,
   ibanLegible,
+  mensajeError,
   urlAsignarCuentaCarga,
   valorDescuadre,
 } from '../../lib/banca';
@@ -117,7 +118,7 @@ export function CuentaCargada({
       empresasCargadasRef.current = true;
     } catch (e) {
       if (secuencia !== secuenciaRef.current) return;
-      setEmpresasError(errorMessage(e, 'No se han podido cargar las empresas'));
+      setEmpresasError(mensajeError(e, 'No se han podido cargar las empresas'));
     } finally {
       if (secuencia === secuenciaRef.current) setEmpresasCargando(false);
     }
@@ -191,7 +192,7 @@ export function CuentaCargada({
       setErrorForm(
         esAborto(e)
           ? 'La asignación está tardando más de lo esperado. Puede que haya terminado en el servidor: recarga las cargas antes de reintentar.'
-          : errorMessage(e, 'No se ha podido asignar la cuenta'),
+          : mensajeError(e, 'No se ha podido asignar la cuenta'),
       );
     } finally {
       enviandoRef.current = false;

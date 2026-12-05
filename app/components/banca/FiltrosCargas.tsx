@@ -38,6 +38,7 @@ export function FiltrosCargas({ filtros, onCambiarFiltros, onLimpiar }: Props) {
       <SelectorDesplegable
         icono="inbox"
         tituloLista="Estado de la carga"
+        accessibilityLabel="Estado de la carga"
         iconoLista="inbox"
         placeholder="Todas las cargas"
         opciones={OPCIONES_ESTADO_CARGA}

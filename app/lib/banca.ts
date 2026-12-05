@@ -52,6 +52,19 @@ const ENTIDADES_ES: Record<string, string> = {
   '3187': 'Caja Rural Aragón',
 };
 
+/**
+ * Texto de error apto para el usuario. Solo se enseña el mensaje de los `Error` que lanza
+ * esta pantalla con la respuesta del servidor (ya redactada y sin datos internos). Los fallos
+ * del navegador (`TypeError: Failed to fetch`, `AbortError`…) llevan texto técnico en inglés:
+ * se sustituyen por el mensaje de reserva en español.
+ */
+export function mensajeError(e: unknown, fallback: string): string {
+  if (e instanceof Error && e.name === 'Error') {
+    const texto = String(e.message || '').trim();
+    if (texto) return texto;
+  }
+  return fallback;
+}
 /** Banco de la cuenta del movimiento, deducido del IBAN (sin ir al maestro). */
 export function bancoDesdeIban(iban: string | undefined): { codigo: string; nombre: string } {
   const norm = limpiarIban(iban || '');

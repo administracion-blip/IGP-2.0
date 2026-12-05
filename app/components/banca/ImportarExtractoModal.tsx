@@ -16,13 +16,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontFamily, fontSizes, radius, statusColors, SPACING } from '../../constants/theme';
-import { apiFetch, errorMessage } from '../../utils/api';
+import { apiFetch } from '../../utils/api';
 import { formatFecha } from '../../utils/formatFecha';
 import { limpiarIban, validarIban } from '../../lib/iban';
 import {
   aceptaExtracto,
   extensionesAceptadas,
   ibanLegible,
+  mensajeError,
   tamanoLegible,
   textoErrorImportacion,
 } from '../../lib/banca';
@@ -169,6 +170,12 @@ export function ImportarExtractoModal({
         aceptarFichero(e.dataTransfer?.files?.[0]);
       },
       onClick: () => seleccionarFichero(),
+      // Con teclado: Intro o Espacio abren el selector de ficheros, como un botón.
+      onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        seleccionarFichero();
+      },
     };
   }, [aceptarFichero, enviando, esWeb, seleccionarFichero]);
 
@@ -249,7 +256,7 @@ export function ImportarExtractoModal({
       } catch (e) {
         setErrorImport({
           titulo: 'No se ha podido subir el extracto',
-          mensaje: errorMessage(e, 'Revisa la conexión con el servidor e inténtalo de nuevo.'),
+          mensaje: mensajeError(e, 'Revisa la conexión con el servidor e inténtalo de nuevo.'),
         });
         setFase(faseAnterior);
       } finally {
@@ -353,7 +360,18 @@ export function ImportarExtractoModal({
       ) : (
         <>
           {esWeb ? (
-            <div {...dropHandlers} style={zonaDropWebStyle(arrastrando, enviando)}>
+            <div
+              {...dropHandlers}
+              role="button"
+              tabIndex={enviando ? -1 : 0}
+              aria-disabled={enviando}
+              aria-label={
+                fichero
+                  ? `Extracto elegido: ${fichero.name}. Pulsa para cambiarlo`
+                  : 'Elegir el fichero del extracto'
+              }
+              style={zonaDropWebStyle(arrastrando, enviando)}
+            >
               <MaterialIcons
                 name={fichero ? 'insert-drive-file' : 'file-upload'}
                 size={32}

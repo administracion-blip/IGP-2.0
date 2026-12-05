@@ -58,6 +58,7 @@ export function FiltrosMovimientos({
       <SelectorDesplegable
         icono="business"
         tituloLista="Empresa"
+        accessibilityLabel="Empresa"
         iconoLista="business"
         placeholder="Todas las empresas"
         opciones={empresasOpciones}
@@ -72,6 +73,7 @@ export function FiltrosMovimientos({
       <SelectorDesplegable
         icono="account-balance"
         tituloLista="Cuenta bancaria"
+        accessibilityLabel="Cuenta bancaria"
         iconoLista="account-balance"
         placeholder="Todas las cuentas"
         opciones={cuentasOpciones}

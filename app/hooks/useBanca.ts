@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { apiFetch, errorMessage } from '../utils/api';
+import { apiFetch } from '../utils/api';
 import { esEmpresaSedeGrupoParipe } from '../utils/facturacion';
 import { limpiarIban, validarIban } from '../lib/iban';
 import type { OpcionDesplegable } from '../components/SelectorDesplegable';
@@ -19,6 +19,7 @@ import {
   ESTADO_CONCILIACION_PENDIENTE,
   hayFiltroMovimientos,
   ibanLegible,
+  mensajeError,
   queryCargas,
   queryMovimientos,
   textoBusquedaMovimiento,
@@ -218,7 +219,7 @@ export function useBanca({ mostrarToast, confirmar }: Dependencias) {
     } catch (e) {
       if (marca !== peticionCargas.current) return;
       setCargas([]);
-      setCargasError(errorMessage(e, 'No se ha podido cargar el historial de importaciones'));
+      setCargasError(mensajeError(e, 'No se ha podido cargar el historial de importaciones'));
     } finally {
       if (marca === peticionCargas.current) setCargasCargando(false);
     }
@@ -263,7 +264,7 @@ export function useBanca({ mostrarToast, confirmar }: Dependencias) {
       if (marca !== peticionDetalle.current) return;
       setDetalle(null);
       setDetalleUrl('');
-      setDetalleError(errorMessage(e, 'No se ha podido cargar el detalle de la importación'));
+      setDetalleError(mensajeError(e, 'No se ha podido cargar el detalle de la importación'));
     } finally {
       if (marca === peticionDetalle.current) setDetalleCargando(false);
     }
@@ -314,7 +315,7 @@ export function useBanca({ mostrarToast, confirmar }: Dependencias) {
           setMovimientos([]);
           setCursor('');
         }
-        setMovimientosError(errorMessage(e, 'No se han podido cargar los movimientos'));
+        setMovimientosError(mensajeError(e, 'No se han podido cargar los movimientos'));
       } finally {
         if (marca !== peticionMovimientos.current) return;
         setMasCargando(false);
@@ -524,7 +525,7 @@ export function useBanca({ mostrarToast, confirmar }: Dependencias) {
         'success',
       );
     } catch (e) {
-      mostrarToast('No se ha podido borrar', errorMessage(e, 'Error al borrar la carga'), 'error');
+      mostrarToast('No se ha podido borrar', mensajeError(e, 'Error al borrar la carga'), 'error');
     } finally {
       setBorrandoCarga(false);
     }

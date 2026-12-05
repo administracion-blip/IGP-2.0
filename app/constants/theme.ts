@@ -138,9 +138,9 @@ export const bancoColors = {
   caixabank: { bg: '#fff7ed', text: '#c2410c', border: '#fed7aa' },
   sabadell: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' },
   bankinter: { bg: '#f5f3ff', text: '#6d28d9', border: '#ddd6fe' },
-  ing: { bg: '#fff7ed', text: '#ea580c', border: '#fdba74' },
+  ing: { bg: '#fff7ed', text: '#9a3412', border: '#fdba74' },
   cajas: { bg: '#f0fdf4', text: '#166534', border: '#bbf7d0' },
-  sinBanco: { bg: '#f1f5f9', text: '#64748b', border: '#e2e8f0' },
+  sinBanco: { bg: '#f1f5f9', text: '#475569', border: '#e2e8f0' },
   otro: { bg: '#f8fafc', text: '#334155', border: '#cbd5e1' },
 } as const;
 
