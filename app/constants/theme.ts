@@ -45,7 +45,7 @@ export const inputCursorStyle = {
 
 /** Mapa de estados semánticos (badges, alertas). Texto tono oscuro del mismo matiz. */
 export const statusColors = {
-  neutral: { bg: '#f1f5f9', text: '#64748b' },
+  neutral: { bg: '#f1f5f9', text: '#475569' },
   info: { bg: '#e0f2fe', text: '#0369a1' },
   success: { bg: '#dcfce7', text: '#15803d' },
   warning: { bg: '#fef3c7', text: '#b45309' },
