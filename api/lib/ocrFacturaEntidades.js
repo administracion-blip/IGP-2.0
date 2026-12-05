@@ -460,13 +460,26 @@ export function paginasParaResumenIva(paginas) {
   return out;
 }
 
+/** Una fila de IVA con base: eso es un resumen, no una mención suelta ni una retención sola. */
+function paginaTieneResumenIva(texto, parseImporte) {
+  if (!String(texto || '').trim()) return false;
+  const { lineas } = parseDesgloseFiscalFromText(texto, parseImporte);
+  return lineas.some((l) => l.tipo === 'iva' && Number(l.base) > 0);
+}
+
 /**
- * Texto sobre el que se busca el resumen de IVA.
- * Checkpoint B: se aceptan las páginas, pero el resumen sigue en el texto unido.
- * El checkpoint C buscará el bloque desde la última página antes de caer aquí.
+ * Texto del resumen de IVA. Recorre las páginas de la última a la primera.
+ * Si ninguna trae una fila de IVA con base, se usa el texto unido (como antes).
+ * CIF, proveedor, fecha y número no pasan por aquí.
  */
-export function textoUnidoParaDesglose(text, _paginas) {
-  return String(text ?? '');
+export function textoParaDesglose(text, paginas, parseImporte) {
+  const unido = String(text ?? '');
+  const lista = paginasParaResumenIva(paginas);
+  if (!lista || typeof parseImporte !== 'function') return unido;
+  for (let i = lista.length - 1; i >= 0; i--) {
+    if (paginaTieneResumenIva(lista[i], parseImporte)) return lista[i];
+  }
+  return unido;
 }
 
 /**
@@ -474,9 +487,9 @@ export function textoUnidoParaDesglose(text, _paginas) {
  * `opciones.paginas`: texto de cada página, en orden. No cambia CIF, proveedor, fecha ni número.
  */
 export function parseTextoFacturaCompleto(text, opciones = {}) {
-  const paginas = paginasParaResumenIva(opciones?.paginas);
-  const textoDesglose = textoUnidoParaDesglose(text, paginas);
   const parseImporte = (str) => normalizeImporteFacturaEsp(str);
+  const paginas = paginasParaResumenIva(opciones?.paginas);
+  const textoDesglose = textoParaDesglose(text, paginas, parseImporte);
   let m;
 
   const entidades_candidatas = extraerEntidadesCandidatas(text);

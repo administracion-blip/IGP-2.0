@@ -150,7 +150,7 @@ import {
   sanitizeUploadFileName,
 } from '../lib/uploadAllowlist.js';
 import { validarClaveS3 } from '../lib/s3/claves.js';
-import { extractTextFromPdfWithPdfjs } from '../lib/documentos/pdfTexto.js';
+import { extraerTextoPdfPorPagina } from '../lib/documentos/pdfTexto.js';
 import { renderPdfPagesToPngBuffers, renderPdfFirstPageToPngBuffer } from '../lib/documentos/pdfRaster.js';
 import {
   ocrWithTesseract,
@@ -3180,8 +3180,8 @@ function isPdfMime(mimetype, filename) {
 }
 
 /** Alias: parseo completo con entidades candidatas y retención (ver api/lib/ocrFacturaEntidades.js). */
-function parsearTextoFactura(text) {
-  return parseTextoFacturaCompleto(text);
+function parsearTextoFactura(text, paginas) {
+  return parseTextoFacturaCompleto(text, paginas ? { paginas } : undefined);
 }
 
 /** Puntúa la calidad de un parseo para comparar texto embebido vs OCR. */
@@ -3219,15 +3219,19 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
 
   // ── PDF: texto embebido primero → fallback OCR si el parseo es pobre ──
   } else if (isPdf) {
+    let paginasPdf = null;
     try {
-      text = await extractTextFromPdfWithPdfjs(buffer);
+      paginasPdf = await extraerTextoPdfPorPagina(buffer);
+      // Mismo pegado que extractTextFromPdfWithPdfjs: un salto de línea por página.
+      text = paginasPdf.map((p) => p + '\n').join('');
     } catch (e) {
       console.error('[OCR] pdfjs texto embebido falló, usando fallback regex:', e.message);
       text = extractTextFromPdfBufferFallback(buffer);
+      paginasPdf = null;
     }
 
     metodo_extraccion = 'pdf_text';
-    parseo = parsearTextoFactura(text);
+    parseo = parsearTextoFactura(text, paginasPdf);
     const scoreTxt = scoreParseo(parseo);
     console.log(`[OCR] PDF texto embebido: ${text.trim().length} chars, score parseo=${scoreTxt}`);
 
@@ -3240,14 +3244,17 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
       const pngs = await renderPdfPagesToPngBuffers(buffer, { maxPages: 2, incluirUltima: true });
       if (pngs.length > 0) {
         try {
+          const ocrPaginas = [];
           let ocrText = '';
           for (const png of pngs) {
-            ocrText += (await ocrWithTesseract(png)) + '\n';
+            const trozo = await ocrWithTesseract(png);
+            ocrPaginas.push(trozo);
+            ocrText += trozo + '\n';
           }
           ocrText = ocrText.trim();
           console.log(`[OCR] Tesseract (PDF rasterizado, ${pngs.length} pág.) extrajo ${ocrText.length} caracteres`);
           if (ocrText) {
-            const parseoOcr = parsearTextoFactura(ocrText);
+            const parseoOcr = parsearTextoFactura(ocrText, ocrPaginas);
             const scoreOcr = scoreParseo(parseoOcr);
             console.log(`[OCR] Score texto embebido=${scoreTxt}, score OCR imagen=${scoreOcr}`);
             const textoEmbebidoCorto = text.trim().length < MIN_TEXT_THRESHOLD;
