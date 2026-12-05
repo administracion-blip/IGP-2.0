@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import { MIN_TOUCH } from '../../../constants/layout';
+import { FONT, MIN_TOUCH } from '../../../constants/layout';
 import {
   colors,
   fontFamily,
@@ -763,4 +763,40 @@ export const styles = StyleSheet.create({
     fontFamily: fontFamily.regular, fontWeight: typography.cuerpo.fontWeight,
     color: colors.textStrong,
   },
+});
+
+/**
+ * Ajustes para tablet y móvil (`layout.compacto`): zonas táctiles de 44 px, texto «cómodo»
+ * y campos de 16 px (por debajo, Safari iOS hace zoom al enfocar). Se aplican encima de `styles`.
+ */
+export const tactil = StyleSheet.create({
+  label: { fontSize: FONT.comodo.label },
+  input: {
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    fontSize: fontSizes[16],
+  },
+  inputMultiline: { minHeight: MIN_TOUCH * 2 },
+  /** Celdas de la tabla de líneas y campos pequeños de las tarjetas de línea. */
+  inputLinea: {
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    fontSize: fontSizes[16],
+  },
+  boton: {
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  botonTexto: { fontSize: FONT.comodo.body },
+  /** Botón de solo icono (borrar línea, acciones de adjunto). */
+  iconoBoton: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fila: { minHeight: MIN_TOUCH },
 });

@@ -1,4 +1,4 @@
-import { View, Text, TextInput, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { InputFecha } from '../../../components/InputFecha';
 import { CampoIdDocumentoFacturaRecibida } from '../../../components/CampoIdDocumentoFacturaRecibida';
@@ -11,7 +11,7 @@ import { etiquetaPlazo, textoEstadoVencimiento } from '../../../utils/plazoVenci
 import { fechaEmisionMaximaPermitidaIso } from '../../../lib/fechaEmisionLimite';
 import { colors, statusColors } from '../../../constants/theme';
 import { useFacturaDetalleModel } from './FacturaDetalleContext';
-import { styles } from './facturaDetalleStyles';
+import { styles, tactil } from './facturaDetalleStyles';
 
 export function FacturaDetalleDatos() {
   const {
@@ -62,6 +62,10 @@ export function FacturaDetalleDatos() {
   } = useFacturaDetalleModel();
 
   // Columnas según el ancho del formulario (no de la ventana): 3 en escritorio, 2 en tablet, 1 en móvil.
+  const etiqueta = [styles.label, layout.compacto && tactil.label];
+  const entrada = [styles.input, layout.compacto && tactil.input];
+  // Fechas: en tablet y móvil, mismo alto y texto de 16 px que el resto de campos.
+  const estiloFecha = layout.compacto ? StyleSheet.flatten([styles.input, tactil.input]) : undefined;
   const campo = {
     flexBasis: layout.columnasDatos === 3 ? '31.5%' : layout.columnasDatos === 2 ? '48%' : '100%',
   } as const;
@@ -72,32 +76,35 @@ export function FacturaDetalleDatos() {
       <View style={[styles.formGrid, layout.columnasDatos > 1 && styles.formGridWide]}>
         {/* Serie */}
         <View style={[styles.field, campo]}>
-          <Text style={styles.label}>Serie {esVenta ? '*' : ''}</Text>
-          <View style={styles.pickerWrap}>
-            {seriesFiltradas.length === 0 ? (
-              <Text style={styles.pickerPlaceholder}>Sin series disponibles</Text>
-            ) : (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                {seriesFiltradas.map((s) => (
-                  <TouchableOpacity
-                    key={s.serie}
-                    style={[styles.chip, serie === s.serie && styles.chipActive]}
-                    onPress={() => esEditable && setSerie(s.serie)}
-                    disabled={!esEditable}
-                  >
-                    <Text style={[styles.chipText, serie === s.serie && styles.chipTextActive]}>
-                      {s.serie} – {s.descripcion}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            )}
-          </View>
+          <Text style={etiqueta}>Serie {esVenta ? '*' : ''}</Text>
+          {seriesFiltradas.length === 0 ? (
+            <Text style={styles.pickerPlaceholder}>Sin series disponibles</Text>
+          ) : esEditable ? (
+            <SelectorDesplegable
+              icono="tag"
+              tituloLista="Serie"
+              iconoLista="tag"
+              accessibilityLabel="Serie"
+              valorId={serie}
+              placeholder="Selecciona una serie"
+              opciones={seriesFiltradas.map((s) => ({ id: s.serie, titulo: `${s.serie} – ${s.descripcion}` }))}
+              onSeleccionar={setSerie}
+            />
+          ) : (
+            <Text style={styles.readOnlyInline}>
+              {serie
+                ? (() => {
+                    const s = seriesFiltradas.find((x) => x.serie === serie);
+                    return s ? `${s.serie} – ${s.descripcion}` : serie;
+                  })()
+                : '—'}
+            </Text>
+          )}
         </View>
 
         {/* Nº Factura */}
         <View style={[styles.field, campo]}>
-          <Text style={styles.label}>Nº de factura</Text>
+          <Text style={etiqueta}>Nº de factura</Text>
           {numeroProvisionalVenta ? (
             <>
               <Text style={styles.numeroFacturaProvisional}>Provisional</Text>
@@ -124,10 +131,11 @@ export function FacturaDetalleDatos() {
 
         {/* Fecha emisión */}
         <View style={[styles.field, campo]}>
-          <Text style={styles.label}>Fecha emisión *</Text>
+          <Text style={etiqueta}>Fecha emisión *</Text>
           <InputFecha
             valueIso={fechaEmision}
             onChangeIso={setFechaEmision}
+            style={estiloFecha}
             placeholder="dd/mm/aaaa"
             editable={esEditable}
             maxIso={modo === 'crear' ? fechaEmisionMaximaPermitidaIso() : undefined}
@@ -136,14 +144,14 @@ export function FacturaDetalleDatos() {
 
         {/* Fecha operación */}
         <View style={[styles.field, campo]}>
-          <Text style={styles.label}>Fecha operación</Text>
-          <InputFecha valueIso={fechaOperacion} onChangeIso={setFechaOperacion} placeholder="dd/mm/aaaa" editable={esEditable} />
+          <Text style={etiqueta}>Fecha operación</Text>
+          <InputFecha valueIso={fechaOperacion} onChangeIso={setFechaOperacion} placeholder="dd/mm/aaaa" editable={esEditable} style={estiloFecha} />
         </View>
 
         {/* Fecha vencimiento */}
         <View style={[styles.field, campo]}>
-          <Text style={styles.label}>Fecha vencimiento</Text>
-          <InputFecha valueIso={fechaVencimiento} onChangeIso={onChangeFechaVencimiento} placeholder="dd/mm/aaaa" editable={esEditable} />
+          <Text style={etiqueta}>Fecha vencimiento</Text>
+          <InputFecha valueIso={fechaVencimiento} onChangeIso={onChangeFechaVencimiento} placeholder="dd/mm/aaaa" editable={esEditable} style={estiloFecha} />
           {tipo === 'IN' && plazoProveedorDias != null ? (
             vencimientoSegunProveedor && fechaVencimiento === vencimientoSegunProveedor ? (
               <Text style={styles.vencHint}>Según plazo del proveedor: {etiquetaPlazo(plazoProveedorDias)}</Text>
@@ -170,7 +178,7 @@ export function FacturaDetalleDatos() {
         {/* Condiciones + forma de pago: una fila, ambos desplegables */}
         <View style={[styles.field, styles.fieldCondFormaRow]}>
           <View style={styles.condFormaCol}>
-            <Text style={styles.label}>Condiciones de pago</Text>
+            <Text style={etiqueta}>Condiciones de pago</Text>
             {esEditable ? (
               <SelectorDesplegable
                 icono="event"
@@ -185,7 +193,7 @@ export function FacturaDetalleDatos() {
             )}
           </View>
           <View style={styles.condFormaCol}>
-            <Text style={styles.label}>Forma de pago</Text>
+            <Text style={etiqueta}>Forma de pago</Text>
             {esEditable ? (
               <SelectorDesplegable
                 icono="payments"
@@ -205,9 +213,9 @@ export function FacturaDetalleDatos() {
         {tipo === 'IN' && (
           <>
             <View style={[styles.field, campo]}>
-              <Text style={styles.label}>Nº factura proveedor</Text>
+              <Text style={etiqueta}>Nº factura proveedor</Text>
               <TextInput
-                style={styles.input}
+                style={entrada}
                 value={numFacturaProveedor}
                 onChangeText={setNumFacturaProveedor}
                 placeholder="Referencia del proveedor"
@@ -216,9 +224,9 @@ export function FacturaDetalleDatos() {
               />
             </View>
             <View style={[styles.field, campo]}>
-              <Text style={styles.label}>Fecha contabilización</Text>
+              <Text style={etiqueta}>Fecha contabilización</Text>
               <TextInput
-                style={[styles.input, styles.inputReadOnly]}
+                style={[entrada, styles.inputReadOnly]}
                 value={textoFechaContabilizacionGasto({
                   fechaContabilizacion: fechaContabilizacionIso,
                   contabilizadoPor,
@@ -247,28 +255,25 @@ export function FacturaDetalleDatos() {
 
         {/* Local */}
         <View style={[styles.field, campo]}>
-          <Text style={styles.label}>Local</Text>
-          <View style={styles.pickerWrap}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <TouchableOpacity
-                style={[styles.chip, !localId && styles.chipActive]}
-                onPress={() => esEditable && setLocalId('')}
-                disabled={!esEditable}
-              >
-                <Text style={[styles.chipText, !localId && styles.chipTextActive]}>Sin local</Text>
-              </TouchableOpacity>
-              {locales.map((l) => (
-                <TouchableOpacity
-                  key={l.id_local}
-                  style={[styles.chip, localId === l.id_local && styles.chipActive]}
-                  onPress={() => esEditable && setLocalId(l.id_local)}
-                  disabled={!esEditable}
-                >
-                  <Text style={[styles.chipText, localId === l.id_local && styles.chipTextActive]}>{l.nombre}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
+          <Text style={etiqueta}>Local</Text>
+          {esEditable ? (
+            <SelectorDesplegable
+              icono="storefront"
+              tituloLista="Local"
+              iconoLista="storefront"
+              accessibilityLabel="Local"
+              valorId={localId}
+              opciones={[
+                { id: '', titulo: 'Sin local' },
+                ...locales.map((l) => ({ id: l.id_local, titulo: l.nombre })),
+              ]}
+              onSeleccionar={setLocalId}
+            />
+          ) : (
+            <Text style={styles.readOnlyInline}>
+              {locales.find((l) => l.id_local === localId)?.nombre ?? 'Sin local'}
+            </Text>
+          )}
         </View>
 
         {/* Es abono: en ventas el total solo puede ser negativo si el documento es un abono */}
@@ -304,9 +309,9 @@ export function FacturaDetalleDatos() {
 
         {/* Observaciones */}
         <View style={[styles.field, styles.fieldFull]}>
-          <Text style={styles.label}>Observaciones</Text>
+          <Text style={etiqueta}>Observaciones</Text>
           <TextInput
-            style={[styles.input, styles.inputMultiline]}
+            style={[entrada, styles.inputMultiline, layout.compacto && tactil.inputMultiline]}
             value={observaciones}
             onChangeText={setObservaciones}
             placeholder="Notas internas o para el cliente…"

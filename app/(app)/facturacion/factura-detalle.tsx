@@ -77,10 +77,16 @@ export default function FacturaDetalleScreen() {
   const [visorOculto, setVisorOculto] = useState(false);
   const [hojaAbierta, setHojaAbierta] = useState(false);
 
-  /** Primer adjunto que se puede pintar (PDF o imagen) en una factura recibida ya guardada. */
+  const [adjuntoElegido, setAdjuntoElegido] = useState<string | null>(null);
+
+  /**
+   * Adjunto que se pinta en el visor (PDF o imagen) en una factura recibida ya guardada: el que el
+   * usuario ha pulsado en la lista de adjuntos o, si no, el primero que se pueda ver.
+   */
   const documento = useMemo<DocumentoFactura | null>(() => {
     if (tipo !== 'IN' || modo !== 'editar') return null;
-    const adj = adjuntos.find((a) => a.tipo?.includes('pdf') || a.tipo?.startsWith('image'));
+    const sePuedeVer = (a: { tipo?: string }) => !!(a.tipo?.includes('pdf') || a.tipo?.startsWith('image'));
+    const adj = adjuntos.find((a) => a.id === adjuntoElegido && sePuedeVer(a)) ?? adjuntos.find(sePuedeVer);
     if (!adj) return null;
     return {
       id: adj.id,
@@ -88,7 +94,7 @@ export default function FacturaDetalleScreen() {
       tipo: adj.tipo,
       version: `${adj.fileKey}|${adj.subido_en}|${adj.size}`,
     };
-  }, [tipo, modo, adjuntos]);
+  }, [tipo, modo, adjuntos, adjuntoElegido]);
 
   const layout = calcularLayoutFactura({
     anchoContenido,
@@ -124,6 +130,16 @@ export default function FacturaDetalleScreen() {
           return;
         }
         if (layout.cabeVisorEnColumna) setVisorOculto((v) => !v);
+        else setHojaAbierta(true);
+      },
+      abrirAdjunto: (id: string) => {
+        // App nativa: sin visor, se descarga/comparte el adjunto pulsado.
+        if (!soportaVisor) {
+          void descargarAdjunto(id);
+          return;
+        }
+        setAdjuntoElegido(id);
+        if (layout.cabeVisorEnColumna) setVisorOculto(false);
         else setHojaAbierta(true);
       },
       cerrarHoja: () => setHojaAbierta(false),

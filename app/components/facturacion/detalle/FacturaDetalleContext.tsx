@@ -18,6 +18,8 @@ export type VisorFactura = {
    * (web) o descarga/comparte el archivo (app).
    */
   alternar: () => void;
+  /** Pulsar un adjunto de la lista: lo muestra en el visor (web) o lo descarga/comparte (app). */
+  abrirAdjunto: (id: string) => void;
   cerrarHoja: () => void;
 };
 

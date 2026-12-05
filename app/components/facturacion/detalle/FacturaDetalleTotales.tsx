@@ -5,6 +5,7 @@ import { styles } from './facturaDetalleStyles';
 
 export function FacturaDetalleTotales() {
   const {
+    layout,
     totales,
     modo,
     totalCobrado,
@@ -13,8 +14,10 @@ export function FacturaDetalleTotales() {
   } = useFacturaDetalleModel();
 
   return (
-    <View style={styles.totalesWrap}>
+    // Escritorio: bloque a la derecha, bajo la columna de importes. Tablet y móvil: a todo el ancho.
+    <View style={[styles.totalesWrap, layout.compacto && { alignItems: 'stretch' }]}>
       <ResumenTotales
+        comodo={layout.compacto}
         base_imponible={totales.base_imponible}
         total_iva={totales.total_iva}
         total_retencion={totales.total_retencion}

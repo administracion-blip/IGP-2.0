@@ -15,6 +15,8 @@ type Props = {
   saldo_pendiente?: number;
   exceso_pendiente?: number;
   compact?: boolean;
+  /** Tablet/móvil: texto más grande y a todo el ancho. */
+  comodo?: boolean;
 };
 
 export function ResumenTotales({
@@ -28,15 +30,16 @@ export function ResumenTotales({
   saldo_pendiente,
   exceso_pendiente,
   compact,
+  comodo,
 }: Props) {
   const exceso = Number(exceso_pendiente) || 0;
   return (
-    <View style={[styles.wrap, compact && styles.wrapCompact]}>
-      <Row label="Base imponible" value={base_imponible} />
+    <View style={[styles.wrap, compact && styles.wrapCompact, comodo && styles.wrapComodo]}>
+      <Row comodo={comodo} label="Base imponible" value={base_imponible} />
       {desglose_iva && desglose_iva.length > 0 && desglose_iva.map((d) => (
         <Row key={d.tipo_iva} label={`IVA ${d.tipo_iva}% (s/ ${formatMoneda(d.base)})`} value={d.iva} />
       ))}
-      {(!desglose_iva || desglose_iva.length === 0) && <Row label="IVA" value={total_iva} />}
+      {(!desglose_iva || desglose_iva.length === 0) && <Row comodo={comodo} label="IVA" value={total_iva} />}
       {desglose_retencion && desglose_retencion.length > 0
         ? desglose_retencion.map((d) => (
             <Row
@@ -46,17 +49,18 @@ export function ResumenTotales({
               negative
             />
           ))
-        : total_retencion > 0 && <Row label="Retención" value={-total_retencion} negative />}
+        : total_retencion > 0 && <Row comodo={comodo} label="Retención" value={-total_retencion} negative />}
       <View style={styles.divider} />
-      <Row label="TOTAL" value={total_factura} bold />
-      {total_cobrado != null && total_cobrado > 0 && <Row label="Cobrado" value={total_cobrado} positive />}
-      {saldo_pendiente != null && saldo_pendiente > 0 && <Row label="Pendiente" value={saldo_pendiente} warning />}
-      {exceso > 0.001 && <Row label="Exceso pendiente" value={exceso} warning />}
+      <Row comodo={comodo} label="TOTAL" value={total_factura} bold />
+      {total_cobrado != null && total_cobrado > 0 && <Row comodo={comodo} label="Cobrado" value={total_cobrado} positive />}
+      {saldo_pendiente != null && saldo_pendiente > 0 && <Row comodo={comodo} label="Pendiente" value={saldo_pendiente} warning />}
+      {exceso > 0.001 && <Row comodo={comodo} label="Exceso pendiente" value={exceso} warning />}
     </View>
   );
 }
 
-function Row({ label, value, bold, negative, positive, warning }: {
+function Row({ label, value, bold, negative, positive, warning, comodo }: {
+  comodo?: boolean;
   label: string;
   value: number;
   bold?: boolean;
@@ -67,8 +71,8 @@ function Row({ label, value, bold, negative, positive, warning }: {
   const color = negative ? '#dc2626' : positive ? '#059669' : warning ? '#b45309' : '#334155';
   return (
     <View style={styles.row}>
-      <Text style={[styles.label, bold && styles.labelBold]}>{label}</Text>
-      <Text style={[styles.value, bold && styles.valueBold, { color }]}>{formatMoneda(value)}</Text>
+      <Text style={[styles.label, bold && styles.labelBold, comodo && styles.labelComodo]}>{label}</Text>
+      <Text style={[styles.value, bold && styles.valueBold, comodo && styles.valueComodo, { color }]}>{formatMoneda(value)}</Text>
     </View>
   );
 }
@@ -83,6 +87,13 @@ const styles = StyleSheet.create({
     gap: 4,
     minWidth: 240,
   },
+  wrapComodo: {
+    minWidth: 0,
+    alignSelf: 'stretch',
+    padding: 16,
+  },
+  labelComodo: { fontSize: 14 },
+  valueComodo: { fontSize: 14 },
   wrapCompact: {
     padding: 8,
     minWidth: 180,
