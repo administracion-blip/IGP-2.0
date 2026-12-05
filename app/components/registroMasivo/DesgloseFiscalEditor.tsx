@@ -23,6 +23,8 @@ const btnFueraTabProps =
  * para que el usuario pueda empezar a teclear sin tener que pulsar "añadir".
  * Esa línea inicial se considera parte de las líneas activas y se propaga al
  * `onChange` cuando se modifica.
+ * Montar el editor con filas ya leídas no llama a `onChange`: la cuota se muestra
+ * tal cual y el total de la factura no se recalcula hasta que el usuario edita.
  */
 export function DesgloseFiscalEditor({
   lineas,
@@ -105,7 +107,7 @@ export function DesgloseFiscalEditor({
                 {...btnFueraTabProps}
               >
                 <Text style={[styles.desgloseTipoText, esRet && { color: '#dc2626' }]}>
-                  {esRet ? 'Retención' : 'IVA'}
+                  {esRet ? 'Retención' : L.tipo === 'recargo_equivalencia' ? 'R.E.' : 'IVA'}
                 </Text>
                 <MaterialIcons name="swap-horiz" size={12} color={esRet ? '#dc2626' : '#0369a1'} />
               </TouchableOpacity>

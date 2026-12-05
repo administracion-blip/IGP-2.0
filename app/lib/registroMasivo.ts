@@ -192,6 +192,53 @@ export function metodoExtraccionLabel(m: string | undefined): string {
   return m;
 }
 
+const TIPOS_DESGLOSE = new Set<LineaDesglose['tipo']>(['iva', 'retencion', 'recargo_equivalencia']);
+
+/**
+ * Filas de IVA que ya leyó el OCR, sin recalcular la cuota.
+ * Una lista vacía o un tipo desconocido no inventa una fila.
+ */
+export function lineasDesgloseDesdeOcr(raw: unknown): LineaDesglose[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LineaDesglose[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const tipo = String(row.tipo || '').toLowerCase();
+    if (!TIPOS_DESGLOSE.has(tipo as LineaDesglose['tipo'])) continue;
+    const base = round2(Number(row.base) || 0);
+    const cuota = round2(Number(row.cuota) || 0);
+    if (!(base > 0) && !(cuota > 0)) continue;
+    const pctRaw = row.porcentaje;
+    const pctNum = pctRaw == null || pctRaw === '' ? null : round2(Number(pctRaw));
+    const linea: LineaDesglose = {
+      tipo: tipo as LineaDesglose['tipo'],
+      base,
+      porcentaje: pctNum != null && Number.isFinite(pctNum) ? pctNum : null,
+      cuota,
+    };
+    if (row.origen != null && String(row.origen).trim()) linea.origen = String(row.origen);
+    out.push(linea);
+  }
+  return out;
+}
+
+/** Las filas del paso actual, o las de la extracción si este paso no trae ninguna. */
+export function lineasDesgloseDelPayload(d: {
+  desglose_impuestos?: unknown;
+  extraction_snapshot?: unknown;
+}): LineaDesglose[] {
+  const directas = lineasDesgloseDesdeOcr(d.desglose_impuestos);
+  if (directas.length > 0) return directas;
+  const snap = d.extraction_snapshot;
+  if (snap && typeof snap === 'object') {
+    return lineasDesgloseDesdeOcr(
+      (snap as { desglose_impuestos?: unknown }).desglose_impuestos,
+    );
+  }
+  return [];
+}
+
 /**
  * `true` si el desglose tiene varios tramos (más de una línea, retención,
  * recargo de equivalencia, o un total de R.E. > 0). En ese caso no tiene

@@ -40,6 +40,7 @@ import {
   empresasCatalogoProveedor,
   esDesgloseMulti,
   fingerprintCheckDuplicados,
+  lineasDesgloseDelPayload,
   identidadDuplicados,
   limpiarProveedorSiCoincideSociedad,
   mergeReconciliacion,
@@ -178,7 +179,8 @@ function borradorDesdeOcrHandoff(
   const base0 = Number(d.base_imponible) || 0;
   const iva0 = Number(d.total_iva) || 0;
   const ret0 = typeof d.retencion === 'number' ? d.retencion : 0;
-  const pct0 = derivarPctDesdeImportes(base0, iva0, ret0, d as never);
+  const filas = lineasDesgloseDelPayload(d);
+  const pct0 = derivarPctDesdeImportes(base0, iva0, ret0, { ...d, desglose_impuestos: filas } as never);
   const confianza = (d.confianza && typeof d.confianza === 'object'
     ? d.confianza
     : {}) as Borrador['confianza'];
@@ -197,7 +199,7 @@ function borradorDesdeOcrHandoff(
           base_imponible_total: Number(d.base_imponible_total) || base0,
           recargo_equivalencia_total: Number(d.recargo_equivalencia_total) || 0,
         }),
-    desglose_impuestos: [],
+    desglose_impuestos: filas,
   };
   return {
     idx,
@@ -231,7 +233,7 @@ function borradorDesdeOcrHandoff(
     recargo_equivalencia_total: typeof d.recargo_equivalencia_total === 'number'
       ? d.recargo_equivalencia_total
       : 0,
-    desglose_impuestos: [],
+    desglose_impuestos: filas,
     total_factura: Number(d.total_factura) || 0,
     observaciones: '',
     confianza,
@@ -735,6 +737,7 @@ export default function RegistroMasivoScreen() {
             }
           }
 
+          const filas = lineasDesgloseDelPayload(d);
           const extSnap = {
             ...(d.extraction_snapshot || {
               proveedor_cif: d.proveedor_cif || '',
@@ -748,12 +751,12 @@ export default function RegistroMasivoScreen() {
               base_imponible_total: d.base_imponible_total ?? d.base_imponible ?? 0,
               recargo_equivalencia_total: d.recargo_equivalencia_total ?? 0,
             }),
-            desglose_impuestos: [],
+            desglose_impuestos: filas,
           };
           const base0 = d.base_imponible || 0;
           const iva0 = d.total_iva || 0;
           const ret0 = typeof d.retencion === 'number' ? d.retencion : 0;
-          const pct0 = derivarPctDesdeImportes(base0, iva0, ret0, d);
+          const pct0 = derivarPctDesdeImportes(base0, iva0, ret0, { ...d, desglose_impuestos: filas });
           const idxNuevo = nextIdxRef.current;
           nextIdxRef.current += 1;
           nuevos.push({
@@ -778,7 +781,7 @@ export default function RegistroMasivoScreen() {
             total_iva: iva0,
             retencion: ret0,
             recargo_equivalencia_total: typeof d.recargo_equivalencia_total === 'number' ? d.recargo_equivalencia_total : 0,
-            desglose_impuestos: [],
+            desglose_impuestos: filas,
             total_factura: d.total_factura || 0,
             observaciones: '',
             confianza: d.confianza || {},
