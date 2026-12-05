@@ -116,20 +116,23 @@ async function conAvisos(fn) {
 
 // ─── GET /agora/closeouts ───
 
+// El listado exige fechas: los cierres sembrados son del 2026-10-01.
+const CIERRES = '/api/agora/closeouts?desde=2026-10-01&hasta=2026-10-31';
+
 test('closeouts: sin cierres.ver, 403 (Local no entra a Cierres teóricos)', async () => {
   montar();
-  const r = await get('/api/agora/closeouts', LOCAL_PARIPE);
+  const r = await get(CIERRES, LOCAL_PARIPE);
   assert.equal(r.status, 403);
   assert.equal(r.body.error, 'Permiso insuficiente');
 });
 
 test('closeouts en observar: todo, con aviso del local ajeno', async () => {
   montar();
-  const { r, avisos } = await conAvisos(() => get('/api/agora/closeouts', SUPER_PARIPE));
+  const { r, avisos } = await conAvisos(() => get(CIERRES, SUPER_PARIPE));
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.closeouts.map((c) => c.PK).sort(), ['101', '202']);
   assert.deepEqual(avisos, [{ ruta: '/api/agora/closeouts', usuario: '000051', locales: ['202'] }]);
-  const ajeno = await conAvisos(() => get('/api/agora/closeouts?workplaceId=202', SUPER_PARIPE));
+  const ajeno = await conAvisos(() => get(`${CIERRES}&workplaceId=202`, SUPER_PARIPE));
   assert.equal(ajeno.r.status, 200);
   assert.equal(ajeno.avisos.length, 1);
 });
@@ -137,12 +140,12 @@ test('closeouts en observar: todo, con aviso del local ajeno', async () => {
 test('closeouts en bloquear: solo el propio local; workplaceId ajeno 403', async () => {
   montar();
   modo('bloquear');
-  const r = await get('/api/agora/closeouts', SUPER_PARIPE);
+  const r = await get(CIERRES, SUPER_PARIPE);
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.closeouts.map((c) => c.PK), ['101']);
-  assert.equal((await get('/api/agora/closeouts?workplaceId=202', SUPER_PARIPE)).status, 403);
-  assert.equal((await get('/api/agora/closeouts?workplaceId=101', SUPER_PARIPE)).status, 200);
-  const oficina = await get('/api/agora/closeouts', OFICINA);
+  assert.equal((await get(`${CIERRES}&workplaceId=202`, SUPER_PARIPE)).status, 403);
+  assert.equal((await get(`${CIERRES}&workplaceId=101`, SUPER_PARIPE)).status, 200);
+  const oficina = await get(CIERRES, OFICINA);
   assert.equal(oficina.body.closeouts.length, 2);
 });
 
