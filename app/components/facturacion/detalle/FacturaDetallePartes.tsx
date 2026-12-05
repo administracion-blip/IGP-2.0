@@ -5,7 +5,7 @@ import { styles } from './facturaDetalleStyles';
 
 export function FacturaDetallePartes() {
   const {
-    isWide,
+    layout,
     esVenta,
     emisorSearch,
     emisorNombre,
@@ -59,10 +59,16 @@ export function FacturaDetallePartes() {
     empresaIban,
   } = useFacturaDetalleModel();
 
-  return (
-    <View style={[styles.empresaRow, !isWide && { flexDirection: 'column' }]}>
-      {/* EMISOR (OUT) o Empresa GRUPO PARIPE (IN) */}
-      <View style={[styles.section, { flex: 1, zIndex: 110, overflow: 'visible' } as any]}>
+  // En recibidas el proveedor va primero (es lo que se coteja con el documento) y la sociedad
+  // del grupo despuÃ©s. En emitidas se queda Emisor â†’ Receptor. El bloque de arriba lleva el
+  // zIndex mayor para que su desplegable quede por encima del de abajo.
+  const proveedorPrimero = !esVenta;
+  const zEmisor = proveedorPrimero ? 100 : 110;
+  const zContraparte = proveedorPrimero ? 110 : 100;
+
+  // EMISOR (OUT) o Empresa GRUPO PARIPE (IN)
+  const bloqueEmisor = (
+      <View style={[styles.section, styles.parte, { zIndex: zEmisor, overflow: 'visible' } as any]}>
         <Text style={styles.sectionTitle}>{esVenta ? 'Emisor *' : 'Empresa *'}</Text>
         {!esVenta ? (
           <Text style={styles.sectionHint}>Solo sociedades con sede GRUPO PARIPE (receptora del gasto)</Text>
@@ -113,8 +119,11 @@ export function FacturaDetallePartes() {
         ) : null}
       </View>
 
-      {/* RECEPTOR (OUT) o Proveedor (IN) */}
-      <View style={[styles.section, { flex: 1, zIndex: 100, overflow: 'visible' } as any]}>
+  );
+
+  // RECEPTOR (OUT) o Proveedor (IN)
+  const bloqueContraparte = (
+      <View style={[styles.section, styles.parte, { zIndex: zContraparte, overflow: 'visible' } as any]}>
         <Text style={styles.sectionTitle}>{esVenta ? 'Receptor *' : 'Proveedor *'}</Text>
         <View style={styles.empresaSelector}>
           <TextInput
@@ -161,6 +170,17 @@ export function FacturaDetallePartes() {
           </View>
         ) : null}
       </View>
+  );
+
+  return (
+    <View
+      style={[
+        styles.empresaRow,
+        !layout.partesEnColumnas && { flexDirection: 'column' },
+      ]}
+    >
+      {proveedorPrimero ? bloqueContraparte : bloqueEmisor}
+      {proveedorPrimero ? bloqueEmisor : bloqueContraparte}
     </View>
   );
 }

@@ -34,7 +34,6 @@ import {
 } from '../utils/plazoVencimiento';
 import { errorFechaEmisionDemasiadoFutura } from '../lib/fechaEmisionLimite';
 import { useLocalToast, detectToastType } from '../components/Toast';
-import { useBreakpoint } from './useBreakpoint';
 import { useConfirmar } from './useConfirmar';
 import { apiFetch, errorMessage } from '../utils/api';
 import { mismoId6 } from '../utils/idFormat';
@@ -77,8 +76,6 @@ export function useFacturaDetalle() {
   const facturaId = params.id ?? '';
   const router = useRouter();
   const { user, hasPermiso } = useAuth();
-  const { isPhone } = useBreakpoint();
-  const isWide = !isPhone;
 
   const esVenta = tipo === 'OUT';
   const backPath = esVenta ? '/facturacion/facturas-venta' : '/facturacion/facturas-gasto';
@@ -1216,8 +1213,6 @@ export function useFacturaDetalle() {
     facturaId,
     router,
     hasPermiso,
-    isPhone,
-    isWide,
     esVenta,
     backPath,
     loading,

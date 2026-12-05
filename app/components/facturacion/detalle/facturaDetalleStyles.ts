@@ -255,6 +255,10 @@ export const styles = StyleSheet.create({
     zIndex: 100,
     overflow: 'visible' as const,
   },
+  /** Cada una de las dos partes (sociedad / contraparte) reparte el ancho a partes iguales. */
+  parte: {
+    flex: 1,
+  },
   empresaSelector: {
     position: 'relative' as const,
     zIndex: 100,

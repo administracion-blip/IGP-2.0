@@ -12,7 +12,7 @@ export function FacturaDetalleLineas() {
     esEditable,
     addLinea,
     openProductModal,
-    isWide,
+    layout,
     lineas,
     updateLinea,
     removeLinea,
@@ -36,7 +36,7 @@ export function FacturaDetalleLineas() {
       )}
 
       {/* Column headers */}
-      {isWide && (
+      {layout.lineasEnTabla && (
         <View style={styles.lineaHeaderRow}>
           <Text style={[styles.lineaHeaderCell, { flex: 3, textAlign: 'left', paddingLeft: 6 }]}>Descripción</Text>
           <Text style={[styles.lineaHeaderCell, { flex: 1 }]}>Cant.</Text>
@@ -52,7 +52,7 @@ export function FacturaDetalleLineas() {
 
       {lineas.map((linea, idx) => {
         const calc = calcularLinea(linea);
-        return isWide ? (
+        return layout.lineasEnTabla ? (
           <View key={idx} style={styles.lineaRow}>
             <TextInput
               style={[styles.lineaInput, { flex: 3, textAlign: 'left' }]}

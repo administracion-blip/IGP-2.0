@@ -15,7 +15,7 @@ import { styles } from './facturaDetalleStyles';
 
 export function FacturaDetalleDatos() {
   const {
-    isWide,
+    layout,
     esVenta,
     seriesFiltradas,
     serie,
@@ -39,7 +39,6 @@ export function FacturaDetalleDatos() {
     vencimientoSegunProveedor,
     vencimientoManual,
     aplicarPlazoProveedor,
-    isPhone,
     estadoVencimientoIn,
     condicionesPago,
     onSeleccionarCondicionesPago,
@@ -62,12 +61,17 @@ export function FacturaDetalleDatos() {
     avisoAbono,
   } = useFacturaDetalleModel();
 
+  // Columnas según el ancho del formulario (no de la ventana): 3 en escritorio, 2 en tablet, 1 en móvil.
+  const campo = {
+    flexBasis: layout.columnasDatos === 3 ? '31.5%' : layout.columnasDatos === 2 ? '48%' : '100%',
+  } as const;
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Datos de la factura</Text>
-      <View style={[styles.formGrid, isWide && styles.formGridWide]}>
+      <View style={[styles.formGrid, layout.columnasDatos > 1 && styles.formGridWide]}>
         {/* Serie */}
-        <View style={styles.field}>
+        <View style={[styles.field, campo]}>
           <Text style={styles.label}>Serie {esVenta ? '*' : ''}</Text>
           <View style={styles.pickerWrap}>
             {seriesFiltradas.length === 0 ? (
@@ -92,7 +96,7 @@ export function FacturaDetalleDatos() {
         </View>
 
         {/* Nº Factura */}
-        <View style={styles.field}>
+        <View style={[styles.field, campo]}>
           <Text style={styles.label}>Nº de factura</Text>
           {numeroProvisionalVenta ? (
             <>
@@ -113,13 +117,13 @@ export function FacturaDetalleDatos() {
         </View>
 
         {mostrarIdFactura ? (
-          <View style={styles.field}>
+          <View style={[styles.field, campo]}>
             <CampoIdFactura idFactura={facturaId} />
           </View>
         ) : null}
 
         {/* Fecha emisión */}
-        <View style={styles.field}>
+        <View style={[styles.field, campo]}>
           <Text style={styles.label}>Fecha emisión *</Text>
           <InputFecha
             valueIso={fechaEmision}
@@ -131,13 +135,13 @@ export function FacturaDetalleDatos() {
         </View>
 
         {/* Fecha operación */}
-        <View style={styles.field}>
+        <View style={[styles.field, campo]}>
           <Text style={styles.label}>Fecha operación</Text>
           <InputFecha valueIso={fechaOperacion} onChangeIso={setFechaOperacion} placeholder="dd/mm/aaaa" editable={esEditable} />
         </View>
 
         {/* Fecha vencimiento */}
-        <View style={styles.field}>
+        <View style={[styles.field, campo]}>
           <Text style={styles.label}>Fecha vencimiento</Text>
           <InputFecha valueIso={fechaVencimiento} onChangeIso={onChangeFechaVencimiento} placeholder="dd/mm/aaaa" editable={esEditable} />
           {tipo === 'IN' && plazoProveedorDias != null ? (
@@ -148,7 +152,7 @@ export function FacturaDetalleDatos() {
                 onPress={() => aplicarPlazoProveedor(plazoProveedorDias)}
                 accessibilityRole="button"
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                style={isPhone ? styles.vencLinkTouch : undefined}
+                style={layout.compacto ? styles.vencLinkTouch : undefined}
               >
                 <Text style={styles.vencLink}>
                   Restablecer según proveedor ({etiquetaPlazo(plazoProveedorDias)})
@@ -200,7 +204,7 @@ export function FacturaDetalleDatos() {
         {/* IN-only fields */}
         {tipo === 'IN' && (
           <>
-            <View style={styles.field}>
+            <View style={[styles.field, campo]}>
               <Text style={styles.label}>Nº factura proveedor</Text>
               <TextInput
                 style={styles.input}
@@ -211,7 +215,7 @@ export function FacturaDetalleDatos() {
                 editable={esEditable}
               />
             </View>
-            <View style={styles.field}>
+            <View style={[styles.field, campo]}>
               <Text style={styles.label}>Fecha contabilización</Text>
               <TextInput
                 style={[styles.input, styles.inputReadOnly]}
@@ -242,7 +246,7 @@ export function FacturaDetalleDatos() {
         )}
 
         {/* Local */}
-        <View style={styles.field}>
+        <View style={[styles.field, campo]}>
           <Text style={styles.label}>Local</Text>
           <View style={styles.pickerWrap}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
