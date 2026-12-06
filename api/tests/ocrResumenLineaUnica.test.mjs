@@ -32,6 +32,20 @@ test('resumen de IVA en una sola línea', () => {
   assert.equal(ivas[0].origen, 'faseD_misma_linea');
 });
 
+test('el resumen de la última página gana a los albaranes', () => {
+  const pagina1 = 'Albaran de entrega\nVino tinto 100,00 21,00 21,00\n';
+  const pagina2 = 'Albaran de entrega\nAgua 200,00 10,00 20,00\n';
+  const pagina3 = 'Linea suelta 100,00 21,00 21,00 BASE IMPONIBLE % IVA 500,00 10,00 50,00\n';
+  const texto = [pagina1, pagina2, pagina3].map((p) => p + '\n').join('');
+  const p = parseTextoFacturaCompleto(texto, { paginas: [pagina1, pagina2, pagina3] });
+  const ivas = filasIva(p);
+  assert.equal(ivas.length, 1);
+  assert.equal(ivas[0].base, 500);
+  assert.equal(ivas[0].porcentaje, 10);
+  assert.equal(ivas[0].cuota, 50);
+  assert.equal(ivas.some((l) => l.base === 100 || l.base === 200), false);
+});
+
 test('la tabla de resumen en la línea siguiente sigue igual', () => {
   const p = parseTextoFacturaCompleto(CASO_TABLA);
   const ivas = filasIva(p);

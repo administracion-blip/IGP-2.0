@@ -472,6 +472,79 @@ function parsePhaseDTablaResumen(rawLines, parseImporteFn, debug) {
   return out;
 }
 
+function mismoTrio(linea, trio) {
+  return (
+    round2(linea.base) === trio.base &&
+    round2(linea.porcentaje) === trio.porcentaje &&
+    round2(linea.cuota) === trio.cuota
+  );
+}
+
+/**
+ * Todos los tríos base + tipo + cuota que cuadran, y cuáles se quedan:
+ * los de después de «BASE IMPONIBLE», o si no hay etiqueta, el bloque del final.
+ */
+function seleccionarTriosCoherentes(text, parseImporteFn) {
+  const raw = String(text || '');
+  const re = new RegExp(
+    `(${AMT_CORE})\\s+(\\d{1,2}[,.]\\d{0,3}|\\d{1,2})\\s+(${AMT_CORE})`,
+    'g',
+  );
+  const todos = [];
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const base = parseImporteFn(m[1]);
+    const pct = parsePct(m[2]);
+    const cuota = parseImporteFn(m[3]);
+    const alrededor = raw.slice(Math.max(0, m.index - 24), m.index + m[0].length + 24);
+    if (!RE_MARKERS.test(alrededor) && cuotaCoherenteConBasePct(base, pct, cuota)) {
+      todos.push({
+        index: m.index,
+        end: m.index + m[0].length,
+        base: round2(base),
+        porcentaje: round2(pct),
+        cuota: round2(cuota),
+      });
+    }
+    const siguiente = m.index + String(m[1]).length;
+    re.lastIndex = siguiente > m.index ? siguiente : m.index + 1;
+  }
+  if (todos.length === 0) return { todos, elegidos: [] };
+
+  const etiquetas = [...raw.matchAll(/\bBASE\s+IMP/gi)];
+  if (etiquetas.length > 0) {
+    const corte = etiquetas[etiquetas.length - 1].index + etiquetas[etiquetas.length - 1][0].length;
+    return { todos, elegidos: todos.filter((t) => t.index >= corte) };
+  }
+
+  const orden = [...todos].sort((a, b) => a.index - b.index);
+  const cola = [orden[orden.length - 1]];
+  for (let i = orden.length - 2; i >= 0; i--) {
+    const hueco = cola[0].index - orden[i].end;
+    if (hueco > 40) break;
+    cola.unshift(orden[i]);
+  }
+  return { todos, elegidos: cola };
+}
+
+function aplicarTriosElegidos(acumulado, todos, elegidos) {
+  const descartado = (linea) =>
+    linea.tipo === 'iva' &&
+    todos.some((t) => !elegidos.some((e) => e.index === t.index) && mismoTrio(linea, t));
+  const out = acumulado.filter((linea) => !descartado(linea));
+  for (const t of elegidos) {
+    if (out.some((linea) => linea.tipo === 'iva' && mismoTrio(linea, t))) continue;
+    out.push({
+      tipo: 'iva',
+      base: t.base,
+      porcentaje: t.porcentaje,
+      cuota: t.cuota,
+      origen: 'trios_resumen',
+    });
+  }
+  return out;
+}
+
 function parsePhaseARegex(raw, parseImporteFn, push) {
   const amt = `(${AMT_CORE})`;
 
@@ -622,6 +695,12 @@ export function parseDesgloseFiscalFromText(text, parseImporteFn = normalizeImpo
     for (const row of fromC) {
       const { _lineIndex, ...rest } = row;
       push(rest);
+    }
+
+    const { todos, elegidos } = seleccionarTriosCoherentes(raw, parseImporteFn);
+    if (todos.length > 0) {
+      const ajustado = aplicarTriosElegidos(acumulado.splice(0, acumulado.length), todos, elegidos);
+      for (const row of ajustado) push(row);
     }
   }
 
