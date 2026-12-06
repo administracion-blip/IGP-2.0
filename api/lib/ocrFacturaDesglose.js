@@ -156,12 +156,24 @@ export function debeUsarAgregadosDesglose(lineas) {
   return false;
 }
 
-function cuotaCoherenteConBasePct(base, pct, cuota) {
+const TIPOS_IVA_REALES = [21, 10, 5, 4];
+const TOLERANCIA_CUOTA = 0.02;
+
+function esTipoIvaReal(pct) {
+  if (pct == null) return false;
+  const r = round2(pct);
+  return TIPOS_IVA_REALES.some((t) => Math.abs(r - t) < 0.001);
+}
+
+function cuotaCuadraEstrecha(base, pct, cuota) {
   if (base <= 0 || pct == null || cuota < 0) return false;
-  if (pct < 0.05 || pct > 35) return false;
   const esperado = round2((base * pct) / 100);
-  const tol = Math.max(0.06, Math.abs(base) * 0.015, Math.abs(esperado) * 0.02);
-  return Math.abs(esperado - cuota) <= tol;
+  return Math.abs(esperado - cuota) <= TOLERANCIA_CUOTA;
+}
+
+function cuotaCoherenteConBasePct(base, pct, cuota) {
+  if (!esTipoIvaReal(pct)) return false;
+  return cuotaCuadraEstrecha(base, pct, cuota);
 }
 
 const RE_LEGAL_PCTS = [5.2, 1.4, 0.5];
@@ -188,7 +200,7 @@ function extraerPorcentajesLinea(line) {
   let m;
   while ((m = re.exec(line)) !== null) {
     const p = parsePct(m[1]);
-    if (p != null && p >= 0.05 && p <= 35) out.push(p);
+    if (p != null && (esTipoIvaReal(p) || esTipoRELegal(p))) out.push(p);
   }
   return [...new Set(out.map((x) => round2(x)))];
 }
@@ -238,7 +250,10 @@ function parsePhaseBLineas(rawLines, parseImporteFn, debug) {
       const base = parseImporteFn(lm[1]);
       const pct = parsePct(lm[2]);
       const cuota = parseImporteFn(lm[3]);
-      if (!Number.isNaN(base) && base > 0 && pct != null && !Number.isNaN(cuota) && cuota >= 0) {
+      const admite =
+        (RE_MARKERS.test(line) && esTipoRELegal(pct) && cuotaCuadraEstrecha(base, pct, cuota)) ||
+        cuotaCoherenteConBasePct(base, pct, cuota);
+      if (admite) {
         candidatos.push({
           tipo: RE_MARKERS.test(line) ? 'recargo_equivalencia' : 'iva',
           base,
@@ -362,13 +377,15 @@ function extraerPctCandidatosFila(line) {
   const explicit = extraerPorcentajesLinea(line);
   pcts.push(...explicit);
 
+  const hayRE = RE_MARKERS.test(line);
   const amtRe = new RegExp(`^(?:${AMT_CORE})$`);
   const tokens = line.split(/[\s\t]+/).filter(Boolean);
   for (const tok of tokens) {
     const cleaned = tok.replace(/%$/, '').trim();
     if (!cleaned || amtRe.test(cleaned)) continue;
     const p = parsePct(cleaned);
-    if (p != null && p >= 1 && p <= 30 && !pcts.includes(round2(p))) {
+    const vale = esTipoIvaReal(p) || (hayRE && esTipoRELegal(p));
+    if (vale && !pcts.includes(round2(p))) {
       pcts.push(round2(p));
     }
   }
@@ -445,9 +462,13 @@ function parsePhaseDTablaResumen(rawLines, parseImporteFn, debug) {
         for (let a = 0; a < amts.length && !found; a++) {
           for (let b = 0; b < amts.length && !found; b++) {
             if (a === b) continue;
-            if (!cuotaCoherenteConBasePct(amts[a], pct, amts[b])) continue;
             const nearRE = RE_MARKERS.test(dataLine) || RE_MARKERS.test(lineas[j - 1] || '');
-            const tipo = nearRE && esTipoRELegal(pct) ? 'recargo_equivalencia' : 'iva';
+            const esRE = nearRE && esTipoRELegal(pct);
+            const cuadra = esRE
+              ? cuotaCuadraEstrecha(amts[a], pct, amts[b])
+              : cuotaCoherenteConBasePct(amts[a], pct, amts[b]);
+            if (!cuadra) continue;
+            const tipo = esRE ? 'recargo_equivalencia' : 'iva';
             out.push({
               tipo,
               base: amts[a],
@@ -578,7 +599,7 @@ function parsePhaseARegex(raw, parseImporteFn, push) {
     const base = parseImporteFn(m[1]);
     const pct = parsePct(m[2]);
     const cuota = parseImporteFn(m[3]);
-    if (Number.isNaN(base) || base <= 0 || Number.isNaN(cuota) || cuota < 0) continue;
+    if (!cuotaCoherenteConBasePct(base, pct, cuota)) continue;
     push({
       tipo: 'iva',
       base,
@@ -598,7 +619,7 @@ function parsePhaseARegex(raw, parseImporteFn, push) {
     const base = parseImporteFn(m[1]);
     const pct = parsePct(m[2]);
     const cuota = parseImporteFn(m[3]);
-    if (Number.isNaN(base) || base <= 0 || Number.isNaN(cuota) || cuota < 0) continue;
+    if (!cuotaCoherenteConBasePct(base, pct, cuota)) continue;
     push({
       tipo: 'iva',
       base,
@@ -638,6 +659,98 @@ function reclasificarREConPorcentajeIlegal(lineas) {
     }
   }
   return lineas;
+}
+
+function totalFacturaEnTexto(raw, parseImporteFn) {
+  const re = /(?:importe\s+total|total\s+factura|total\s+a\s+pagar|\btotal\b)\s*:?\s*([^\n]{0,80})/gi;
+  let ultimo = 0;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const amts = extraerImportesEnOrden(m[1], parseImporteFn);
+    if (amts.length >= 3) {
+      const a = amts[amts.length - 3];
+      const b = amts[amts.length - 2];
+      const c = amts[amts.length - 1];
+      if (Math.abs(round2(a + b) - c) <= TOLERANCIA_CUOTA) {
+        ultimo = c;
+        continue;
+      }
+    }
+    if (amts.length >= 1) ultimo = amts[amts.length - 1];
+  }
+  return ultimo;
+}
+
+/** base + cuota = total, y cuota ÷ base es un tipo de IVA real. Manda la última. */
+function filaLineaTotales(raw, parseImporteFn) {
+  const re = new RegExp(`(${AMT_CORE})\\s+(${AMT_CORE})\\s+(${AMT_CORE})`, 'g');
+  let mejor = null;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const base = parseImporteFn(m[1]);
+    const cuota = parseImporteFn(m[2]);
+    const total = parseImporteFn(m[3]);
+    if (![base, cuota, total].every((n) => Number.isFinite(n))) continue;
+    if (Math.abs(round2(base + cuota) - round2(total)) > TOLERANCIA_CUOTA) continue;
+    const tipo = TIPOS_IVA_REALES.find((t) => cuotaCuadraEstrecha(base, t, cuota));
+    if (tipo == null) continue;
+    const alrededor = raw.slice(Math.max(0, m.index - 48), m.index);
+    if (!/\btotal\b/i.test(alrededor)) continue;
+    mejor = {
+      tipo: 'iva',
+      base: round2(base),
+      porcentaje: tipo,
+      cuota: round2(cuota),
+      origen: 'linea_totales',
+    };
+  }
+  return mejor;
+}
+
+function filasCuadranConTotal(filas, total) {
+  if (!(total > 0) || !Array.isArray(filas) || filas.length === 0) return false;
+  return validarCoherenciaDesglose(filas, total).ok;
+}
+
+function filasDesdeTrios(elegidos) {
+  return elegidos.map((t) => ({
+    tipo: 'iva',
+    base: t.base,
+    porcentaje: t.porcentaje,
+    cuota: t.cuota,
+    origen: 'trios_resumen',
+  }));
+}
+
+/**
+ * Si lo leído no suma el total, se descarta y se prueba la búsqueda general
+ * y la línea de totales. Si nada cuadra, se deja el mejor candidato marcado.
+ */
+function resolverConTotal(filas, raw, parseImporteFn) {
+  const total = totalFacturaEnTexto(raw, parseImporteFn);
+  const retenciones = filas.filter((l) => l.tipo === 'retencion');
+  const totales = filaLineaTotales(raw, parseImporteFn);
+  const { elegidos } = seleccionarTriosCoherentes(raw, parseImporteFn);
+  const general = filasDesdeTrios(elegidos);
+
+  if (!(total > 0)) {
+    return { lineas: filas, aviso: '', total_detectado: 0 };
+  }
+  if (filasCuadranConTotal(filas, total)) {
+    return { lineas: filas, aviso: '', total_detectado: total };
+  }
+  if (totales && filasCuadranConTotal([...retenciones, totales], total)) {
+    return { lineas: [...retenciones, totales], aviso: '', total_detectado: total };
+  }
+  if (filasCuadranConTotal([...retenciones, ...general], total)) {
+    return { lineas: [...retenciones, ...general], aviso: '', total_detectado: total };
+  }
+  const mejor = filas.length > 0 ? filas : general.length > 0 ? general : totales ? [totales] : [];
+  return {
+    lineas: mejor,
+    aviso: mejor.length > 0 ? 'no cuadra con el total' : '',
+    total_detectado: total,
+  };
 }
 
 /**
@@ -705,13 +818,17 @@ export function parseDesgloseFiscalFromText(text, parseImporteFn = normalizeImpo
   }
 
   const deduped = dedupeLineasDesglose(acumulado);
-  const lineas = reclasificarREConPorcentajeIlegal(deduped);
+  const reclasificadas = reclasificarREConPorcentajeIlegal(deduped);
+  const resuelto = resolverConTotal(reclasificadas, raw, parseImporteFn);
+  const lineas = resuelto.lineas;
 
   const meta = {
     desglose_parser_estrategias_usadas: estrategias,
     desglose_lineas_detectadas_raw: debug.lineas_detectadas_raw.slice(0, 80),
     desglose_bloques_candidatos: debug.bloques_candidatos.slice(0, 40),
     desglose_lineas_finales: lineas.length,
+    desglose_aviso: resuelto.aviso,
+    total_detectado: resuelto.total_detectado,
   };
 
   return { lineas, meta };

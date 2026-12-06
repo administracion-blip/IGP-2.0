@@ -104,6 +104,7 @@ IMPORTES (simples)
 - coherencia_importes: true si los importes simples cuadran (tolerancia 1 €) O si usas desglose y cuadra la fórmula de desglose.
 
 DESGLOSE FISCAL (opcional, si hay varios tramos)
+- El cuadro de bases e IVA suele estar al final de la factura. Si el documento tiene varias páginas, está en la última.
 - desglose_impuestos: array de { "tipo": "iva"|"retencion"|"recargo_equivalencia", "base": number, "porcentaje": number|null, "cuota": number }.
 - R.E. siempre tipo recargo_equivalencia, nunca retencion.
 - Si no ves líneas fiables, devuelve [] y no inventes.
@@ -384,9 +385,13 @@ export function mergeExtraccionConIa(datosOriginales, ia) {
     aplicarImportes = true;
   }
 
+  const totalLector = round2(Number(datosOriginales.total_factura) || 0);
+  const valIaContraLector =
+    totalLector > 0 && iaDes.length > 0 ? validarCoherenciaDesglose(iaDes, totalLector) : null;
   const iaDesgloseAceptable =
     iaDes.length > 0 &&
     valIaDes?.ok &&
+    (totalLector <= 0 || valIaContraLector?.ok) &&
     (p('total_factura') >= UMBRAL_CORREGIBLE || p('base_imponible') >= UMBRAL_CORREGIBLE);
 
   const origMulti = debeUsarAgregadosDesglose(origDes);

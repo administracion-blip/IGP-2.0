@@ -657,6 +657,15 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     textoDesglose,
     parseImporte,
   );
+  const avisoDesglose = String(desglose_parse_meta?.desglose_aviso || '');
+  const totalDetectado = Number(desglose_parse_meta?.total_detectado) || 0;
+  if (
+    totalDetectado > 0 &&
+    desglose_impuestos.length > 0 &&
+    validarCoherenciaDesglose(desglose_impuestos, totalDetectado).ok
+  ) {
+    totalFactura = totalDetectado;
+  }
   const usarAgregadosDesglose = debeUsarAgregadosDesglose(desglose_impuestos);
   let recargo_equivalencia_total = 0;
   let base_imponible_total = round2(baseImponible);
@@ -686,8 +695,16 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
       : esperadoSimple;
     importes_coherentes = true;
   }
+  if (
+    desglose_impuestos.length > 0 &&
+    totalFactura > 0 &&
+    validarCoherenciaDesglose(desglose_impuestos, totalFactura).ok
+  ) {
+    importes_coherentes = true;
+  }
   /* Retención solo explícita (regex / desglose); no inferir por diferencia matemática. */
   if (
+    !avisoDesglose &&
     !usarAgregadosDesglose &&
     baseImponible > 0 &&
     totalIva >= 0 &&
@@ -697,6 +714,7 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     totalFactura = round2(baseImponible + totalIva - retencion);
     importes_coherentes = true;
   }
+  if (avisoDesglose) importes_coherentes = false;
 
   const cifsConocidos = new Set(
     [...cifs, proveedor_cif].filter(Boolean).map((c) => normalizeCif(c)).filter(Boolean),
