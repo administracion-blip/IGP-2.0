@@ -7,6 +7,7 @@ import { normalizeCif, cifDigitsOnly, pareceCifNifEspanol } from './empresaCif.j
 import { limpiarIban, validarIban } from './remesas/iban.js';
 import {
   parseDesgloseFiscalFromText,
+  fuenteRegexCuotaRetencion,
   conservarFilasDesglose,
   agregarResumenDesdeDesglose,
   debeUsarAgregadosDesglose,
@@ -542,7 +543,8 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
   let totalIva = 0;
   let retencion = 0;
 
-  const amountCapture = '(\\d{1,3}(?:[.,]\\d{3})*[.,]\\d{2})';
+  const amountInner = '\\d{1,3}(?:[.,]\\d{3})*[.,]\\d{2}';
+  const amountCapture = `(${amountInner})`;
 
   const totalSpecificRegex = new RegExp(
     `(?:total\\s+factura|importe\\s+total|total\\s+a\\s+pagar)[:\\s]*${amountCapture}\\s*€?`,
@@ -558,7 +560,7 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     'gi',
   );
   const retencionRegex = new RegExp(
-    `(?:retenci[oó]n|irpf|cuota\\s*retenci[oó]n|importe\\s*retenci[oó]n|ret\\.?\\s*profesional)[:\\s]*${amountCapture}\\s*€?`,
+    `${fuenteRegexCuotaRetencion(amountInner)}\\s*€?`,
     'gi',
   );
 
@@ -579,7 +581,7 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
   const retencionMatches = [];
   while ((m = retencionRegex.exec(text)) !== null) {
     const v = parseImporte(m[1]);
-    if (!Number.isNaN(v) && v >= 0) retencionMatches.push(v);
+    if (!Number.isNaN(v)) retencionMatches.push(Math.abs(v));
   }
   if (retencionMatches.length > 0) retencion = retencionMatches[retencionMatches.length - 1];
 

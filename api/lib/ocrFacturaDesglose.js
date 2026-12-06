@@ -53,6 +53,19 @@ const RE_MARKERS =
 const AMT_CORE =
   '\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d{1,3}(?:\\.\\d{3})+\\.\\d{2}|\\d+[,.]\\d{2}';
 
+const PALABRA_RETENCION_SRC =
+  'cuota\\s*retenci[oó]n|importe\\s*retenci[oó]n|ret\\.?\\s*profesional|retenci[oó]n|irpf';
+
+/**
+ * Palabra de retención, un hueco corto (IRPF o un %) y el importe, aunque vaya en negativo.
+ * El grupo 1 es el importe, sin el signo.
+ */
+export function fuenteRegexCuotaRetencion(importeSrc) {
+  const hueco =
+    '(?:\\s*(?:irpf|retenci[oó]n|\\(\\s*\\d{1,2}(?:[,.]\\d{1,2})?\\s*%\\s*\\)|\\d{1,2}(?:[,.]\\d{1,2})?\\s*%))*';
+  return `(?:${PALABRA_RETENCION_SRC})${hueco}\\s*:?\\s*-?\\s*(${importeSrc})`;
+}
+
 function parsePct(s) {
   if (s == null || s === '') return null;
   const n = parseFloat(String(s).replace(',', '.'));
@@ -485,15 +498,14 @@ function parsePhaseARegex(raw, parseImporteFn, push) {
     });
   }
 
-  const retLine = new RegExp(
-    `(?:retenci[oó]n|irpf|cuota\\s*retenci[oó]n|importe\\s*retenci[oó]n|ret\\.?\\s*profesional)\\s*:?\\s*${amt}`,
-    'gi',
-  );
+  const retLine = new RegExp(fuenteRegexCuotaRetencion(AMT_CORE), 'gi');
   while ((m = retLine.exec(raw)) !== null) {
     const ctx = raw.slice(Math.max(0, m.index - 30), Math.min(raw.length, m.index + m[0].length + 30));
     if (RE_MARKERS.test(ctx)) continue;
-    const cuota = parseImporteFn(m[1]);
-    if (Number.isNaN(cuota) || cuota < 0) continue;
+    const parsed = parseImporteFn(m[1]);
+    if (!Number.isFinite(parsed)) continue;
+    const cuota = Math.abs(parsed);
+    if (cuota <= 0) continue;
     push({
       tipo: 'retencion',
       base: 0,
