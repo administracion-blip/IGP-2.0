@@ -375,6 +375,34 @@ function extraerPctCandidatosFila(line) {
   return [...new Set(pcts)];
 }
 
+/**
+ * Misma línea: tipo % … BASE IMPONIBLE … base cuota.
+ * El primer importe es la base y el segundo la cuota, si cuadran.
+ */
+function filaIvaResumenMismaLinea(line, parseImporteFn) {
+  if (RE_MARKERS.test(line)) return null;
+  const label = /\bBASE\s+IMP\w*/i.exec(line);
+  if (!label) return null;
+  const antes = line.slice(0, label.index);
+  const pcts = [...antes.matchAll(/(\d{1,2}(?:[,.]\d{1,2})?)\s*%/g)];
+  if (pcts.length === 0) return null;
+  const pct = parsePct(pcts[pcts.length - 1][1]);
+  const despues = line.slice(label.index + label[0].length).replace(/^\s*:?\s*/, '');
+  const m = new RegExp(`^(${AMT_CORE})\\s*€?\\s+(${AMT_CORE})\\s*€?\\s*$`, 'i').exec(despues);
+  if (!m) return null;
+  const base = parseImporteFn(m[1]);
+  const cuota = parseImporteFn(m[2]);
+  if (!cuotaCoherenteConBasePct(base, pct, cuota)) return null;
+  return {
+    tipo: 'iva',
+    base,
+    porcentaje: pct,
+    cuota,
+    origen: 'faseD_misma_linea',
+    texto_origen: line.slice(0, 140),
+  };
+}
+
 function parsePhaseDTablaResumen(rawLines, parseImporteFn, debug) {
   const out = [];
   const lineas = rawLines.map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
@@ -389,6 +417,16 @@ function parsePhaseDTablaResumen(rawLines, parseImporteFn, debug) {
       linea: h,
       preview: hdr.slice(0, 100),
     });
+
+    const misma = filaIvaResumenMismaLinea(hdr, parseImporteFn);
+    if (misma) {
+      out.push({ ...misma, _lineIndex: h });
+      debug.bloques_candidatos.push({
+        tipo: 'tabla_resumen_misma_linea',
+        linea: h,
+        preview: hdr.slice(0, 100),
+      });
+    }
 
     for (let j = h + 1; j < Math.min(h + 16, lineas.length); j++) {
       const dataLine = lineas[j];
