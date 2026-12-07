@@ -56,6 +56,7 @@ export function sanitizarNumeroFacturaProveedor(raw) {
     if (/^[A-Za-z]{1,5}\d{3,}[A-Za-z0-9\-\/]*$/i.test(clean) && /\d/.test(clean)) return clean;
     if (/^[A-Za-z0-9]+[\/\-][A-Za-z0-9\/\-]+$/i.test(clean)) return clean;
     if (/^\d{4}[\/\-]\d{3,}$/.test(clean)) return clean;
+    if (/^\d{4}\/\d{1,3},\d{3}$/.test(clean)) return clean;
     if (/^[A-Za-z]{1,3}[\-\/]?\d{4,}$/i.test(clean)) return clean;
     return null;
   };

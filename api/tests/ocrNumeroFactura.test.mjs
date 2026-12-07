@@ -191,6 +191,21 @@ test('en la cabecera gana el número más cercano a la fecha', () => {
   assert.equal(parsed.fecha_emision_probable, '2026-03-15');
 });
 
+test('la fila Factura, número, página y fecha gana al albarán y conserva la coma', () => {
+  const lineas = [
+    'DOCUMENTO NÚMERO PAG. FECHA',
+    'Factura 2026/9,001 1 02/02/2026',
+    'Albarán: 2026/8,774, Fecha: 01/02/2026',
+  ];
+  const aplastado = [
+    '2026/9,001  02/02/2026  DOCUMENTO FECHA NÚMERO 1 Factura',
+    'Albarán: 2026/8,774, Fecha: 01/02/2026',
+  ].join(' ');
+  assert.deepEqual(extraerNumerosFacturaCandidatos(aplastado, new Set()), []);
+  assert.deepEqual(extraerNumerosFacturaCandidatos(aplastado, new Set(), { lineas }), ['2026/9,001']);
+  assert.equal(sanitizarNumeroFacturaProveedor('2026/9,001').limpio, '2026/9,001');
+});
+
 test('la cabecera gana al pie cuando los números son distintos', () => {
   const texto = `Factura nº F-100\n${'w'.repeat(700)}\nFactura nº F-200`;
   assert.equal(extraerNumerosFacturaCandidatos(texto, new Set())[0], 'F-100');

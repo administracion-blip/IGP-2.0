@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { jsPDF } from 'jspdf';
 import {
   extraerTextoPdfPorPagina,
+  extraerLineasPdfPorPagina,
   extractTextFromPdfWithPdfjs,
   contarPaginasPdf,
 } from '../lib/documentos/pdfTexto.js';
@@ -33,6 +34,14 @@ test('texto por página: 2 elementos que unidos dan el texto completo', async ()
   assert.match(paginas[1], /ALBARAN 1002/);
   const completo = await extractTextFromPdfWithPdfjs(pdf);
   assert.equal(paginas.map((p) => p + '\n').join(''), completo);
+});
+
+test('las filas visuales no mezclan dos líneas de la misma página', async () => {
+  const lineas = await extraerLineasPdfPorPagina(pdfDosPaginas());
+  assert.equal(lineas.length, 2);
+  assert.ok(lineas[0].some((l) => /ALBARAN 1001/.test(l)));
+  assert.ok(lineas[0].some((l) => /segunda linea/.test(l)));
+  assert.equal(lineas[0].some((l) => /ALBARAN 1001/.test(l) && /segunda linea/.test(l)), false);
 });
 
 test('contarPaginasPdf = 2 y lanza con un buffer inválido', async () => {

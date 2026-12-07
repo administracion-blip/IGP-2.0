@@ -16,6 +16,7 @@ import {
   usarValidacionDesgloseMultiple,
   importeEscritoCercaDelResumen,
   AVISO_DESGLOSE_NO_CUADRA,
+  AVISO_DESGLOSE_NO_LEIDO,
 } from './ocrFacturaDesglose.js';
 
 export const RECEPTOR_LABELS_CTX =
@@ -400,6 +401,7 @@ function esCandidatoNumeroFactura(val, cifsConocidos) {
   if (pareceCifNifEspanol(compact)) return false;
   if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}$/.test(compact)) return false;
   if (/^\d{1,3}(?:\.\d{3})*,\d{2}$/.test(compact) || /^\d+\.\d{2}$/.test(compact)) return false;
+  if (/^\d{1,3}(?:,\d{3})+$/.test(compact)) return false;
   if (/^[A-Z]{2}\d{2}[A-Z0-9]{10,}$/i.test(compact)) return false;
   const norm = normalizeCif(compact);
   if (norm && cifsConocidos instanceof Set && cifsConocidos.has(norm)) return false;
@@ -439,8 +441,34 @@ function vaDetrasDeDescarte(text, captureIndex) {
 
 /** `121` recortado de `121,00` sigue siendo un importe, no un nº de factura. */
 function esImportePegado(fuente, capturaEn, val) {
-  const despues = String(fuente || '').slice(capturaEn + val.length, capturaEn + val.length + 3);
-  return /^[.,]\d{2}/.test(despues);
+  const despues = String(fuente || '').slice(capturaEn + val.length, capturaEn + val.length + 4);
+  return /^[.,]\d{2}(?!\d)/.test(despues);
+}
+
+function aplanarLineas(lineas) {
+  if (!Array.isArray(lineas)) return [];
+  const out = [];
+  for (const x of lineas) {
+    if (Array.isArray(x)) out.push(...x.map((s) => String(s ?? '')));
+    else out.push(String(x ?? ''));
+  }
+  return out;
+}
+
+/** `Factura  2026/9,001  1  02/02/2026`: el número va entre el tipo y la página. */
+function numeroTrasTipoDocumento(lineas, cifsConocidos) {
+  const re =
+    /^facturas?\s+([A-Z0-9][A-Z0-9\-\/.]*(?:,\d{3})?)\s+\d{1,4}\s+\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/i;
+  for (const linea of lineas) {
+    const t = String(linea || '').trim();
+    if (/^albar/i.test(t)) continue;
+    const m = re.exec(t);
+    if (!m) continue;
+    const val = m[1].replace(/[.,\-/]+$/, '');
+    if (!esCandidatoNumeroFactura(val, cifsConocidos)) continue;
+    return val;
+  }
+  return '';
 }
 
 /**
@@ -460,15 +488,21 @@ export function extraerNumerosFacturaCandidatos(text, cifsConocidos = new Set(),
   const finPagina1 = pagina1 && fuente.startsWith(pagina1) ? pagina1.length : fuente.length;
   const limiteCabecera = inicioPagina1 + Math.min(500, finPagina1 - inicioPagina1);
 
+  const deFila = numeroTrasTipoDocumento(
+    [...aplanarLineas(opciones?.lineas), ...fuente.split(/\r?\n/)],
+    cifsConocidos,
+  );
+  if (deFila) return [deFila];
+
   const etiqueta =
-    /(?:factura\s*n\.?[ºo°]\.?|n\.?[ºo°]\.?\s*(?:de\s+)?facturas?|n[uú]m(?:ero)?\.?\s*(?:de\s+)?facturas?|facturas?|fact\.?|fra\.?|invoice(?:\s*(?:no\.?|number|#))?)[:\s#nºo°.]*\s*([A-Z0-9][A-Z0-9\-\/.]{0,34})/gi;
-  const generico = /(?:nº|n\.º|n[o°]\.?|núm\.?|número)[:\s]+([A-Z0-9][A-Z0-9\-\/.]{0,34})/gi;
+    /(?:factura\s*n\.?[ºo°]\.?|n\.?[ºo°]\.?\s*(?:de\s+)?facturas?|n[uú]m(?:ero)?\.?\s*(?:de\s+)?facturas?|facturas?|fact\.?|fra\.?|invoice(?:\s*(?:no\.?|number|#))?)[:\s#nºo°.]*\s*([A-Z0-9][A-Z0-9\-\/.]*(?:,\d{3})?)/gi;
+  const generico = /(?:nº|n\.º|n[o°]\.?|núm\.?|número)[:\s]+([A-Z0-9][A-Z0-9\-\/.]*(?:,\d{3})?)/gi;
 
   const recoger = (regex) => {
     const out = [];
     let m;
     while ((m = regex.exec(fuente)) !== null) {
-      const bruto = String(m[1] || '').replace(/[\-\/.]+$/, '');
+      const bruto = String(m[1] || '').replace(/[.,\-/]+$/, '');
       const val = bruto.trim();
       const capturaEn = m.index + m[0].lastIndexOf(m[1]);
       if (!val || !esCandidatoNumeroFactura(val, cifsConocidos)) continue;
@@ -566,6 +600,50 @@ export function textoParaDesglose(text, paginas, parseImporte) {
   return unido;
 }
 
+function paginasDesdeLineas(lineas) {
+  if (!Array.isArray(lineas) || lineas.length === 0) return null;
+  if (lineas.every((x) => Array.isArray(x))) {
+    const out = lineas.map((ls) => ls.map((s) => String(s ?? '')).join('\n'));
+    return out.some((p) => p.trim()) ? out : null;
+  }
+  const una = lineas.map((s) => String(s ?? '')).join('\n');
+  return una.trim() ? [una] : null;
+}
+
+function cuotaPareceIvaReal(base, cuota) {
+  if (!(base > 0) || !(cuota > 0)) return false;
+  return [21, 10, 5, 4].some((t) => Math.abs(round2((base * t) / 100) - round2(cuota)) <= 0.02);
+}
+
+function leerTotalEnFuente(fuente, ctx) {
+  const { importesSeguidosTrasTotal, baseImponible, totalIva, retencion } = ctx;
+  const reE = new RegExp(
+    `(?:total\\s+factura|importe\\s+total|total\\s+a\\s+pagar)\\s*:?\\s*([^\\n]{0,80})`,
+    'gi',
+  );
+  const reG = new RegExp(`\\btotal\\b\\s*:?\\s*([^\\n]{0,80})`, 'gi');
+  const especificos = [];
+  const genericos = [];
+  let m;
+  while ((m = reE.exec(fuente)) !== null) {
+    const v = importesSeguidosTrasTotal(m[1]);
+    if (v > 0) especificos.push(v);
+  }
+  while ((m = reG.exec(fuente)) !== null) {
+    const v = importesSeguidosTrasTotal(m[1]);
+    if (v > 0) genericos.push(v);
+  }
+  const esperado = baseImponible > 0 ? round2(baseImponible + totalIva - retencion) : 0;
+  const cuadra = (v) => esperado > 0 && Math.abs(v - esperado) <= 0.05;
+  if (especificos.length > 0) return especificos.find(cuadra) ?? especificos[especificos.length - 1];
+  const coherente = genericos.find(cuadra);
+  if (coherente != null) return coherente;
+  const candidates = genericos.filter((v) => !baseImponible || v !== baseImponible);
+  if (candidates.length > 0) return candidates[candidates.length - 1];
+  if (genericos.length > 0) return genericos[genericos.length - 1];
+  return 0;
+}
+
 /**
  * total_factura = base_imponible + total_iva - retencion (coherencia con redondeo 2 decimales).
  * `opciones.paginas`: texto de cada página, en orden. No cambia CIF, proveedor, fecha ni número.
@@ -573,7 +651,16 @@ export function textoParaDesglose(text, paginas, parseImporte) {
 export function parseTextoFacturaCompleto(text, opciones = {}) {
   const parseImporte = (str) => normalizeImporteFacturaEsp(str);
   const paginas = paginasParaResumenIva(opciones?.paginas);
-  const textoDesglose = textoParaDesglose(text, paginas, parseImporte);
+  const paginasLinea = paginasDesdeLineas(opciones?.lineas);
+  let textoDesglose = textoParaDesglose(text, paginas, parseImporte);
+  if (paginasLinea) {
+    const candidato = textoParaDesglose(paginasLinea.join('\n'), paginasLinea, parseImporte);
+    const prueba = parseDesgloseFiscalFromText(candidato, parseImporte);
+    const totalLin = Number(prueba.meta?.total_detectado) || 0;
+    const tieneIva = prueba.lineas.some((l) => l.tipo === 'iva' && Number(l.base) > 0);
+    const cuadra = tieneIva && (totalLin <= 0 || validarCoherenciaDesglose(prueba.lineas, totalLin).ok);
+    if (cuadra) textoDesglose = candidato;
+  }
   let m;
 
   const entidades_candidatas = extraerEntidadesCandidatas(text);
@@ -748,6 +835,17 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
 
   const totalMatches = [...totalSpecificMatches, ...totalGenericMatches];
 
+  if (paginasLinea) {
+    const totalLineas = leerTotalEnFuente(paginasLinea.join('\n'), {
+      importesSeguidosTrasTotal,
+      baseImponible,
+      totalIva,
+      retencion,
+    });
+    if (totalLineas > 0) totalFactura = totalLineas;
+  }
+
+  let ivaRankingDescartada = false;
   if (!totalFactura || !baseImponible) {
     const allImportes = [];
     const importePatterns = [
@@ -767,7 +865,10 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     const unique = [...new Set(allImportes)].sort((a, b) => b - a);
     if (!totalFactura && unique.length > 0) totalFactura = unique[0];
     if (!baseImponible && unique.length > 1) baseImponible = unique[1];
-    if (!totalIva && unique.length > 2) totalIva = unique[2];
+    if (!totalIva && unique.length > 2) {
+      if (cuotaPareceIvaReal(baseImponible, unique[2])) totalIva = unique[2];
+      else ivaRankingDescartada = true;
+    }
   }
 
   if (baseImponible && totalFactura && !totalIva && retencionMatches.length === 0) {
@@ -804,6 +905,12 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     } else {
       avisoDesglose = AVISO_DESGLOSE_NO_CUADRA;
     }
+    if (desglose_parse_meta && typeof desglose_parse_meta === 'object') {
+      desglose_parse_meta.desglose_aviso = avisoDesglose;
+    }
+  }
+  if (desglose_impuestos.length === 0 && ivaRankingDescartada && !avisoDesglose) {
+    avisoDesglose = AVISO_DESGLOSE_NO_LEIDO;
     if (desglose_parse_meta && typeof desglose_parse_meta === 'object') {
       desglose_parse_meta.desglose_aviso = avisoDesglose;
     }
@@ -852,6 +959,7 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
   const numFacturas = extraerNumerosFacturaCandidatos(text, cifsConocidos, {
     textoPagina1: paginas?.[0] || '',
     indiceFecha: indiceFechaEmision,
+    lineas: opciones?.lineas,
   });
 
   return {

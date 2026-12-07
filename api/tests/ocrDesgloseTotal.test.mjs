@@ -33,6 +33,42 @@ test('la línea de totales manda sobre las líneas de artículo', () => {
   assert.equal(p.desglose_parse_meta.desglose_aviso, '');
 });
 
+test('el resumen con 0.00% entre el tipo y la base se lee en filas', () => {
+  const lineas = [
+    'DOCUMENTO NÚMERO PAG. FECHA',
+    'Factura 2026/9,001 1 02/02/2026',
+    'Albarán: 2026/8,774, Fecha: 01/02/2026',
+    'PIEZA 2,00 25.00 10% 50.00',
+    'PIEZA 2,00 25.00 10% 50.00',
+    'IMPORTE DESCUENTO PRONTO PAGO TIPO BASE I.V.A.',
+    '10 % 0.00 % 100,00 10,00',
+    'TOTAL 110,00',
+  ];
+  const aplastado = [
+    '2026/9,001  02/02/2026  DOCUMENTO FECHA NÚMERO 1 Factura',
+    'Albarán: 2026/8,774, Fecha: 01/02/2026',
+    '€ 50.00 10% 25.00 PIEZA 2,00 € 50.00 10% 25.00 PIEZA 2,00',
+    'IMPORTE DESCUENTO BASE TIPO I.V.A. TOTAL 100,00 % 10 10,00 100,00 110,00 % 0.00',
+  ].join(' ');
+
+  const mal = parseTextoFacturaCompleto(aplastado);
+  assert.equal(mal.desglose_impuestos.length, 0);
+  assert.notEqual(mal.totalFactura, 150);
+  assert.equal(mal.desglose_parse_meta.desglose_aviso, 'no he podido leer el desglose');
+
+  const p = parseTextoFacturaCompleto(aplastado, { lineas: [lineas] });
+  const ivas = filasIva(p);
+  assert.equal(ivas.length, 1);
+  assert.equal(ivas[0].base, 100);
+  assert.equal(ivas[0].porcentaje, 10);
+  assert.equal(ivas[0].cuota, 10);
+  assert.equal(p.baseImponible, 100);
+  assert.equal(p.totalIva, 10);
+  assert.equal(p.totalFactura, 110);
+  assert.equal(p.numFacturas[0], '2026/9,001');
+  assert.equal(p.desglose_parse_meta.desglose_aviso, '');
+});
+
 test('si tras la palabra total hay varios importes, manda el que es la suma', () => {
   const p = parseTextoFacturaCompleto('Total factura 10,00 50,00 40,00');
   assert.equal(p.totalFactura, 50);

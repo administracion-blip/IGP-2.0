@@ -538,6 +538,15 @@ export function mergeExtraccionConIa(datosOriginales, ia) {
       : [],
   };
 
+  const avisoLector = String(
+    base.desglose_parse_meta?.desglose_aviso || datosOriginales?.desglose_parse_meta?.desglose_aviso || '',
+  );
+  if (avisoLector) {
+    const motivos = Array.isArray(base.ia_meta.motivos) ? base.ia_meta.motivos : [];
+    base.ia_meta.revision_sugerida = true;
+    if (!motivos.includes(avisoLector)) base.ia_meta.motivos = [...motivos, avisoLector];
+  }
+
   base.proveedor_resuelto_por = base.proveedor_resuelto_por || 'extraccion_ia';
 
   return base;

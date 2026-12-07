@@ -7,6 +7,7 @@
 const TOLERANCIA_IMPORTES = 0.02;
 
 export const AVISO_DESGLOSE_NO_CUADRA = 'el desglose no cuadra con el total, revísalo';
+export const AVISO_DESGLOSE_NO_LEIDO = 'no he podido leer el desglose';
 
 function round2(n) {
   const x = Number(n);
@@ -781,6 +782,34 @@ function resolverConTotal(filas, raw, parseImporteFn) {
 }
 
 /**
+ * Fila de resumen con el tipo delante de la base: `10%  0.00%  100,00  10,00`.
+ * El segundo porcentaje (pronto pago, casi siempre 0) no es el IVA.
+ */
+function filasTipoAntesDeBase(raw, parseImporteFn) {
+  const out = [];
+  const re =
+    /(?:^|[\s|])(21|10|5|4)\s*%\s+0+(?:[.,]0+)?\s*%\s+(\d{1,3}(?:\.\d{3})*,\d{2}|\d+[.,]\d{2})\s+(\d{1,3}(?:\.\d{3})*,\d{2}|\d+[.,]\d{2})/gi;
+  for (const line of String(raw || '').split(/\r?\n/)) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(line)) !== null) {
+      const pct = parsePct(m[1]);
+      const base = parseImporteFn(m[2]);
+      const cuota = parseImporteFn(m[3]);
+      if (!cuotaCoherenteConBasePct(base, pct, cuota)) continue;
+      out.push({
+        tipo: 'iva',
+        base: round2(base),
+        porcentaje: pct,
+        cuota: round2(cuota),
+        origen: 'tipo_antes_de_base',
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * @returns {{ lineas: Array, meta: object }}
  */
 export function parseDesgloseFiscalFromText(text, parseImporteFn = normalizeImporteLocal) {
@@ -815,6 +844,8 @@ export function parseDesgloseFiscalFromText(text, parseImporteFn = normalizeImpo
   };
 
   const rawLines = raw.split(/\r?\n/);
+
+  for (const row of filasTipoAntesDeBase(raw, parseImporteFn)) push(row);
 
   const fromD = parsePhaseDTablaResumen(rawLines, parseImporteFn, debug);
   if (fromD.length >= 1) {

@@ -157,7 +157,7 @@ import {
   sanitizeUploadFileName,
 } from '../lib/uploadAllowlist.js';
 import { validarClaveS3 } from '../lib/s3/claves.js';
-import { extraerTextoPdfPorPagina } from '../lib/documentos/pdfTexto.js';
+import { extraerTextoYLineasPdf } from '../lib/documentos/pdfTexto.js';
 import { renderPdfPagesToPngBuffers, renderPdfFirstPageToPngBuffer } from '../lib/documentos/pdfRaster.js';
 import {
   ocrWithTesseract,
@@ -3327,8 +3327,11 @@ function isPdfMime(mimetype, filename) {
 }
 
 /** Alias: parseo completo con entidades candidatas y retención (ver api/lib/ocrFacturaEntidades.js). */
-function parsearTextoFactura(text, paginas) {
-  return parseTextoFacturaCompleto(text, paginas ? { paginas } : undefined);
+function parsearTextoFactura(text, paginas, lineas) {
+  const opciones = {};
+  if (paginas) opciones.paginas = paginas;
+  if (lineas) opciones.lineas = lineas;
+  return parseTextoFacturaCompleto(text, opciones);
 }
 
 /** Puntúa la calidad de un parseo para comparar texto embebido vs OCR. */
@@ -3368,18 +3371,22 @@ async function extraerDatosBasicos(buffer, mimetype, filename, opciones = {}) {
   // ── PDF: texto embebido primero → fallback OCR si el parseo es pobre ──
   } else if (isPdf) {
     let paginasPdf = null;
+    let lineasPdf = null;
     try {
-      paginasPdf = await extraerTextoPdfPorPagina(buffer);
+      const extraido = await extraerTextoYLineasPdf(buffer);
+      paginasPdf = extraido.paginas;
+      lineasPdf = extraido.lineas;
       // Mismo pegado que extractTextFromPdfWithPdfjs: un salto de línea por página.
       text = paginasPdf.map((p) => p + '\n').join('');
     } catch (e) {
       console.error('[OCR] pdfjs texto embebido falló, usando fallback regex:', e.message);
       text = extractTextFromPdfBufferFallback(buffer);
       paginasPdf = null;
+      lineasPdf = null;
     }
 
     metodo_extraccion = 'pdf_text';
-    parseo = parsearTextoFactura(text, paginasPdf);
+    parseo = parsearTextoFactura(text, paginasPdf, lineasPdf);
     const scoreTxt = scoreParseo(parseo);
     console.log(`[OCR] PDF texto embebido: ${text.trim().length} chars, score parseo=${scoreTxt}`);
 
