@@ -396,61 +396,141 @@ function esCandidatoNumeroFactura(val, cifsConocidos) {
     .trim()
     .replace(/\s+/g, '');
   if (!compact || compact.length < 2) return false;
-  // Un nº de factura casi siempre lleva dígitos; evita capturar "Emisor", "Cliente", etc.
   if (!/\d/.test(compact)) return false;
   if (pareceCifNifEspanol(compact)) return false;
+  if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}$/.test(compact)) return false;
+  if (/^\d{1,3}(?:\.\d{3})*,\d{2}$/.test(compact) || /^\d+\.\d{2}$/.test(compact)) return false;
+  if (/^[A-Z]{2}\d{2}[A-Z0-9]{10,}$/i.test(compact)) return false;
   const norm = normalizeCif(compact);
   if (norm && cifsConocidos instanceof Set && cifsConocidos.has(norm)) return false;
   return true;
 }
 
+const DESCARTE_AL_FINAL =
+  /\b(?:albar[aá]n(?:es)?|pedidos?|clientes?|presupuestos?|referencias?|contratos?|ibans?|tel[eé]fonos?|c[oó]digos?\s+postales?|subtotales?|totales?|importes?|bases?|fechas?|vencimientos?|rectifica(?:tiva|da)?|anula(?:r|da|ci[oó]n)?)\s*$/i;
+const CONECTOR_AL_FINAL =
+  /(?:\bn\.?\s*[ºo°]\.?|\bn[ºo°]\.?|\b(?:n[uú]m(?:ero)?\.?|de|del|la|el|los|las|a|al|no\.?|number)\b|#|:|\.|,|\s)+$/i;
+const ETIQUETA_AL_FINAL = /(?:\b(?:facturas?|fact\.?|fra\.?|invoice)\b|\s)+$/i;
+const PUENTE_AL_FINAL = /\b[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,}\s*$/;
+
+/** El número lo presenta albarán, total, rectificativa, etc., no la etiqueta de factura. */
+function vaDetrasDeDescarte(text, captureIndex) {
+  let cola = String(text || '').slice(Math.max(0, captureIndex - 80), captureIndex);
+  const quitar = (re) => {
+    const siguiente = cola.replace(re, '');
+    if (siguiente === cola) return false;
+    cola = siguiente;
+    return true;
+  };
+  for (let i = 0; i < 6; i++) {
+    if (DESCARTE_AL_FINAL.test(cola)) return true;
+    if (quitar(ETIQUETA_AL_FINAL)) continue;
+    if (quitar(CONECTOR_AL_FINAL)) continue;
+    break;
+  }
+  if (DESCARTE_AL_FINAL.test(cola)) return true;
+  if (PUENTE_AL_FINAL.test(cola)) {
+    quitar(PUENTE_AL_FINAL);
+    quitar(CONECTOR_AL_FINAL);
+    if (DESCARTE_AL_FINAL.test(cola)) return true;
+  }
+  return false;
+}
+
+/** `121` recortado de `121,00` sigue siendo un importe, no un nº de factura. */
+function esImportePegado(fuente, capturaEn, val) {
+  const despues = String(fuente || '').slice(capturaEn + val.length, capturaEn + val.length + 3);
+  return /^[.,]\d{2}/.test(despues);
+}
+
 /**
- * Candidatos a nº de factura del proveedor, priorizando etiquetas fuertes
- * (factura/invoice) sobre «nº» genérico, y excluyendo CIF/NIF.
+ * Candidatos a nº de factura del proveedor. Primero las etiquetas de factura.
+ * Si no hay ninguna, se mantiene el «nº» genérico. Un mismo número repetido
+ * cuenta una sola vez. Dos números distintos empatados dejan la lista vacía.
  * @param {string} text
  * @param {Set<string>} [cifsConocidos] CIFs ya detectados (normalizados)
+ * @param {{ textoPagina1?: string, indiceFecha?: number|null }} [opciones]
  * @returns {string[]}
  */
-export function extraerNumerosFacturaCandidatos(text, cifsConocidos = new Set()) {
-  const fuertes = [];
-  const debiles = [];
-  const seen = new Set();
+export function extraerNumerosFacturaCandidatos(text, cifsConocidos = new Set(), opciones = {}) {
+  const fuente = String(text || '');
+  const pagina1 = String(opciones?.textoPagina1 || '');
+  const indiceFecha = Number.isFinite(opciones?.indiceFecha) ? opciones.indiceFecha : null;
+  const inicioPagina1 = pagina1 && fuente.startsWith(pagina1) ? 0 : 0;
+  const finPagina1 = pagina1 && fuente.startsWith(pagina1) ? pagina1.length : fuente.length;
+  const limiteCabecera = inicioPagina1 + Math.min(500, finPagina1 - inicioPagina1);
 
-  const push = (arr, raw) => {
-    const val = String(raw || '')
-      .trim()
-      .replace(/\s+/g, ' ');
-    if (!val || !esCandidatoNumeroFactura(val, cifsConocidos)) return;
-    const key = val.toUpperCase().replace(/\s+/g, '');
-    if (seen.has(key)) return;
-    seen.add(key);
-    arr.push(val);
+  const etiqueta =
+    /(?:factura\s*n\.?[ºo°]\.?|n\.?[ºo°]\.?\s*(?:de\s+)?facturas?|n[uú]m(?:ero)?\.?\s*(?:de\s+)?facturas?|facturas?|fact\.?|fra\.?|invoice(?:\s*(?:no\.?|number|#))?)[:\s#nºo°.]*\s*([A-Z0-9][A-Z0-9\-\/.]{0,34})/gi;
+  const generico = /(?:nº|n\.º|n[o°]\.?|núm\.?|número)[:\s]+([A-Z0-9][A-Z0-9\-\/.]{0,34})/gi;
+
+  const recoger = (regex) => {
+    const out = [];
+    let m;
+    while ((m = regex.exec(fuente)) !== null) {
+      const bruto = String(m[1] || '').replace(/[\-\/.]+$/, '');
+      const val = bruto.trim();
+      const capturaEn = m.index + m[0].lastIndexOf(m[1]);
+      if (!val || !esCandidatoNumeroFactura(val, cifsConocidos)) continue;
+      if (esImportePegado(fuente, capturaEn, val)) continue;
+      if (etiquetaFiscalAntes(fuente, m.index)) continue;
+      if (vaDetrasDeDescarte(fuente, capturaEn)) continue;
+      out.push({ val, index: capturaEn });
+    }
+    return out;
   };
 
-  // Etiquetas fuertes: factura / fra / invoice / nº factura
-  const strongPatterns = [
-    /(?:factura|fact\.?|fra\.?|invoice|nº\s*fact(?:ura)?|n[uú]m(?:ero)?\.?\s*(?:de\s+)?fact(?:ura)?)[:\s#nº.]*\s*([A-Z0-9][A-Z0-9\-\/. ]*[A-Z0-9])/gi,
-    /(?:invoice\s*(?:no|number|#)?)[:\s]*([A-Z0-9][A-Z0-9\-\/]*)/gi,
-  ];
-  // Etiquetas débiles: nº / número genérico (a menudo junto al CIF)
-  const weakPatterns = [/(?:nº|n\.º|núm\.?|número)[:\s]+([A-Z0-9][A-Z0-9\-\/]*)/gi];
+  const recogerConReset = (regex) => {
+    regex.lastIndex = 0;
+    return recoger(regex);
+  };
 
-  for (const regex of strongPatterns) {
-    let m;
-    while ((m = regex.exec(text)) !== null) {
-      if (etiquetaFiscalAntes(text, m.index)) continue;
-      push(fuertes, m[1]);
+  const enCabecera = (c) => c.index >= inicioPagina1 && c.index < limiteCabecera && c.index < finPagina1;
+  const distanciaFecha = (c) => (indiceFecha == null ? 0 : Math.abs(c.index - indiceFecha));
+
+  const porNumero = (lista) => {
+    const mapa = new Map();
+    for (const c of lista) {
+      const clave = c.val.toUpperCase().replace(/\s+/g, '');
+      const prev = mapa.get(clave);
+      if (!prev) {
+        mapa.set(clave, c);
+        continue;
+      }
+      const mejorCabecera = enCabecera(c) && !enCabecera(prev);
+      const mismaZona = enCabecera(c) === enCabecera(prev);
+      if (mejorCabecera || (mismaZona && distanciaFecha(c) < distanciaFecha(prev))) mapa.set(clave, c);
     }
-  }
-  for (const regex of weakPatterns) {
-    let m;
-    while ((m = regex.exec(text)) !== null) {
-      if (etiquetaFiscalAntes(text, m.index)) continue;
-      push(debiles, m[1]);
-    }
+    return [...mapa.values()];
+  };
+
+  const fuertes = porNumero(recogerConReset(etiqueta));
+  if (fuertes.length === 1) return [fuertes[0].val];
+  if (fuertes.length > 1) {
+    fuertes.sort((a, b) => {
+      const cab = Number(enCabecera(b)) - Number(enCabecera(a));
+      if (cab) return cab;
+      const dist = distanciaFecha(a) - distanciaFecha(b);
+      if (dist) return dist;
+      return a.index - b.index;
+    });
+    const a = fuertes[0];
+    const b = fuertes[1];
+    const mismaZona = enCabecera(a) === enCabecera(b);
+    const distanciasIguales = Math.abs(distanciaFecha(a) - distanciaFecha(b)) <= 40;
+    if (mismaZona && distanciasIguales) return [];
+    return [a.val];
   }
 
-  return [...fuertes, ...debiles];
+  const vistos = new Set();
+  const genericos = [];
+  for (const c of recogerConReset(generico)) {
+    const clave = c.val.toUpperCase().replace(/\s+/g, '');
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    genericos.push(c.val);
+  }
+  return genericos;
 }
 
 /**
@@ -519,13 +599,18 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
       const iso = `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       fechas.push(iso);
-      fechasConContexto.push({ iso, contexto: text.slice(Math.max(0, m.index - 45), m.index).toLowerCase() });
+      fechasConContexto.push({
+        iso,
+        index: m.index,
+        contexto: text.slice(Math.max(0, m.index - 45), m.index).toLowerCase(),
+      });
     }
   }
   // Fecha de emisión probable: puntuar por la etiqueta que precede a cada fecha
   // en vez de coger la primera del documento (que puede ser vencimiento,
   // fecha de pedido o de entrega).
   let fecha_emision_probable = fechas[0] || '';
+  let indiceFechaEmision = fechasConContexto[0]?.index ?? null;
   if (fechasConContexto.length > 1) {
     let mejorScore = -Infinity;
     for (const fc of fechasConContexto) {
@@ -536,6 +621,7 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
       if (score > mejorScore) {
         mejorScore = score;
         fecha_emision_probable = fc.iso;
+        indiceFechaEmision = fc.index;
       }
     }
   }
@@ -763,7 +849,10 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
   const cifsConocidos = new Set(
     [...cifs, proveedor_cif].filter(Boolean).map((c) => normalizeCif(c)).filter(Boolean),
   );
-  const numFacturas = extraerNumerosFacturaCandidatos(text, cifsConocidos);
+  const numFacturas = extraerNumerosFacturaCandidatos(text, cifsConocidos, {
+    textoPagina1: paginas?.[0] || '',
+    indiceFecha: indiceFechaEmision,
+  });
 
   return {
     cifs,

@@ -65,3 +65,133 @@ test('solo Nº genérico con forma CIF → lista vacía (no inventar)', () => {
   const nums = extraerNumerosFacturaCandidatos(texto, new Set(['B99887766']));
   assert.deepEqual(nums, []);
 });
+
+test('regresión: lo que ya se leía bien sigue igual', () => {
+  const conEtiqueta = `
+PROVEEDOR ACME SL
+CIF: B12345674
+Nº: B12345674
+FACTURA Nº: F-2026/001
+Fecha de factura 15/03/2026
+Base imponible 100,00
+Total factura 121,00
+`;
+  assert.equal(
+    extraerNumerosFacturaCandidatos(conEtiqueta, new Set(['B12345674']))[0],
+    'F-2026/001',
+  );
+
+  const facturaSimple = 'CIF Nº B87654321\nFecha 01/02/2026\nFactura: 2026/0042';
+  assert.equal(extraerNumerosFacturaCandidatos(facturaSimple, new Set())[0], '2026/0042');
+
+  const parsed = parseTextoFacturaCompleto(`
+FACTURA
+Emisor: DISTRIBUCIONES SUR SL
+CIF B11223344
+Cliente: Grupo Hostelería
+Nº factura F-2026/001
+Fecha de factura 15/03/2026
+Base imponible 100,00 €
+Cuota IVA 21,00 €
+Total factura 121,00 €
+`);
+  assert.equal(parsed.numFacturas[0], 'F-2026/001');
+  assert.equal(parsed.fecha_emision_probable, '2026-03-15');
+  assert.equal(parsed.totalFactura, 121);
+  assert.equal(parsed.baseImponible, 100);
+  assert.equal(parsed.totalIva, 21);
+});
+
+test('lo que va detrás de albarán, total o rectificativa no es el nº de factura', () => {
+  const solo = [
+    'Albarán nº ALB-77',
+    'Pedido nº PED-88',
+    'Factura rectificativa nº R-9',
+    'Factura rectificada A-20',
+    'Rectifica la factura B-3',
+    'Anula la factura A-100',
+    'Total factura 121,00',
+    'Vencimiento nº V-9',
+    'Importe factura 40,00',
+    'Base factura 30,00',
+    'Fecha factura 01/01/2026',
+  ];
+  for (const texto of solo) {
+    assert.deepEqual(extraerNumerosFacturaCandidatos(texto, new Set()), [], texto);
+  }
+});
+
+test('la etiqueta de factura gana a albarán, pedido, total y rectificativa', () => {
+  const texto = `
+Albarán nº ALB-77
+Pedido nº PED-88
+Cliente nº CLI-5
+Presupuesto nº PRE-1
+Referencia nº REF-2
+Contrato nº CON-3
+IBAN nº ES00999999999999999999
+Teléfono nº 600112233
+Código postal nº 28080
+Total factura 121,00
+Importe factura 40,00
+Base factura 30,00
+Fecha factura 01/01/2026
+Vencimiento nº V-9
+Factura rectificativa nº R-9
+Anula la factura A-100
+Factura nº F-2026/010
+`;
+  const nums = extraerNumerosFacturaCandidatos(texto, new Set());
+  assert.deepEqual(nums, ['F-2026/010']);
+});
+
+test('n.º de factura, fra. e invoice no. siguen siendo etiqueta', () => {
+  assert.equal(extraerNumerosFacturaCandidatos('n.º de factura: F-10', new Set())[0], 'F-10');
+  assert.equal(extraerNumerosFacturaCandidatos('Fra. F-8', new Set())[0], 'F-8');
+  assert.equal(extraerNumerosFacturaCandidatos('Invoice no. INV-9', new Set())[0], 'INV-9');
+});
+
+test('sin etiqueta de factura se mantiene el nº genérico', () => {
+  const nums = extraerNumerosFacturaCandidatos('Nº: ZZ-2026-9', new Set());
+  assert.equal(nums[0], 'ZZ-2026-9');
+});
+
+test('un candidato sin dígito no cuenta', () => {
+  assert.deepEqual(extraerNumerosFacturaCandidatos('Factura: CONTADO', new Set()), []);
+  assert.equal(
+    extraerNumerosFacturaCandidatos('Factura: CONTADO\nFactura nº A12', new Set())[0],
+    'A12',
+  );
+});
+
+test('el mismo número en cabecera y pie cuenta una sola vez', () => {
+  const texto = `Factura nº F-2026/010\n${'x'.repeat(700)}\nFactura nº F-2026/010`;
+  assert.deepEqual(extraerNumerosFacturaCandidatos(texto, new Set()), ['F-2026/010']);
+});
+
+test('dos números distintos empatados dejan el campo vacío', () => {
+  const texto = 'Factura nº AA-10\nFactura nº BB-20';
+  assert.deepEqual(extraerNumerosFacturaCandidatos(texto, new Set()), []);
+});
+
+test('si solo hay número en el pie, se usa', () => {
+  const texto = `${'z'.repeat(700)}\nFactura nº F-777`;
+  assert.equal(extraerNumerosFacturaCandidatos(texto, new Set())[0], 'F-777');
+});
+
+test('en la cabecera gana el número más cercano a la fecha', () => {
+  const texto = [
+    'Factura nº AA-10',
+    'y'.repeat(180),
+    'Fecha de factura 15/03/2026',
+    'Factura nº BB-20',
+  ].join('\n');
+  const parsed = parseTextoFacturaCompleto(texto);
+  assert.equal(parsed.numFacturas[0], 'BB-20');
+  assert.equal(parsed.fecha_emision_probable, '2026-03-15');
+});
+
+test('la cabecera gana al pie cuando los números son distintos', () => {
+  const texto = `Factura nº F-100\n${'w'.repeat(700)}\nFactura nº F-200`;
+  assert.equal(extraerNumerosFacturaCandidatos(texto, new Set())[0], 'F-100');
+});
