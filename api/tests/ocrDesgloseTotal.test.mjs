@@ -7,6 +7,7 @@ import test from 'node:test';
 import { strict as assert } from 'node:assert';
 import { parseTextoFacturaCompleto } from '../lib/ocrFacturaEntidades.js';
 import { mergeExtraccionConIa } from '../lib/ocrEnriquecerIa.js';
+import { aplicarPostProcesadoPipeline } from '../lib/ocrFacturaValidacion.js';
 
 function filasIva(parseo) {
   return parseo.desglose_impuestos.filter((l) => l.tipo === 'iva');
@@ -26,8 +27,16 @@ test('la línea de totales manda sobre las líneas de artículo', () => {
   assert.equal(ivas[0].base, 58);
   assert.equal(ivas[0].porcentaje, 21);
   assert.equal(ivas[0].cuota, 12.18);
+  assert.equal(p.baseImponible, 58);
+  assert.equal(p.totalIva, 12.18);
   assert.equal(p.totalFactura, 70.18);
   assert.equal(p.desglose_parse_meta.desglose_aviso, '');
+});
+
+test('si tras la palabra total hay varios importes, manda el que es la suma', () => {
+  const p = parseTextoFacturaCompleto('Total factura 10,00 50,00 40,00');
+  assert.equal(p.totalFactura, 50);
+  assert.equal(p.desglose_impuestos.length, 0);
 });
 
 test('los números sueltos de los artículos no tapan el resumen', () => {
@@ -77,9 +86,29 @@ test('el canon sin IVA se conserva y se marca que no cuadra', () => {
   assert.equal(ivas[0].base, 80);
   assert.equal(ivas[0].porcentaje, 10);
   assert.equal(ivas[0].cuota, 8);
-  assert.equal(p.desglose_parse_meta.desglose_aviso, 'no cuadra con el total');
+  assert.equal(p.desglose_parse_meta.desglose_aviso, 'el desglose no cuadra con el total, revísalo');
   assert.equal(p.importes_coherentes, false);
+  assert.equal(p.baseImponible, 80);
+  assert.equal(p.totalIva, 8);
   assert.equal(p.totalFactura, 91.5);
+
+  const datos = {
+    base_imponible: p.baseImponible,
+    total_iva: p.totalIva,
+    retencion: p.retencion,
+    total_factura: p.totalFactura,
+    desglose_impuestos: p.desglose_impuestos,
+    desglose_parse_meta: p.desglose_parse_meta,
+    numero_factura_proveedor: '',
+    confianza: {},
+  };
+  aplicarPostProcesadoPipeline(datos, texto);
+  assert.equal(datos.total_factura, 91.5);
+  assert.equal(datos.base_imponible, 80);
+  assert.equal(datos.total_iva, 8);
+  assert.ok(
+    datos.ocr_pipeline_meta.motivos_revision.some((s) => s.includes('revísalo')),
+  );
 });
 
 function iaBase(extra) {

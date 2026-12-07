@@ -1857,7 +1857,18 @@ export default function RegistroMasivoScreen() {
                   setBorradores((prev) =>
                     prev.map((b) =>
                       b.idx === selectedBorrador.idx
-                        ? { ...b, desglose_impuestos: lineas, ...totales }
+                        ? {
+                            ...b,
+                            desglose_impuestos: lineas,
+                            ...totales,
+                            campos_manuales: {
+                              ...b.campos_manuales,
+                              base_imponible: true,
+                              total_iva: true,
+                              retencion: true,
+                              total_factura: true,
+                            },
+                          }
                         : b,
                     ),
                   );

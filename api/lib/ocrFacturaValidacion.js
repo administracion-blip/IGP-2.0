@@ -202,12 +202,14 @@ export function aplicarPostProcesadoPipeline(datos, textoExtraido) {
     }
   }
 
+  const avisoDesglose = String(datos.desglose_parse_meta?.desglose_aviso || '');
   let validacion;
   if (multiFiscal && desgloseLineas.length > 0) {
     validacion = validarCoherenciaDesglose(desgloseLineas, total);
   } else {
     validacion = validarCoherenciaImportes(base, totalIva, ret, total);
-    if (!validacion.ok && base > 0 && totalIva >= 0 && ret >= 0) {
+    // Con filas de desglose el total ya se decidió al leer. No sustituirlo por base + IVA.
+    if (!avisoDesglose && !desgloseLineas.length && !validacion.ok && base > 0 && totalIva >= 0 && ret >= 0) {
       const recalcTotal = round2(base + totalIva - ret);
       if (Math.abs(recalcTotal - total) > TOLERANCIA_IMPORTES && recalcTotal > 0) {
         total = recalcTotal;
@@ -229,7 +231,7 @@ export function aplicarPostProcesadoPipeline(datos, textoExtraido) {
     validacion,
     numeroSan,
     retSospecha: retChk,
-    motivosExtra: [],
+    motivosExtra: avisoDesglose ? [avisoDesglose] : [],
     tiene_desglose_multiple: multiFiscal && desgloseLineas.length > 0,
     total_calculado_desde_desglose:
       multiFiscal && validacion.total_calculado_desde_desglose != null

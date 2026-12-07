@@ -14,6 +14,8 @@ import {
   validarCoherenciaDesglose,
   totalEsperadoDesdeDesglose,
   usarValidacionDesgloseMultiple,
+  importeEscritoCercaDelResumen,
+  AVISO_DESGLOSE_NO_CUADRA,
 } from './ocrFacturaDesglose.js';
 
 export const RECEPTOR_LABELS_CTX =
@@ -547,10 +549,47 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
   const amountCapture = `(${amountInner})`;
 
   const totalSpecificRegex = new RegExp(
-    `(?:total\\s+factura|importe\\s+total|total\\s+a\\s+pagar)[:\\s]*${amountCapture}\\s*€?`,
+    `(?:total\\s+factura|importe\\s+total|total\\s+a\\s+pagar)\\s*:?\\s*([^\\n]{0,80})`,
     'gi',
   );
-  const totalGenericRegex = new RegExp(`(?:total)[:\\s]*${amountCapture}\\s*€?`, 'gi');
+  const totalGenericRegex = new RegExp(`\\btotal\\b\\s*:?\\s*([^\\n]{0,80})`, 'gi');
+
+  // Tras «total» puede haber varios importes seguidos (base, cuota y total).
+  // Si uno es la suma de los otros, ese es el total. Si no, se queda el primero.
+  const importesSeguidosTrasTotal = (fragmento) => {
+    const tokenImporte = new RegExp(`^(${amountInner})€?$`, 'i');
+    const relleno = /^(?:en|euros?|eur|€|de|el|la|:|-)$/i;
+    const importes = [];
+    let empezo = false;
+    for (const tokRaw of String(fragmento || '').split(/\s+/)) {
+      if (!tokRaw) continue;
+      const tok = tokRaw.replace(/€/g, '');
+      const hallado = tokenImporte.exec(tok);
+      if (hallado) {
+        const v = parseImporte(hallado[1]);
+        if (!Number.isNaN(v) && v > 0) {
+          empezo = true;
+          importes.push(round2(v));
+        }
+        if (importes.length >= 6) break;
+        continue;
+      }
+      if (!empezo) continue;
+      if (relleno.test(tokRaw)) continue;
+      break;
+    }
+    if (importes.length === 0) return 0;
+    if (importes.length >= 2) {
+      for (let i = importes.length - 1; i >= 0; i--) {
+        let resto = 0;
+        for (let j = 0; j < importes.length; j++) {
+          if (j !== i) resto = round2(resto + importes[j]);
+        }
+        if (Math.abs(resto - importes[i]) <= 0.02) return importes[i];
+      }
+    }
+    return importes[0];
+  };
   const baseRegex = new RegExp(
     `(?:base\\s*imponible|subtotal|base\\s+i)[:\\s]*${amountCapture}\\s*€?`,
     'gi',
@@ -587,14 +626,14 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
 
   const totalSpecificMatches = [];
   while ((m = totalSpecificRegex.exec(text)) !== null) {
-    const v = parseImporte(m[1]);
-    if (!Number.isNaN(v) && v > 0) totalSpecificMatches.push(v);
+    const v = importesSeguidosTrasTotal(m[1]);
+    if (v > 0) totalSpecificMatches.push(v);
   }
 
   const totalGenericMatches = [];
   while ((m = totalGenericRegex.exec(text)) !== null) {
-    const v = parseImporte(m[1]);
-    if (!Number.isNaN(v) && v > 0) totalGenericMatches.push(v);
+    const v = importesSeguidosTrasTotal(m[1]);
+    if (v > 0) totalGenericMatches.push(v);
   }
 
   // Si base e IVA ya se han leído, un candidato que cuadre con
@@ -657,26 +696,31 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
     textoDesglose,
     parseImporte,
   );
-  const avisoDesglose = String(desglose_parse_meta?.desglose_aviso || '');
-  const totalDetectado = Number(desglose_parse_meta?.total_detectado) || 0;
-  if (
-    totalDetectado > 0 &&
-    desglose_impuestos.length > 0 &&
-    validarCoherenciaDesglose(desglose_impuestos, totalDetectado).ok
-  ) {
-    totalFactura = totalDetectado;
-  }
+  let avisoDesglose = String(desglose_parse_meta?.desglose_aviso || '');
   const usarAgregadosDesglose = debeUsarAgregadosDesglose(desglose_impuestos);
   let recargo_equivalencia_total = 0;
   let base_imponible_total = round2(baseImponible);
 
-  if (usarAgregadosDesglose && desglose_impuestos.length > 0) {
+  if (desglose_impuestos.length > 0) {
     const agg = agregarResumenDesdeDesglose(desglose_impuestos);
     baseImponible = agg.base_imponible_total;
     base_imponible_total = agg.base_imponible_total;
     totalIva = agg.iva_total;
     retencion = agg.retencion_total;
     recargo_equivalencia_total = agg.recargo_equivalencia_total;
+    const suma = totalEsperadoDesdeDesglose(desglose_impuestos);
+    const textoResumen = textoDesglose || text;
+    if (totalFactura > 0 && Math.abs(suma - totalFactura) <= 0.02) {
+      avisoDesglose = '';
+    } else if (importeEscritoCercaDelResumen(textoResumen, suma, parseImporte)) {
+      totalFactura = suma;
+      avisoDesglose = '';
+    } else {
+      avisoDesglose = AVISO_DESGLOSE_NO_CUADRA;
+    }
+    if (desglose_parse_meta && typeof desglose_parse_meta === 'object') {
+      desglose_parse_meta.desglose_aviso = avisoDesglose;
+    }
   }
 
   const esperadoSimple = round2(baseImponible + totalIva - retencion);
@@ -689,7 +733,7 @@ export function parseTextoFacturaCompleto(text, opciones = {}) {
       totalFactura > 0 && baseImponible > 0 && Math.abs(totalFactura - esperadoSimple) <= 0.05;
   }
 
-  if (baseImponible > 0 && totalIva >= 0 && !totalFactura) {
+  if (!avisoDesglose && baseImponible > 0 && totalIva >= 0 && !totalFactura) {
     totalFactura = usarAgregadosDesglose && desglose_impuestos.length > 0
       ? totalEsperadoDesdeDesglose(desglose_impuestos)
       : esperadoSimple;
@@ -1116,7 +1160,15 @@ export async function reconciliarFacturaOcr(body, deps) {
 
   const reTot = round2(Number(out.recargo_equivalencia_total) || 0);
   const tf = round2(out.base_imponible + out.total_iva + reTot - out.retencion);
-  if (!campos_manuales.total_factura && Math.abs(tf - out.total_factura) > 0.05) {
+  const lineasOut = Array.isArray(out.desglose_impuestos) ? out.desglose_impuestos : [];
+  const sumaFilas = lineasOut.length > 0 ? totalEsperadoDesdeDesglose(lineasOut) : 0;
+  const desgloseNoCuadraConElTotal =
+    lineasOut.length > 0 && Math.abs(sumaFilas - out.total_factura) > 0.05;
+  if (
+    !campos_manuales.total_factura &&
+    !desgloseNoCuadraConElTotal &&
+    Math.abs(tf - out.total_factura) > 0.05
+  ) {
     out.total_factura = tf;
   }
 

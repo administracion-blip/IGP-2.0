@@ -6,6 +6,8 @@
  */
 const TOLERANCIA_IMPORTES = 0.02;
 
+export const AVISO_DESGLOSE_NO_CUADRA = 'el desglose no cuadra con el total, revísalo';
+
 function round2(n) {
   const x = Number(n);
   if (!Number.isFinite(x)) return 0;
@@ -661,6 +663,31 @@ function reclasificarREConPorcentajeIlegal(lineas) {
   return lineas;
 }
 
+function apareceImporteEscrito(raw, valor, parseImporteFn) {
+  const n = round2(Number(valor) || 0);
+  if (!(n > 0)) return false;
+  const re = new RegExp(AMT_CORE, 'g');
+  const texto = String(raw || '');
+  let m;
+  while ((m = re.exec(texto)) !== null) {
+    const v = parseImporteFn(m[0]);
+    if (Number.isFinite(v) && Math.abs(round2(v) - n) <= TOLERANCIA_IMPORTES) return true;
+  }
+  return false;
+}
+
+/** El importe está en la misma línea del resumen, o junto a ella. */
+export function importeEscritoCercaDelResumen(raw, valor, parseImporteFn = normalizeImporteLocal) {
+  const texto = String(raw || '');
+  const anchor = /importe\s+total|total\s+factura|total\s+a\s+pagar|base\s+imponible|\btotal\b/gi;
+  let m;
+  while ((m = anchor.exec(texto)) !== null) {
+    const ventana = texto.slice(Math.max(0, m.index - 40), Math.min(texto.length, m.index + 140));
+    if (apareceImporteEscrito(ventana, valor, parseImporteFn)) return true;
+  }
+  return false;
+}
+
 function totalFacturaEnTexto(raw, parseImporteFn) {
   const re = /(?:importe\s+total|total\s+factura|total\s+a\s+pagar|\btotal\b)\s*:?\s*([^\n]{0,80})/gi;
   let ultimo = 0;
@@ -748,7 +775,7 @@ function resolverConTotal(filas, raw, parseImporteFn) {
   const mejor = filas.length > 0 ? filas : general.length > 0 ? general : totales ? [totales] : [];
   return {
     lineas: mejor,
-    aviso: mejor.length > 0 ? 'no cuadra con el total' : '',
+    aviso: mejor.length > 0 ? AVISO_DESGLOSE_NO_CUADRA : '',
     total_detectado: total,
   };
 }
