@@ -360,8 +360,35 @@ export async function obtenerVentasHora(pares, opciones = {}) {
         }
       } catch (err) {
         console.warn('[ventas-hora] Ágora falló para', grupo.businessDay, err?.message || err);
-        for (const id of grupo.workplaceIds) {
-          resultado.set(claveVentasHora(id, grupo.businessDay), { error: true });
+        const reintentarPorLocal = grupo.workplaceIds.length > 1 && limiteTiempo == null;
+        if (!reintentarPorLocal) {
+          for (const id of grupo.workplaceIds) {
+            resultado.set(claveVentasHora(id, grupo.businessDay), { error: true });
+          }
+        } else {
+          for (const id of grupo.workplaceIds) {
+            try {
+              const mapa = await pedirDiaAAgora(
+                grupo.businessDay,
+                [id],
+                !tablaAusente,
+                { ...(opcionesAgora || {}), reintentos: 0 },
+              );
+              resultado.set(
+                claveVentasHora(id, grupo.businessDay),
+                mapa.get(id) || { error: true },
+              );
+            } catch (errLocal) {
+              console.warn(
+                '[ventas-hora] Ágora falló para',
+                grupo.businessDay,
+                'local',
+                id,
+                errLocal?.message || errLocal,
+              );
+              resultado.set(claveVentasHora(id, grupo.businessDay), { error: true });
+            }
+          }
         }
       } finally {
         if (timer) clearTimeout(timer);

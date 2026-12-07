@@ -53,7 +53,7 @@ export async function sincronizarVentasHora({
   fechaHasta,
   workplaceIds = null,
   force = false,
-  concurrencia = 4,
+  concurrencia = 1,
   hoyJornada = jornadaNegocioHoyIso(),
 }) {
   const { workplaces, desconocidos } = await workplacesConAgora(workplaceIds);

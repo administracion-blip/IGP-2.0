@@ -373,6 +373,48 @@ test('un solo local: las facturas sin id de local se le atribuyen todas', async 
   }
 });
 
+test('si el día entero falla, se pide local por local y solo queda en error el que falla', async () => {
+  const aviso = console.warn;
+  console.warn = () => {};
+  const fetchGlobal = globalThis.fetch;
+  globalThis.fetch = async (url, opciones) => {
+    const u = new URL(String(url));
+    if (u.origin !== 'http://agora.falso') return fetchReal(url, opciones);
+    const dia = u.searchParams.get('business-day');
+    const workplaces = String(u.searchParams.get('workplaces') || '').split(',').filter(Boolean);
+    llamadasAgora.push(`${workplaces.join(',')}|${dia}`);
+    if (workplaces.length > 1) {
+      return new Response(JSON.stringify({
+        Invoices: [{ Date: '2024-10-02T12:00:00', Totals: { GrossAmount: 80 } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (workplaces[0] === '202') return new Response('caido', { status: 503 });
+    return new Response(JSON.stringify({
+      Invoices: [{ Date: '2024-10-02T12:00:00', Workplace: { Id: '101' }, Totals: { GrossAmount: 40 } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const datos = await store.obtenerVentasHora(
+      [
+        { workplaceId: '101', businessDay: '2024-10-02' },
+        { workplaceId: '202', businessDay: '2024-10-02' },
+      ],
+      { hoyJornada: '2026-10-14', concurrencia: 1 },
+    );
+    assert.equal(datos.get('101|2024-10-02').totalDia, 40);
+    assert.equal(datos.get('101|2024-10-02').origen, 'agora');
+    assert.deepEqual(datos.get('202|2024-10-02'), { error: true });
+    assert.equal(llamadasAgora[0], '101,202|2024-10-02');
+    assert.ok(llamadasAgora.includes('101|2024-10-02'));
+    assert.ok(llamadasAgora.includes('202|2024-10-02'));
+    assert.equal(db.obtener(tables.ventasHora, { PK: '101', SK: '2024-10-02' })?.totalDia, 40);
+    assert.equal(db.obtener(tables.ventasHora, { PK: '202', SK: '2024-10-02' }), null);
+  } finally {
+    console.warn = aviso;
+    globalThis.fetch = fetchGlobal;
+  }
+});
+
 test('varios locales y facturas sin id: no se guardan como día a cero', async () => {
   const aviso = console.warn;
   console.warn = () => {};
@@ -380,6 +422,8 @@ test('varios locales y facturas sin id: no se guardan como día a cero', async (
   globalThis.fetch = async (url, opciones) => {
     const u = new URL(String(url));
     if (u.origin !== 'http://agora.falso') return fetchReal(url, opciones);
+    const workplaces = String(u.searchParams.get('workplaces') || '').split(',').filter(Boolean);
+    if (workplaces.length <= 1) return new Response('sin local', { status: 503 });
     return new Response(JSON.stringify({
       Invoices: [{ Date: '2024-10-02T12:00:00', Totals: { GrossAmount: 80 } }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
