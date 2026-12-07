@@ -54,6 +54,9 @@ test('renderPdfPagesToPngBuffers: 1 PNG por defecto, 2 con maxPages amplio', asy
   const porDefecto = await renderPdfPagesToPngBuffers(pdf);
   assert.equal(porDefecto.length, 1);
   assert.ok(esPng(porDefecto[0]));
+  const soloUltima = await renderPdfPagesToPngBuffers(pdf, { maxPages: 0, incluirUltima: true });
+  assert.equal(soloUltima.length, 1);
+  assert.ok(esPng(soloUltima[0]));
   const todas = await renderPdfPagesToPngBuffers(pdf, { maxPages: Infinity });
   assert.equal(todas.length, 2);
   assert.ok(todas.every(esPng));

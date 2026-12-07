@@ -142,6 +142,48 @@ export function validarCoherenciaDesglose(lineas, totalFactura, tol = TOLERANCIA
   };
 }
 
+function filasIvaConBase(parseo) {
+  const lineas = Array.isArray(parseo?.desglose_impuestos) ? parseo.desglose_impuestos : [];
+  return lineas.filter((l) => l && l.tipo === 'iva' && Number(l.base) > 0);
+}
+
+/** El desglose tiene fila de IVA y suma el total, sin aviso. */
+export function lecturaFiscalCuadra(parseo) {
+  if (String(parseo?.desglose_parse_meta?.desglose_aviso || '')) return false;
+  if (!filasIvaConBase(parseo).length) return false;
+  return validarCoherenciaDesglose(parseo.desglose_impuestos, parseo.totalFactura).ok === true;
+}
+
+const CAMPOS_FISCALES_OCR = [
+  'totalFactura',
+  'baseImponible',
+  'base_imponible_total',
+  'totalIva',
+  'retencion',
+  'recargo_equivalencia_total',
+  'desglose_impuestos',
+  'desglose_parse_meta',
+  'importes_coherentes',
+  'usar_desglose_multi',
+];
+
+/**
+ * Si la última página cuadra y las filas no, se copian base, IVA, total y desglose.
+ * El CIF, la fecha y el número se quedan. Un total distinto con filas ya leídas
+ * (canon, suministro) no se pisa.
+ */
+export function aplicarOcrUltimaPagina(embebido, ocr) {
+  if (!embebido || lecturaFiscalCuadra(embebido) || !lecturaFiscalCuadra(ocr)) return embebido;
+  const yaHayFilas = filasIvaConBase(embebido).length > 0;
+  const mismoTotal = Math.abs(Number(ocr.totalFactura) - Number(embebido.totalFactura)) <= 0.05;
+  if (yaHayFilas && !mismoTotal) return embebido;
+  const out = { ...embebido };
+  for (const campo of CAMPOS_FISCALES_OCR) {
+    if (ocr[campo] !== undefined) out[campo] = ocr[campo];
+  }
+  return out;
+}
+
 export function usarValidacionDesgloseMultiple(lineas) {
   if (!Array.isArray(lineas) || lineas.length === 0) return false;
   if (lineas.length > 1) return true;

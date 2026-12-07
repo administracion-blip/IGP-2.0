@@ -55,7 +55,11 @@ import {
   isIaEnriquecimientoDisponible,
 } from '../lib/ocrEnriquecerIa.js';
 import { aplicarPostProcesadoPipeline } from '../lib/ocrFacturaValidacion.js';
-import { conservarFilasDesglose } from '../lib/ocrFacturaDesglose.js';
+import {
+  conservarFilasDesglose,
+  lecturaFiscalCuadra,
+  aplicarOcrUltimaPagina,
+} from '../lib/ocrFacturaDesglose.js';
 import { registrarPagoFactura, estadoTrasSaldoFirmado, excesoSegunSigno } from '../lib/facturacion/registrarPago.js';
 import { eliminarPagoFactura } from '../lib/facturacion/eliminarPago.js';
 import {
@@ -3433,6 +3437,30 @@ async function extraerDatosBasicos(buffer, mimetype, filename, opciones = {}) {
           }
         } catch (e) {
           console.error('[OCR] Tesseract en PDF rasterizado falló:', e.message);
+        }
+      }
+    } else if (!lecturaFiscalCuadra(parseo)) {
+      // Las filas no cuadran y el texto embebido ya era «suficiente»:
+      // solo la última página, que es donde suele estar el cuadro de IVA.
+      console.log('[OCR] El desglose no cuadra — OCR solo de la última página');
+      const pngs = await renderPdfPagesToPngBuffers(buffer, { maxPages: 0, incluirUltima: true });
+      if (pngs.length > 0) {
+        try {
+          const ocrText = String(await ocrWithTesseract(pngs[pngs.length - 1]) || '').trim();
+          console.log(`[OCR] Tesseract (última página) extrajo ${ocrText.length} caracteres`);
+          if (ocrText) {
+            const parseoOcr = parsearTextoFactura(ocrText);
+            const elegido = aplicarOcrUltimaPagina(parseo, parseoOcr);
+            if (elegido !== parseo) {
+              parseo = elegido;
+              metodo_extraccion = 'pdf_ocr_ultima';
+              console.log('[OCR] La última página cuadra; se usan su base, IVA y total');
+            } else {
+              console.log('[OCR] La última página tampoco cuadra; se conserva la lectura de las filas');
+            }
+          }
+        } catch (e) {
+          console.error('[OCR] Tesseract de la última página falló:', e.message);
         }
       }
     }
