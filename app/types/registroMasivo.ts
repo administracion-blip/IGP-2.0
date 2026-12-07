@@ -71,7 +71,8 @@ export type CamposManuales = Partial<Record<
   | 'total_iva'
   | 'retencion'
   | 'total_factura'
-  | 'observaciones',
+  | 'observaciones'
+  | 'sociedad_grupo',
   boolean
 >>;
 

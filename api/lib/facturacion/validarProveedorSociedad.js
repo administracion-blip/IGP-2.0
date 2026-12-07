@@ -3,7 +3,7 @@
  * y el proveedor externo (empresa_*) no pueden ser la misma entidad.
  */
 
-import { normalizeCif } from '../empresaCif.js';
+import { cifComparable } from '../ocrSociedadGrupo.js';
 
 function normNombreEmpresa(val) {
   return String(val ?? '')
@@ -19,8 +19,8 @@ function normNombreEmpresa(val) {
  * @param {Record<string, unknown>} b Borrador OCR o payload de confirmación.
  */
 export function proveedorCoincideConSociedad(b) {
-  const socCif = normalizeCif(b.sociedad_grupo_cif || b.emisor_cif || '');
-  const provCif = normalizeCif(b.proveedor_cif || b.empresa_cif || '');
+  const socCif = cifComparable(b.sociedad_grupo_cif || b.emisor_cif || '');
+  const provCif = cifComparable(b.proveedor_cif || b.empresa_cif || '');
   if (socCif.length >= 6 && provCif.length >= 6 && socCif === provCif) return true;
 
   const socNom = normNombreEmpresa(b.sociedad_grupo_nombre || b.emisor_nombre);

@@ -16,6 +16,14 @@ import type { Borrador, DuplicadoLote, EmpresaCatalogo, LineaDesglose } from '..
 const normDoc = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[\s\-/.]/g, '');
 const normCif = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+/** Misma empresa aunque el CIF lleve espacios, guiones o el prefijo ES. */
+function cifComparable(s: string | null | undefined): string {
+  const n = normCif(s);
+  const resto = n.startsWith('ES') ? n.slice(2) : '';
+  if (resto && /^([A-Z]\d{7}[A-Z0-9]|\d{8}[A-Z])$/.test(resto)) return resto;
+  return n;
+}
+
 /** Año yyyy de la fecha de emisión; vacío si no parsea. */
 export function anioEmisionFactura(raw: string | undefined | null): string {
   const iso = fechaEmisionFacturaAIso(raw);
@@ -459,8 +467,8 @@ export type RefSociedadProveedor = Pick<
  * Compara CIF normalizado, nombre normalizado e id de maestro.
  */
 export function proveedorCoincideConSociedad(ref: RefSociedadProveedor): boolean {
-  const socCif = normCif(ref.sociedad_grupo_cif);
-  const provCif = normCif(ref.proveedor_cif);
+  const socCif = cifComparable(ref.sociedad_grupo_cif);
+  const provCif = cifComparable(ref.proveedor_cif);
   if (socCif.length >= 6 && provCif.length >= 6 && socCif === provCif) return true;
 
   const socNom = claveNombreEmpresa(ref.sociedad_grupo_nombre);

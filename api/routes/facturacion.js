@@ -42,6 +42,7 @@ import {
   ibanUnicoEnEntidadesGrupo,
   AVISO_CIF_PROVEEDOR_GRUPO_PARIPE,
 } from '../lib/ocrFacturaEntidades.js';
+import { elegirSociedadGrupo } from '../lib/ocrSociedadGrupo.js';
 import { ibanPredeterminadoDeEmpresa } from '../lib/empresaIban.js';
 import {
   buscarEmpresaPorIdEmpresa,
@@ -2762,7 +2763,10 @@ router.post('/facturacion/ocr/extraer', requirePermission('facturacion.crear'), 
     const detectedMime = assertBufferMimeAllowed(buf, req.file.mimetype); // [SEC S-06]
     const safeName = sanitizeUploadFileName(req.file.originalname); // [SEC S-06]
 
-    const extracted = await extraerDatosBasicos(buf, detectedMime || req.file.mimetype, safeName);
+    const alcance = await cargarAlcance(req);
+    const extracted = await extraerDatosBasicos(buf, detectedMime || req.file.mimetype, safeName, {
+      permiteEmpresa: (id) => permiteEmpresa(alcance, id),
+    });
 
     const fileKey = `${OCR_TEMP_PREFIX}${Date.now()}_${uuid().slice(0, 8)}_${safeName}`;
     await s3.send(new PutObjectCommand({
@@ -3341,7 +3345,8 @@ function scoreParseo(p) {
   return s;
 }
 
-async function extraerDatosBasicos(buffer, mimetype, filename) {
+async function extraerDatosBasicos(buffer, mimetype, filename, opciones = {}) {
+  const permiteEmpresaId = typeof opciones.permiteEmpresa === 'function' ? opciones.permiteEmpresa : () => false;
   let text = '';
   let metodo_extraccion = 'pdf_text';
   let parseo;
@@ -3606,6 +3611,10 @@ async function extraerDatosBasicos(buffer, mimetype, filename) {
       desglose_impuestos: filasLeidas,
     };
   }
+  const sociedad = elegirSociedadGrupo(result.entidades_candidatas, empresasMaestro, permiteEmpresaId);
+  result.sociedad_grupo_id = sociedad?.id || '';
+  result.sociedad_grupo_nombre = sociedad?.nombre || '';
+  result.sociedad_grupo_cif = sociedad?.cif || '';
   return result;
 }
 

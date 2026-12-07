@@ -210,9 +210,9 @@ function borradorDesdeOcrHandoff(
       size: archivo.size || 0,
       previewUrl: archivo.previewUrl || '',
     },
-    sociedad_grupo_id: '',
-    sociedad_grupo_nombre: '',
-    sociedad_grupo_cif: '',
+    sociedad_grupo_id: String(d.sociedad_grupo_id || ''),
+    sociedad_grupo_nombre: String(d.sociedad_grupo_nombre || ''),
+    sociedad_grupo_cif: String(d.sociedad_grupo_cif || ''),
     proveedor_cif: String(d.proveedor_cif || ''),
     proveedor_provisional_cif: String(d.proveedor_cif || ''),
     proveedor_nombre: String(d.proveedor_nombre || ''),
@@ -560,6 +560,7 @@ export default function RegistroMasivoScreen() {
             sociedad_grupo_id: sociedad.id,
             sociedad_grupo_nombre: sociedad.nombre,
             sociedad_grupo_cif: sociedad.cif,
+            campos_manuales: { ...b.campos_manuales, sociedad_grupo: true },
           });
         }),
       );
@@ -762,9 +763,9 @@ export default function RegistroMasivoScreen() {
           nuevos.push({
             idx: idxNuevo,
             archivo: data.archivo,
-            sociedad_grupo_id: '',
-            sociedad_grupo_nombre: '',
-            sociedad_grupo_cif: '',
+            sociedad_grupo_id: String(d.sociedad_grupo_id || ''),
+            sociedad_grupo_nombre: String(d.sociedad_grupo_nombre || ''),
+            sociedad_grupo_cif: String(d.sociedad_grupo_cif || ''),
             proveedor_cif: d.proveedor_cif || '',
             proveedor_provisional_cif: d.proveedor_cif || '',
             proveedor_nombre: d.proveedor_nombre || '',
@@ -966,6 +967,7 @@ export default function RegistroMasivoScreen() {
 
   const lookupCifEnMaestro = useCallback(
     (idx: number, cifOverride?: string) => {
+      let avisarMismaSociedad = false;
       setBorradores((prev) => {
         const b = prev.find((x) => x.idx === idx);
         if (!b) return prev;
@@ -996,28 +998,16 @@ export default function RegistroMasivoScreen() {
             proveedor_nombre: String(match.Nombre || '').trim(),
             empresa_id: match.id_empresa != null ? String(match.id_empresa) : '',
           };
-          if (esEmpresaSedeGrupoParipe(match) || proveedorCoincideConSociedad(candidato)) {
-            const sugOcr =
-              (b.nombre_sugerido_ocr || '').trim() || (b.proveedor_nombre || '').trim();
-            const ibanOcr = (b.proveedor_iban || '').trim();
+          if (proveedorCoincideConSociedad(candidato)) {
+            avisarMismaSociedad = true;
             return prev.map((x) => {
               if (x.idx !== idx) return x;
-              const limpiado = limpiarProveedorSiCoincideSociedad({
+              return limpiarProveedorSiCoincideSociedad({
                 ...x,
                 proveedor_cif: cifRaw,
                 proveedor_nombre: String(match.Nombre || '').trim(),
                 empresa_id: match.id_empresa != null ? String(match.id_empresa) : '',
               });
-              if (proveedorCoincideConSociedad(candidato)) return limpiado;
-              return {
-                ...limpiado,
-                proveedor_cif: '',
-                proveedor_nombre: '',
-                empresa_id: '',
-                proveedor_en_maestros: false,
-                nombre_sugerido_ocr: sugOcr,
-                proveedor_iban: ibanOcr,
-              };
             });
           }
 
@@ -1058,8 +1048,9 @@ export default function RegistroMasivoScreen() {
             : x,
         );
       });
+      if (avisarMismaSociedad) alertMsg('Proveedor inválido', MENSAJE_PROVEEDOR_IGUAL_SOCIEDAD);
     },
-    [empresasCatalogo],
+    [alertMsg, empresasCatalogo],
   );
 
   /** Campos numéricos cuyo recálculo IVA/retención lo dispara `usuarioEditaCampo`. */
@@ -1706,7 +1697,13 @@ export default function RegistroMasivoScreen() {
                   setBorradores((prev) =>
                     prev.map((b) =>
                       b.idx === selectedBorrador.idx
-                        ? { ...b, sociedad_grupo_id: '', sociedad_grupo_nombre: '', sociedad_grupo_cif: '' }
+                        ? {
+                            ...b,
+                            sociedad_grupo_id: '',
+                            sociedad_grupo_nombre: '',
+                            sociedad_grupo_cif: '',
+                            campos_manuales: { ...b.campos_manuales, sociedad_grupo: true },
+                          }
                         : b,
                     ),
                   )
