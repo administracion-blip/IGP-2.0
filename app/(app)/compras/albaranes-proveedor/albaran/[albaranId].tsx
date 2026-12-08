@@ -402,10 +402,11 @@ export default function AlbaranProveedorScreen() {
     return ejecutar(accion, () => guardarVinculo(albaranId, version, cuerpo), textoOk);
   };
 
-  const elegirCandidato = async (c: Candidato) => {
-    if (!(await pedirConfirmacion(c))) return;
+  const elegirCandidato = async (c: Candidato): Promise<boolean> => {
+    if (!(await pedirConfirmacion(c))) return false;
     const ref = textoPedido(c.serie, c.numero);
-    await vincular(claveAccionPedido(c.serie, c.numero), { modo: 'pedido', serie: c.serie, numero: c.numero }, `Pedido ${ref} vinculado.`);
+    const fallo = await vincular(claveAccionPedido(c.serie, c.numero), { modo: 'pedido', serie: c.serie, numero: c.numero }, `Pedido ${ref} vinculado.`);
+    return !fallo;
   };
 
   const marcarSinPedido = async () => {
@@ -1049,7 +1050,7 @@ export default function AlbaranProveedorScreen() {
           puedeVincular={puedeVincular}
           motivoBloqueo={motivoBloqueo}
           ocupado={ocupado}
-          onElegir={(c) => void elegirCandidato(c)}
+          onElegir={elegirCandidato}
           onSinPedido={() => void marcarSinPedido()}
           onRecalcular={() => void recalcular()}
           onAuto={() => void volverAuto()}

@@ -277,3 +277,145 @@ export function proponerLineas(lineas, pedido, formatos) {
     aplicarGrupo(pendientes[0], ped, ev, true);
   }
 }
+
+const EPS_PCT = 1e-6;
+const NOMBRE_PRODUCTO = 0.67;
+
+function productoDeMapa(mapa, productId) {
+  if (!mapa || productId == null || productId === '') return null;
+  const id = String(productId);
+  if (mapa instanceof Map) return mapa.get(id) || null;
+  return mapa[id] || null;
+}
+
+function variacionPct(nuevo, ref) {
+  if (!Number.isFinite(nuevo) || !Number.isFinite(ref) || ref === 0) return null;
+  return ((nuevo - ref) / ref) * 100;
+}
+
+/** Precio dentro de la tolerancia de la revisión, en unidad base si hay ratio. */
+function precioCuadra(linea, ped, producto, tolPct) {
+  const ev = evaluarLinea(linea, ped, producto);
+  let nuevo = null;
+  let ref = null;
+  if (ev.ratioL && ev.ratioP && Number.isFinite(Number(linea.precio)) && Number.isFinite(Number(ped.price))) {
+    nuevo = Number(linea.precio) / ev.ratioL;
+    ref = Number(ped.price) / ev.ratioP;
+  } else if (String(linea.purchaseUnitId || '') && String(linea.purchaseUnitId) === String(ped.purchaseUnitId || '')) {
+    nuevo = Number(linea.precio);
+    ref = Number(ped.price);
+  } else if (!linea.purchaseUnitId && !linea.unidadLeida) {
+    nuevo = Number(linea.precio);
+    ref = Number(ped.price);
+  }
+  const pct = variacionPct(nuevo, ref);
+  return { ok: pct != null && Math.abs(pct) <= tolPct + EPS_PCT, delta: pct == null ? Infinity : Math.abs(pct) };
+}
+
+function esMismoProducto(linea, ped, productIdOriginal) {
+  if (productIdOriginal && String(productIdOriginal) === String(ped.productId)) return true;
+  return puntuacionNombre(linea.descripcionLeida, ped.productName || '') >= NOMBRE_PRODUCTO;
+}
+
+/**
+ * Cruce de las líneas leídas con un pedido, sin usar el vínculo actual.
+ * `ambos`: mismo producto y precio. `uno`: solo uno de los dos. `null`: no cuadra.
+ * @param {object[]} lineas líneas del albarán
+ * @param {object[]} pedidoLineas
+ * @param {Map<string, object>} formatos
+ * @param {number} tolPct tolerancia de precio de la revisión, en %
+ */
+export function cotejarPedido(lineas, pedidoLineas, formatos, tolPct = 1) {
+  const todas = Array.isArray(pedidoLineas) ? pedidoLineas : [];
+  const pedido = todas.filter((p) => p?.productId != null && p.productId !== '');
+  const origen = Array.isArray(lineas) ? lineas : [];
+  const original = origen.map((l) => (l?.productId ? String(l.productId) : null));
+  const trabajo = origen.map((l) => ({
+    descripcionLeida: l?.descripcionLeida || '',
+    cantidad: Number(l?.cantidad) || 0,
+    precio: Number(l?.precio) || 0,
+    productId: l?.productId || undefined,
+    purchaseUnitId: l?.purchaseUnitId || '',
+    unidadLeida: l?.unidadLeida || '',
+    codigoProveedor: l?.codigoProveedor || '',
+  }));
+  const productoDe = (p) => productoDeMapa(formatos, p?.productId);
+  const tol = Number(tolPct) > 0 ? Number(tolPct) : 1;
+
+  const porProducto = [];
+  trabajo.forEach((l, i) => {
+    if (!original[i]) return;
+    for (const p of pedido) {
+      if (String(p.productId) !== original[i]) continue;
+      porProducto.push({
+        i,
+        lineIndex: p.lineIndex,
+        precio: precioCuadra(l, p, productoDe(p), tol).ok ? 1 : 0,
+      });
+    }
+  });
+  porProducto.sort((a, b) => b.precio - a.precio || a.i - b.i || a.lineIndex - b.lineIndex);
+  const tomada = new Set();
+  const ocupada = new Set();
+  for (const c of porProducto) {
+    if (tomada.has(c.i) || ocupada.has(c.lineIndex)) continue;
+    trabajo[c.i].pedidoLineIndex = c.lineIndex;
+    tomada.add(c.i);
+    ocupada.add(c.lineIndex);
+  }
+  proponerLineas(trabajo, pedido, formatos);
+
+  const marcaAlbaran = origen.map(() => ({ marca: null, lineIndex: null }));
+  const marcaPedido = new Map(todas.map((p) => [p.lineIndex, null]));
+  for (let i = 0; i < trabajo.length; i += 1) {
+    const ped = pedido.find((p) => p.lineIndex === trabajo[i].pedidoLineIndex);
+    if (!ped) continue;
+    const producto = esMismoProducto(trabajo[i], ped, original[i]);
+    const precio = precioCuadra(trabajo[i], ped, productoDe(ped), tol).ok;
+    const marca = producto && precio ? 'ambos' : (producto || precio ? 'uno' : null);
+    if (!marca) continue;
+    marcaAlbaran[i] = { marca, lineIndex: ped.lineIndex };
+    marcaPedido.set(ped.lineIndex, marca);
+  }
+
+  const mejor = (actual, marca) => (marca === 'ambos' || actual == null ? marca : actual);
+  for (let i = 0; i < trabajo.length; i += 1) {
+    if (marcaAlbaran[i].marca) continue;
+    let elegido = null;
+    for (const ped of pedido) {
+      if (!esMismoProducto(trabajo[i], ped, original[i])) continue;
+      const precio = precioCuadra(trabajo[i], ped, productoDe(ped), tol).ok;
+      const marca = precio ? 'ambos' : 'uno';
+      if (!elegido || marca === 'ambos') elegido = { marca, lineIndex: ped.lineIndex };
+      if (marca === 'ambos') break;
+    }
+    if (!elegido) continue;
+    marcaAlbaran[i] = elegido;
+    marcaPedido.set(elegido.lineIndex, mejor(marcaPedido.get(elegido.lineIndex), elegido.marca));
+  }
+
+  const sueltas = [];
+  for (let i = 0; i < trabajo.length; i += 1) {
+    if (marcaAlbaran[i].marca) continue;
+    for (const ped of pedido) {
+      const precio = precioCuadra(trabajo[i], ped, productoDe(ped), tol);
+      if (!precio.ok) continue;
+      sueltas.push({ i, lineIndex: ped.lineIndex, delta: precio.delta });
+    }
+  }
+  sueltas.sort((a, b) => a.delta - b.delta || a.i - b.i || a.lineIndex - b.lineIndex);
+  const usadaA = new Set();
+  const usadaP = new Set();
+  for (const s of sueltas) {
+    if (usadaA.has(s.i) || usadaP.has(s.lineIndex)) continue;
+    marcaAlbaran[s.i] = { marca: 'uno', lineIndex: s.lineIndex };
+    marcaPedido.set(s.lineIndex, mejor(marcaPedido.get(s.lineIndex), 'uno'));
+    usadaA.add(s.i);
+    usadaP.add(s.lineIndex);
+  }
+
+  return {
+    pedido: todas.map((p) => ({ lineIndex: p.lineIndex, marca: marcaPedido.get(p.lineIndex) ?? null })),
+    albaran: marcaAlbaran,
+  };
+}

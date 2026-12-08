@@ -30,6 +30,7 @@ import {
   type PedidoRef,
   type RespuestaBusquedaAgora,
 } from '../../lib/albaranesProveedor';
+import { BotonVerPedido, VistaPedidoModal } from './VistaPedidoModal';
 
 export type ConfirmacionVinculo = { titulo: string; mensaje: string; confirmarLabel: string };
 
@@ -66,6 +67,8 @@ export function BuscarPedidoAgoraModal({
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [vinculando, setVinculando] = useState<string | null>(null);
+  const [vista, setVista] = useState<number | null>(null);
+  const ojos = useRef(new Map<string, { focus?: () => void } | null>());
   /** Filtros de la última consulta mostrada. */
   const [consultado, setConsultado] = useState<{ dia: string; todos: boolean } | null>(null);
   const seqRef = useRef(0);
@@ -80,6 +83,7 @@ export function BuscarPedidoAgoraModal({
     setCargando(true);
     setError(null);
     setResultado(null);
+    setVista(null);
     try {
       const r = await buscarPedidosAgora(albaranId, consulta.dia, consulta.todos);
       if (seq === seqRef.current) {
@@ -112,18 +116,22 @@ export function BuscarPedidoAgoraModal({
     [],
   );
 
-  const vincular = async (p: PedidoBusqueda) => {
+  const vincular = async (p: PedidoBusqueda): Promise<boolean> => {
     const c = confirmacion(p);
     if (c) {
       const ok = await confirmar(c.titulo, c.mensaje, { confirmarLabel: c.confirmarLabel });
-      if (!ok) return;
+      if (!ok) return false;
     }
     const clave = `${p.serie}#${p.numero}`;
     setVinculando(clave);
     setError(null);
     try {
       const fallo = await onVincular(p, resultado?.dia ?? dia);
-      if (fallo) setError(fallo);
+      if (fallo) {
+        setError(fallo);
+        return false;
+      }
+      return true;
     } finally {
       setVinculando(null);
     }
@@ -135,7 +143,7 @@ export function BuscarPedidoAgoraModal({
     return null;
   };
 
-  const renderPedido = (p: PedidoBusqueda) => {
+  const renderPedido = (p: PedidoBusqueda, i: number) => {
     const clave = `${p.serie}#${p.numero}`;
     const esActual = mismoPedido(p, pedidoActual);
     const motivo = motivoNoVinculable(p);
@@ -169,6 +177,12 @@ export function BuscarPedidoAgoraModal({
           </Text>
           {motivo && !esActual ? <Text style={styles.motivo}>{motivo}</Text> : null}
         </View>
+        <BotonVerPedido
+          serie={p.serie}
+          numero={p.numero}
+          onPress={() => setVista(i)}
+          onRef={(nodo) => ojos.current.set(clave, nodo)}
+        />
         {esActual ? (
           <View style={[styles.chip, { backgroundColor: statusColors.info.bg }]}>
             <Text style={[styles.chipText, { color: statusColors.info.text }]}>Vinculado</Text>
@@ -213,11 +227,14 @@ export function BuscarPedidoAgoraModal({
   };
 
   return (
+    <>
     <Modal
       visible
       transparent={!shouldStackPanels}
       animationType={shouldStackPanels ? 'slide' : 'fade'}
-      onRequestClose={onCerrar}
+      onRequestClose={() => {
+        if (vista == null) onCerrar();
+      }}
     >
       <View style={shouldStackPanels ? styles.pantalla : styles.overlay}>
         <View style={shouldStackPanels ? styles.pantalla : styles.caja}>
@@ -291,8 +308,28 @@ export function BuscarPedidoAgoraModal({
           </ScrollView>
         </View>
       </View>
-      {ConfirmarView}
     </Modal>
+    {vista != null && resultado?.pedidos[vista] ? (
+      <VistaPedidoModal
+        albaranId={albaranId}
+        entradas={resultado.pedidos}
+        indice={vista}
+        onIndice={setVista}
+        onCerrar={() => {
+          const p = resultado.pedidos[vista];
+          setVista(null);
+          const nodo = p ? ojos.current.get(`${p.serie}#${p.numero}`) : null;
+          requestAnimationFrame(() => nodo?.focus?.());
+        }}
+        esActual={mismoPedido(resultado.pedidos[vista], pedidoActual)}
+        puedeElegir={motivoNoVinculable(resultado.pedidos[vista]) == null && !mismoPedido(resultado.pedidos[vista], pedidoActual) && vinculando == null}
+        motivoNoElegir={motivoNoVinculable(resultado.pedidos[vista])}
+        eligiendo={vinculando === `${resultado.pedidos[vista].serie}#${resultado.pedidos[vista].numero}`}
+        onElegir={() => vincular(resultado.pedidos[vista])}
+      />
+    ) : null}
+    {ConfirmarView}
+    </>
   );
 }
 

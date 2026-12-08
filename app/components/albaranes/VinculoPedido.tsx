@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react';
+import { useRef, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { AyudaDesplegable } from '../ui/AyudaDesplegable';
@@ -18,6 +18,7 @@ import {
   type DesgloseCandidato,
   type PedidoVista,
 } from '../../lib/albaranesProveedor';
+import { BotonVerPedido, VistaPedidoModal } from './VistaPedidoModal';
 
 /** Acción en curso: `elegir:MIA#57`, `sin_pedido`, `recalcular` o `auto`. */
 export type AccionVinculo = string;
@@ -29,7 +30,7 @@ type Props = {
   /** Texto cuando el usuario tiene permiso pero el estado no deja cambiar el vínculo. */
   motivoBloqueo: string | null;
   ocupado: AccionVinculo | null;
-  onElegir: (c: Candidato) => void;
+  onElegir: (c: Candidato) => Promise<boolean>;
   onSinPedido: () => void;
   onRecalcular: () => void;
   onAuto: () => void;
@@ -79,6 +80,8 @@ export function VinculoPedido({
 }: Props) {
   const { isPhone } = useBreakpoint();
   const [cambiando, setCambiando] = useState(false);
+  const [vista, setVista] = useState<number | null>(null);
+  const ojos = useRef(new Map<string, { focus?: () => void } | null>());
   const ref = albaran.pedido;
   const candidatos = albaran.candidatos;
   const bloqueado = !puedeVincular || ocupado != null;
@@ -217,7 +220,7 @@ export function VinculoPedido({
       {candidatos.length ? (
         <View style={styles.candidatos}>
           <Text style={styles.subtitulo}>Candidatos</Text>
-          {candidatos.map((c) => {
+          {candidatos.map((c, i) => {
             const esActual = mismoPedido(c, ref);
             const pct = Number.isFinite(Number(c.porcentaje)) ? Math.round(Number(c.porcentaje)) : porcentaje(c.puntuacion) ?? 0;
             const accion = claveAccionPedido(c.serie, c.numero);
@@ -245,12 +248,18 @@ export function VinculoPedido({
                     ].join(' · ')}
                   </Text>
                 </View>
+                <BotonVerPedido
+                  serie={c.serie}
+                  numero={c.numero}
+                  onPress={() => setVista(i)}
+                  onRef={(nodo) => ojos.current.set(`${c.serie}#${c.numero}`, nodo)}
+                />
                 {esActual ? (
                   <Chip texto="Vinculado" color={statusColors.info} />
                 ) : puedeVincular ? (
                   <TouchableOpacity
                     style={[styles.btnPrimario, isPhone && styles.btnTactil, bloqueado && styles.deshabilitado]}
-                    onPress={() => onElegir(c)}
+                    onPress={() => void onElegir(c)}
                     disabled={bloqueado}
                   >
                     {ocupado === accion ? <ActivityIndicator size="small" color={colors.surface} /> : null}
@@ -290,6 +299,25 @@ export function VinculoPedido({
 
       {albaran.vinculoCalculadoEn ? (
         <Text style={styles.nota}>Calculado el {formatCreadoEn(albaran.vinculoCalculadoEn)}</Text>
+      ) : null}
+      {vista != null && candidatos[vista] ? (
+        <VistaPedidoModal
+          albaranId={albaran.albaranId}
+          entradas={candidatos}
+          indice={vista}
+          onIndice={setVista}
+          onCerrar={() => {
+            const c = candidatos[vista];
+            setVista(null);
+            const nodo = c ? ojos.current.get(`${c.serie}#${c.numero}`) : null;
+            requestAnimationFrame(() => nodo?.focus?.());
+          }}
+          esActual={mismoPedido(candidatos[vista], ref)}
+          puedeElegir={puedeVincular && !bloqueado && !mismoPedido(candidatos[vista], ref)}
+          motivoNoElegir={null}
+          eligiendo={ocupado === claveAccionPedido(candidatos[vista].serie, candidatos[vista].numero)}
+          onElegir={() => onElegir(candidatos[vista])}
+        />
       ) : null}
     </View>
   );

@@ -127,6 +127,29 @@ export type PedidoBusqueda = {
 
 export type RespuestaBusquedaAgora = { dia: string; filtradoPorProveedor: boolean; pedidos: PedidoBusqueda[] };
 
+/** `ambos`: producto y precio. `uno`: solo uno de los dos. */
+export type MarcaCruce = 'ambos' | 'uno';
+
+export type LineaAlbaranCruce = {
+  indice: number;
+  descripcion: string;
+  cantidad: number | null;
+  unidad: string | null;
+  precio: number | null;
+  importe: number | null;
+  marca: MarcaCruce | null;
+  lineIndex: number | null;
+};
+
+export type VistaPedidoCopia = {
+  encontrado: true;
+  pedido: PedidoVista & { notas: string | null };
+  cruce: {
+    pedido: { lineIndex: number; marca: MarcaCruce | null }[];
+    albaran: LineaAlbaranCruce[];
+  };
+};
+
 export type AlbaranResumen = {
   albaranId: string;
   loteId: string;
@@ -959,6 +982,49 @@ export async function buscarPedidosAgora(
     dia: data.dia ?? dia,
     filtradoPorProveedor: data.filtradoPorProveedor === true,
     pedidos: Array.isArray(data.pedidos) ? data.pedidos : [],
+  };
+}
+
+function marcaCruce(v: unknown): MarcaCruce | null {
+  return v === 'ambos' || v === 'uno' ? v : null;
+}
+
+/** Pedido tal como está en la copia de IGP, cruzado con las líneas leídas. No llama a Ágora. */
+export async function leerPedidoCopia(
+  albaranId: string,
+  serie: string,
+  numero: number,
+): Promise<VistaPedidoCopia | { encontrado: false }> {
+  const qs = `serie=${encodeURIComponent(serie)}&numero=${encodeURIComponent(String(numero))}`;
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/pedido-copia?${qs}`);
+  const data = await leerJson<VistaPedidoCopia & { encontrado?: boolean }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudo leer el pedido', res.status);
+  if (data.encontrado !== true || !data.pedido) return { encontrado: false };
+  const pedido = data.pedido;
+  const cruce = data.cruce;
+  return {
+    encontrado: true,
+    pedido: {
+      ...pedido,
+      lineas: (Array.isArray(pedido.lineas) ? pedido.lineas : []).map(normalizarLineaPedido),
+      notas: typeof pedido.notas === 'string' && pedido.notas.trim() ? pedido.notas.trim() : null,
+    },
+    cruce: {
+      pedido: (Array.isArray(cruce?.pedido) ? cruce.pedido : []).map((m) => ({
+        lineIndex: Number(m?.lineIndex),
+        marca: marcaCruce(m?.marca),
+      })),
+      albaran: (Array.isArray(cruce?.albaran) ? cruce.albaran : []).map((l) => ({
+        indice: Number(l?.indice) || 0,
+        descripcion: typeof l?.descripcion === 'string' && l.descripcion ? l.descripcion : 'Sin descripción',
+        cantidad: typeof l?.cantidad === 'number' ? l.cantidad : null,
+        unidad: typeof l?.unidad === 'string' && l.unidad ? l.unidad : null,
+        precio: typeof l?.precio === 'number' ? l.precio : null,
+        importe: typeof l?.importe === 'number' ? l.importe : null,
+        marca: marcaCruce(l?.marca),
+        lineIndex: typeof l?.lineIndex === 'number' ? l.lineIndex : null,
+      })),
+    },
   };
 }
 

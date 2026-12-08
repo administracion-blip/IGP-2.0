@@ -30,6 +30,7 @@ import { diaIso } from '../lib/clavesIndice.js';
 import { leerConfigAlbaranes } from '../lib/albaranes/config.js';
 import { ESTADOS_VINCULO, itemsPedido, sincronizarPedidosProveedor } from '../lib/albaranes/syncPedidos.js';
 import { aPedidoVista, getPedido, leerEstadoSync } from '../lib/albaranes/pedidosCopia.js';
+import { vistaCandidato } from '../lib/albaranes/vistaCandidato.js';
 import {
   MENSAJE_CAMBIADO,
   MENSAJE_ESTADO,
@@ -726,6 +727,25 @@ router.get(
       return res.json({ dia, filtradoPorProveedor, pedidos });
     } catch (err) {
       return responderError(res, err, { mensaje: 'Error buscando pedidos en Ágora' });
+    }
+  },
+);
+
+router.get(
+  `${BASE}/albaranes/:albaranId/pedido-copia`,
+  requirePermission('albaranes.ver'),
+  async (req, res) => {
+    try {
+      const meta = await albaranConAcceso(req, res);
+      if (!meta) return undefined;
+      const serie = String(req.query.serie ?? '').trim();
+      const numero = Number(req.query.numero);
+      if (!pkPedido(serie, numero)) {
+        return res.status(400).json({ error: 'Indica la serie y el número del pedido' });
+      }
+      return res.json(await vistaCandidato(meta.albaranId, serie, numero));
+    } catch (err) {
+      return responderError(res, err, { mensaje: 'Error leyendo el pedido de la copia' });
     }
   },
 );
