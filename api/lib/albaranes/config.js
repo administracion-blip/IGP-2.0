@@ -21,6 +21,18 @@ export const CONFIG_POR_DEFECTO = Object.freeze({
   umbralPropuesta: 0.6,
   /** Ventaja mínima del mejor candidato sobre el segundo. */
   margenPropuesta: 0.15,
+  /**
+   * Margen de más, en %, a partir del cual la revisión avisa «Llega de más».
+   * No impide confirmar. Pensada para el peso (p. ej. 3). El 0 avisa de cualquier exceso.
+   */
+  toleranciaExcesoPct: Object.freeze({ peso: 0, unidad: 0 }),
+  /**
+   * Cómo se envía a Ágora una cantidad mayor que lo pendiente, hasta saber si
+   * acepta el exceso (prueba P5). `partir`: lo pendiente con enlace al pedido y
+   * el sobrante en otra línea, sin enlace. `entero`: una sola línea con toda la
+   * cantidad y el enlace.
+   */
+  envioExceso: 'partir',
 });
 
 /** Tope de días de la ventana: cada día es una llamada a Ágora. */
@@ -47,6 +59,18 @@ function serieValida(valor, defecto) {
   return /^[A-Z0-9._-]{1,20}$/.test(s) ? s : defecto;
 }
 
+/** Porcentaje entre 0 y 100, ambos inclusive. El 0 es un valor válido. */
+function porcentaje(valor, defecto) {
+  const n = Number(valor);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : defecto;
+}
+
+/** `partir` o `entero`. Cualquier otro valor vuelve al defecto. */
+function envioExcesoValido(valor, defecto) {
+  const s = String(valor ?? '').trim();
+  return s === 'partir' || s === 'entero' ? s : defecto;
+}
+
 /** Número entre 0 y 1, ambos inclusive. Si falta o no es válido, el defecto. */
 function unidad(valor, defecto) {
   const n = Number(valor);
@@ -65,6 +89,11 @@ export function sanearConfig(item) {
     diasAvisoFecha: enteroPositivo(it.diasAvisoFecha, d.diasAvisoFecha, 365),
     umbralPropuesta: unidad(it.umbralPropuesta, d.umbralPropuesta),
     margenPropuesta: unidad(it.margenPropuesta, d.margenPropuesta),
+    toleranciaExcesoPct: {
+      peso: porcentaje(it.toleranciaExcesoPct?.peso, d.toleranciaExcesoPct.peso),
+      unidad: porcentaje(it.toleranciaExcesoPct?.unidad, d.toleranciaExcesoPct.unidad),
+    },
+    envioExceso: envioExcesoValido(it.envioExceso, d.envioExceso),
   };
 }
 
@@ -74,7 +103,7 @@ export function invalidarConfigAlbaranes() {
 
 /**
  * @param {{ forzar?: boolean }} [opts]
- * @returns {Promise<{ serie: string, toleranciaCuadraEur: number, toleranciaLevePct: number, diasVentana: number, diasAvisoFecha: number, umbralPropuesta: number, margenPropuesta: number }>}
+ * @returns {Promise<{ serie: string, toleranciaCuadraEur: number, toleranciaLevePct: number, diasVentana: number, diasAvisoFecha: number, umbralPropuesta: number, margenPropuesta: number, toleranciaExcesoPct: { peso: number, unidad: number }, envioExceso: 'partir' | 'entero' }>}
  */
 export async function leerConfigAlbaranes({ forzar = false } = {}) {
   if (!forzar && cache && cache.expira > Date.now()) return cache.valor;

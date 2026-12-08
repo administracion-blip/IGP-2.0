@@ -102,6 +102,21 @@ function seSale(pct, tol) {
   return pct != null && Math.abs(pct) > tol + EPS_PCT;
 }
 
+/** % de más a partir del cual se avisa. El peso usa `IsSoldByWeight`; si no, la de unidad. */
+function margenExceso(config, producto) {
+  const tabla = config?.toleranciaExcesoPct;
+  const clave = producto?.IsSoldByWeight === true ? 'peso' : 'unidad';
+  const n = Number(tabla?.[clave]);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** Por encima de lo pendiente más el margen. El margen 0 avisa de cualquier exceso. */
+function esEntregaDeMas(suma, pedidoBase, tolPct) {
+  if (suma == null || pedidoBase == null) return false;
+  const margen = pedidoBase > 0 ? pedidoBase * (tolPct / 100) : 0;
+  return suma > pedidoBase + margen + EPS_CANTIDAD;
+}
+
 function enteroIndice(v) {
   if (v == null || v === '') return null;
   const n = Number(v);
@@ -416,9 +431,12 @@ export function calcularRevision(input) {
       pedidoPrecioBase,
       formatoInexistente,
       pedidoSinRatio,
-    }, enlazar || pedidoNoEncontrado, tolPct);
+    }, enlazar || pedidoNoEncontrado, tolPct, margenExceso(config, producto));
 
-    if (l.pedido && pendienteDe(l.pedido) > 0 && lineaConfirmada(l, cantidadBase, pedidoCantidadBase)) {
+    const cubreEsta = cls.diferencia === 'exceso'
+      ? l.revisada === true
+      : lineaConfirmada(l, cantidadBase, pedidoCantidadBase);
+    if (l.pedido && pendienteDe(l.pedido) > 0 && cubreEsta) {
       cubre.add(l.pedido.lineIndex);
     }
     const suma = l.pedido ? (sumaPorIndice.get(l.pedido.lineIndex) ?? null) : null;
@@ -484,6 +502,7 @@ export function calcularRevision(input) {
           deltaPct: deltaPrecioPct,
           pedidoLineIndex: l.pedidoLineIndex,
           unidadSinFormato: l.unidadSinFormato === true,
+          unidadNombre: purchaseUnitName || l.pedido?.purchaseUnitName || '',
         }),
       },
     };
@@ -564,7 +583,14 @@ export function calcularRevision(input) {
   const avisosPrecio = avisosDePrecio(vistas, input, tolPct);
   const avisoTotal = avisoDeTotal(vistas, input.totalesLeidos, tolEur);
   const avisoFecha = avisoDeFecha(input.fechaAlbaran, input.fechaProveedor, diasAviso);
-  const avisos = avisosConFecha(input.avisos, avisoFecha);
+  const previos = (Array.isArray(input.avisos) ? input.avisos : []).filter((a) => a?.tipo !== 'entrega_de_mas');
+  const avisos = avisosConFecha(previos, avisoFecha);
+  for (const v of vistas) {
+    if (v.diferencia !== 'exceso') continue;
+    const nombre = v.productName || 'Sin producto';
+    const detalle = v.comparacion?.texto || 'Llega de más';
+    avisos.push({ tipo: 'entrega_de_mas', nivel: 'ambar', texto: `${nombre}: ${detalle}` });
+  }
 
   return {
     error: null,
@@ -617,20 +643,23 @@ function aplicarEquivalencias(lineas, lista) {
   }
 }
 
-function clasificar(l, hayPedido, tolPct) {
+function clasificar(l, hayPedido, tolPct, tolExceso = 0) {
   if (l.formatoInexistente || l.pedidoSinRatio) return { diferencia: 'formato_inexistente', bloqueada: true };
   if (!l.productId) return { diferencia: 'no_pedido', bloqueada: true };
   if (!hayPedido) return { diferencia: 'ninguna', bloqueada: false };
   if (!l.pedido) return { diferencia: 'no_pedido', bloqueada: false };
   const suma = l.sumaBase != null ? l.sumaBase : l.cantidadBase;
   const qtyDistinta = suma != null && l.pedidoCantidadBase != null && Math.abs(suma - l.pedidoCantidadBase) > EPS_CANTIDAD;
+  const deMenos = suma != null && l.pedidoCantidadBase != null && suma < l.pedidoCantidadBase - EPS_CANTIDAD;
+  const exceso = l.purchaseUnitId === l.pedido.purchaseUnitId && esEntregaDeMas(suma, l.pedidoCantidadBase, tolExceso);
   const precioDistinto = seSale(variacion(l.precioBase, l.pedidoPrecioBase), tolPct);
+  if (exceso) return { diferencia: 'exceso', bloqueada: false };
   if (l.purchaseUnitId !== l.pedido.purchaseUnitId) {
     if (l.cantidadBase == null || l.pedidoCantidadBase == null || qtyDistinta) return { diferencia: 'formato', bloqueada: false };
     if (precioDistinto) return { diferencia: 'precio', bloqueada: false };
     return { diferencia: 'ninguna', bloqueada: false };
   }
-  if (qtyDistinta) return { diferencia: 'cantidad', bloqueada: false };
+  if (deMenos) return { diferencia: 'cantidad', bloqueada: false };
   if (precioDistinto) return { diferencia: 'precio', bloqueada: false };
   return { diferencia: 'ninguna', bloqueada: false };
 }
@@ -643,6 +672,10 @@ function textoLinea(l) {
   if (l.diferencia === 'no_pedido') return 'No está en el pedido';
   if (l.diferencia === 'formato' && l.cantidadBase != null && l.pedidoCantidadBase != null) {
     return `${numEs(l.cantidadBase)} a ${euros(l.precioBase)} € frente a ${numEs(l.pedidoCantidadBase)} a ${euros(l.pedidoPrecioBase)} € del pedido`;
+  }
+  if (l.diferencia === 'exceso' && l.pedidoCantidadBase != null && l.delta != null) {
+    const unidad = l.unidadNombre ? ` ${l.unidadNombre}` : '';
+    return `Llega de más: ${numEs(l.pedidoCantidadBase + l.delta)}${unidad} frente a ${numEs(l.pedidoCantidadBase)} pendiente`;
   }
   if (l.diferencia === 'cantidad' && l.delta != null) {
     return l.delta < 0 ? `Faltan ${numEs(-l.delta)} en unidad base` : `Sobran ${numEs(l.delta)} en unidad base`;

@@ -201,6 +201,12 @@ test('los umbrales de autovinculación se leen de albaranes_config', async () =>
   const mal = sanearConfig({ umbralPropuesta: 2, margenPropuesta: -1 });
   assert.equal(mal.umbralPropuesta, 0.6);
   assert.equal(mal.margenPropuesta, 0.15);
+  assert.deepEqual(def.toleranciaExcesoPct, { peso: 0, unidad: 0 });
+  assert.equal(def.envioExceso, 'partir');
+  assert.deepEqual(sanearConfig({ toleranciaExcesoPct: { peso: 3 } }).toleranciaExcesoPct, { peso: 3, unidad: 0 });
+  assert.deepEqual(sanearConfig({ toleranciaExcesoPct: { peso: -1, unidad: 200 } }).toleranciaExcesoPct, { peso: 0, unidad: 0 });
+  assert.equal(sanearConfig({ envioExceso: 'entero' }).envioExceso, 'entero');
+  assert.equal(sanearConfig({ envioExceso: 'todo' }).envioExceso, 'partir');
 
   assert.equal(elegirPropuesta([cand(0.5)]), null);
   assert.equal(elegirPropuesta([cand(0.5)], bajo).puntuacion, 0.5);

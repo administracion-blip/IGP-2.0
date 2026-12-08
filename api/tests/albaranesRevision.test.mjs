@@ -436,3 +436,145 @@ test('sin parecido, la línea se queda en blanco; si solo queda una pareja, se p
   assert.match(unica.lineas[0].motivoPropuesta, /única pendiente/);
   assert.equal(unica.lineas[0].equivalenciaAplicada, false);
 });
+
+const BACALAO = new Map([['1721', { nombre: 'Bacalao', formatos: [{ id: 'kg', nombre: 'kg', ratio: 1 }] }]]);
+const PEDIDO_KG = {
+  lineIndex: 0,
+  productId: '1721',
+  productName: 'Bacalao',
+  purchaseUnitId: 'kg',
+  purchaseUnitName: 'kg',
+  orderedQuantity: 1,
+  deliveredQuantity: 0,
+  price: 17.96,
+};
+
+test('7 contra 1 pendiente avisa y, si se acepta, queda listo', () => {
+  const linea = {
+    productId: '1721',
+    purchaseUnitId: 'kg',
+    cantidad: 7,
+    precio: 17.96,
+    descripcionLeida: 'BACALAO',
+    precargada: true,
+  };
+  const r = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [PEDIDO_KG],
+    avisos: [{ tipo: 'entrega_de_mas', nivel: 'ambar', texto: 'aviso viejo' }],
+    lineas: [{ ...linea, revisada: true }],
+  });
+  assert.equal(r.error, null);
+  assert.equal(r.lineas[0].diferencia, 'exceso');
+  assert.equal(r.lineas[0].revisada, true);
+  assert.equal(r.persistir[0].revisada, true);
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.equal(r.comparacion.puedeListo, true);
+  assert.equal(r.lineas[0].comparacion.texto, 'Llega de más: 7 kg frente a 1 pendiente');
+  assert.equal(r.comparacion.motivosNoListo.some((m) => /llega de más/i.test(m)), false);
+  assert.deepEqual(
+    r.avisos.filter((a) => a.tipo === 'entrega_de_mas'),
+    [{ tipo: 'entrega_de_mas', nivel: 'ambar', texto: 'Bacalao: Llega de más: 7 kg frente a 1 pendiente' }],
+  );
+
+  const sinAceptar = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [PEDIDO_KG],
+    lineas: [{ ...linea, revisada: false }],
+  });
+  assert.equal(sinAceptar.lineas[0].diferencia, 'exceso');
+  assert.equal(sinAceptar.estado, 'con_diferencias');
+  assert.equal(sinAceptar.comparacion.puedeListo, false);
+  assert.equal(sinAceptar.avisos.filter((a) => a.tipo === 'entrega_de_mas').length, 1);
+});
+
+test('2,5 kg contra 2 pendiente, aceptada, queda listo y avisa', () => {
+  const r = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [{ ...PEDIDO_KG, orderedQuantity: 2 }],
+    lineas: [{ productId: '1721', purchaseUnitId: 'kg', cantidad: 2.5, precio: 17.96, revisada: true }],
+  });
+  assert.equal(r.lineas[0].diferencia, 'exceso');
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.equal(r.lineas[0].comparacion.texto, 'Llega de más: 2,5 kg frente a 2 pendiente');
+  assert.equal(r.avisos.filter((a) => a.tipo === 'entrega_de_mas').length, 1);
+});
+
+test('1 contra 1 pendiente sigue listo; una cantidad menor sigue siendo falta', () => {
+  const justo = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [PEDIDO_KG],
+    lineas: [{ productId: '1721', purchaseUnitId: 'kg', cantidad: 1, precio: 17.96, revisada: true }],
+  });
+  assert.equal(justo.lineas[0].diferencia, 'ninguna');
+  assert.equal(justo.estado, 'listo_confirmar');
+
+  const corta = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [{ ...PEDIDO_KG, orderedQuantity: 7 }],
+    lineas: [{ productId: '1721', purchaseUnitId: 'kg', cantidad: 1, precio: 17.96, revisada: true }],
+  });
+  assert.equal(corta.lineas[0].diferencia, 'cantidad');
+  assert.notEqual(corta.lineas[0].diferencia, 'exceso');
+});
+
+test('dos líneas que suman más que el pedido son exceso; si suman lo pendiente, cuadran', () => {
+  const deMas = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [PEDIDO_KG],
+    lineas: [
+      { productId: '1721', purchaseUnitId: 'kg', cantidad: 0.6, precio: 17.96, revisada: true },
+      { productId: '1721', purchaseUnitId: 'kg', cantidad: 0.6, precio: 17.96, revisada: true },
+    ],
+  });
+  assert.equal(deMas.lineas[0].diferencia, 'exceso');
+  assert.equal(deMas.lineas[1].diferencia, 'exceso');
+  assert.equal(deMas.estado, 'listo_confirmar');
+  assert.equal(deMas.avisos.filter((a) => a.tipo === 'entrega_de_mas').length, 2);
+
+  const justo = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [PEDIDO_KG],
+    lineas: [
+      { productId: '1721', purchaseUnitId: 'kg', cantidad: 0.4, precio: 17.96, revisada: true },
+      { productId: '1721', purchaseUnitId: 'kg', cantidad: 0.6, precio: 17.96, revisada: true },
+    ],
+  });
+  assert.equal(justo.lineas[0].diferencia, 'ninguna');
+  assert.equal(justo.lineas[1].diferencia, 'ninguna');
+  assert.equal(justo.estado, 'listo_confirmar');
+});
+
+test('lo ya servido del pedido cuenta: 2 contra 1 pendiente es exceso', () => {
+  const r = revisar({
+    formatos: BACALAO,
+    pedidoLineas: [{ ...PEDIDO_KG, orderedQuantity: 3, deliveredQuantity: 2 }],
+    lineas: [{ productId: '1721', purchaseUnitId: 'kg', cantidad: 2, precio: 17.96, revisada: true }],
+  });
+  assert.equal(r.lineas[0].pedidoCantidadBase, 1);
+  assert.equal(r.lineas[0].diferencia, 'exceso');
+  assert.equal(r.estado, 'listo_confirmar');
+  assert.equal(r.avisos.filter((a) => a.tipo === 'entrega_de_mas').length, 1);
+});
+
+test('la tolerancia de exceso solo decide el aviso, y el peso usa IsSoldByWeight', () => {
+  const peso = new Map([['1721', { nombre: 'Bacalao', IsSoldByWeight: true, formatos: [{ id: 'kg', nombre: 'kg', ratio: 1 }] }]]);
+  const dentro = revisar({
+    config: { ...CONFIG, toleranciaExcesoPct: { peso: 50, unidad: 0 } },
+    formatos: peso,
+    pedidoLineas: [PEDIDO_KG],
+    lineas: [{ productId: '1721', purchaseUnitId: 'kg', cantidad: 1.2, precio: 17.96, revisada: true }],
+  });
+  assert.equal(dentro.lineas[0].diferencia, 'ninguna');
+  assert.equal(dentro.estado, 'listo_confirmar');
+  assert.equal(dentro.avisos.some((a) => a.tipo === 'entrega_de_mas'), false);
+
+  const fuera = revisar({
+    config: { ...CONFIG, toleranciaExcesoPct: { peso: 0, unidad: 50 } },
+    formatos: peso,
+    pedidoLineas: [PEDIDO_KG],
+    lineas: [{ productId: '1721', purchaseUnitId: 'kg', cantidad: 1.2, precio: 17.96, revisada: true }],
+  });
+  assert.equal(fuera.lineas[0].diferencia, 'exceso');
+  assert.equal(fuera.estado, 'listo_confirmar');
+});
