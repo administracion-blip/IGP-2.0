@@ -659,3 +659,25 @@ test('la cantidad corta aceptada se queda en dejar pendiente', () => {
   });
   assert.equal(servida.lineas[0].decisionFalta, 'servida');
 });
+
+test('servida se conserva al quitar la aceptación y volver a aceptar desde el icono', () => {
+  const linea = {
+    productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 2.5, decisionFalta: 'servida',
+  };
+  const aceptada = revisar({ pedidoLineas: [PEDIDO_LATA], lineas: [{ ...linea, revisada: true }] });
+  assert.equal(aceptada.error, null);
+  assert.equal(aceptada.lineas[0].revisada, true);
+  assert.equal(aceptada.lineas[0].decisionFalta, 'servida');
+  assert.equal(aceptada.persistir[0].decisionFalta, 'servida');
+
+  const quitada = revisar({ pedidoLineas: [PEDIDO_LATA], lineas: [{ ...linea, revisada: false }] });
+  assert.equal(quitada.lineas[0].revisada, false);
+  assert.equal(quitada.persistir[0].revisada, undefined);
+  assert.equal(quitada.lineas[0].decisionFalta, 'servida');
+  assert.equal(quitada.persistir[0].decisionFalta, 'servida');
+
+  const otraVez = revisar({ pedidoLineas: [PEDIDO_LATA], lineas: [{ ...linea, revisada: true }] });
+  assert.equal(otraVez.lineas[0].revisada, true);
+  assert.equal(otraVez.lineas[0].decisionFalta, 'servida');
+  assert.equal(otraVez.persistir[0].decisionFalta, 'servida');
+});

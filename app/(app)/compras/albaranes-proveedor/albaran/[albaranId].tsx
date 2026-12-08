@@ -603,12 +603,15 @@ export default function AlbaranProveedorScreen() {
     }
   };
 
-  const aceptarLinea = async (clave: string, recordar: boolean, opts?: { forzarPendiente?: boolean }) => {
+  const aceptarLinea = async (clave: string, recordar: boolean, opts?: { desdeIcono?: boolean }) => {
     const linea = borradorRef.current?.lineas.find((l) => l.clave === clave);
     if (!linea) return;
     const antes = { revisada: linea.revisada, decisionFalta: linea.decisionFalta };
     const patch: Partial<BorradorLinea> = { revisada: true };
-    if (opts?.forzarPendiente && linea.diferencia === 'cantidad') patch.decisionFalta = 'pendiente';
+    // El icono deja pendiente una cantidad corta solo si nadie ha elegido todavía.
+    if (opts?.desdeIcono && linea.diferencia === 'cantidad' && linea.decisionFalta == null) {
+      patch.decisionFalta = 'pendiente';
+    }
     cambiarLinea(clave, patch);
     const ok = await guardarAuto();
     if (!ok) {
@@ -1213,6 +1216,7 @@ export default function AlbaranProveedorScreen() {
               void guardarAuto();
             }}
             onAceptar={(clave, recordar) => void aceptarLinea(clave, recordar)}
+            onAceptarIcono={(clave, recordar) => void aceptarLinea(clave, recordar, { desdeIcono: true })}
             onQuitarAceptacion={(clave) => void quitarAceptacion(clave)}
             onAceptarCuadran={(claves) => void aceptarCuadran(claves)}
             onTerminarCampo={() => void guardarAuto()}

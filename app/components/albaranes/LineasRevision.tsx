@@ -37,6 +37,8 @@ type Props = {
   onDecision: (clave: string, decision: DecisionFalta) => void;
   onDecisionFalta: (pedidoLineIndex: number, decision: DecisionFalta) => void;
   onAceptar: (clave: string, recordar: boolean) => void;
+  /** Aceptar desde el círculo. Si no llega, usa onAceptar. */
+  onAceptarIcono?: (clave: string, recordar: boolean) => void;
   onQuitarAceptacion: (clave: string) => void;
   onAceptarCuadran: (lineas: { clave: string; recordar: boolean }[]) => void;
   onTerminarCampo: () => void;
@@ -76,6 +78,7 @@ export function LineasRevision({
   onDecision,
   onDecisionFalta,
   onAceptar,
+  onAceptarIcono,
   onQuitarAceptacion,
   onAceptarCuadran,
   onTerminarCampo,
@@ -91,6 +94,7 @@ export function LineasRevision({
   const pedidoPorIndice = new Map(pedidoLineas.map((pl) => [pl.lineIndex, pl]));
 
   const quiereRecordar = (clave: string) => recordar[clave] !== false;
+  const aceptarIcono = onAceptarIcono ?? onAceptar;
   const toggle = (clave: string) => {
     setAbiertas((prev) => {
       const next = new Set(prev);
@@ -165,6 +169,7 @@ export function LineasRevision({
           onDecision={onDecision}
           onDecisionFalta={onDecisionFalta}
           onAceptar={onAceptar}
+          onAceptarIcono={aceptarIcono}
           onQuitarAceptacion={onQuitarAceptacion}
           avisoCandado={avisoCandado}
           onAvisarCandado={(clave, texto) => setAvisoCandado({ clave, texto })}
@@ -223,6 +228,7 @@ export function LineasRevision({
                 onDecision={(d) => onDecision(l.clave, d)}
                 onRecordar={(v) => setRecordar((prev) => ({ ...prev, [l.clave]: v }))}
                 onAceptar={() => onAceptar(l.clave, quiereRecordar(l.clave))}
+                onAceptarIcono={() => aceptarIcono(l.clave, quiereRecordar(l.clave))}
                 onQuitarAceptacion={() => onQuitarAceptacion(l.clave)}
                 avisoCandado={avisoCandado?.clave === l.clave ? avisoCandado.texto : null}
                 onAvisarCandado={(texto) => setAvisoCandado({ clave: l.clave, texto })}
@@ -255,6 +261,7 @@ export function LineasRevision({
                 onDecision={(d) => onDecision(l.clave, d)}
                 onRecordar={(v) => setRecordar((prev) => ({ ...prev, [l.clave]: v }))}
                 onAceptar={() => onAceptar(l.clave, quiereRecordar(l.clave))}
+                onAceptarIcono={() => aceptarIcono(l.clave, quiereRecordar(l.clave))}
                 onQuitarAceptacion={() => onQuitarAceptacion(l.clave)}
                 avisoCandado={avisoCandado?.clave === l.clave ? avisoCandado.texto : null}
                 onAvisarCandado={(texto) => setAvisoCandado({ clave: l.clave, texto })}
@@ -438,6 +445,7 @@ type FilaProps = {
   onDecision: (d: DecisionFalta) => void;
   onRecordar: (v: boolean) => void;
   onAceptar: () => void;
+  onAceptarIcono?: () => void;
   onQuitarAceptacion?: () => void;
   avisoCandado?: string | null;
   onAvisarCandado?: (texto: string) => void;
@@ -544,7 +552,7 @@ function FilaTabla(p: FilaProps) {
             <IconoAceptar
               linea={l}
               editable={p.editable}
-              onAceptar={p.onAceptar}
+              onAceptar={p.onAceptarIcono ?? p.onAceptar}
               onQuitar={p.onQuitarAceptacion ?? (() => {})}
               onAvisar={p.onAvisarCandado ?? (() => {})}
             />
@@ -641,7 +649,7 @@ function Tarjeta(p: FilaProps & { onCerrarProducto: () => void }) {
         <IconoAceptar
           linea={l}
           editable={p.editable}
-          onAceptar={p.onAceptar}
+          onAceptar={p.onAceptarIcono ?? p.onAceptar}
           onQuitar={p.onQuitarAceptacion ?? (() => {})}
           onAvisar={p.onAvisarCandado ?? (() => {})}
         />
@@ -1017,6 +1025,7 @@ function CotejoColumnas({
   onDecision,
   onDecisionFalta,
   onAceptar,
+  onAceptarIcono,
   onQuitarAceptacion,
   avisoCandado,
   onAvisarCandado,
@@ -1044,6 +1053,7 @@ function CotejoColumnas({
   onDecision: (clave: string, decision: DecisionFalta) => void;
   onDecisionFalta: (pedidoLineIndex: number, decision: DecisionFalta) => void;
   onAceptar: (clave: string, recordar: boolean) => void;
+  onAceptarIcono: (clave: string, recordar: boolean) => void;
   onQuitarAceptacion: (clave: string) => void;
   avisoCandado: { clave: string; texto: string } | null;
   onAvisarCandado: (clave: string, texto: string) => void;
@@ -1116,7 +1126,7 @@ function CotejoColumnas({
                         <IconoAceptar
                           linea={l}
                           editable={editable}
-                          onAceptar={() => onAceptar(l.clave, recordar(l.clave))}
+                          onAceptar={() => onAceptarIcono(l.clave, recordar(l.clave))}
                           onQuitar={() => onQuitarAceptacion(l.clave)}
                           onAvisar={(texto) => onAvisarCandado(l.clave, texto)}
                         />
