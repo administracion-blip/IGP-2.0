@@ -39,6 +39,7 @@ import {
   exportWarehouses,
 } from '../agora/client.js';
 import { importIncomingDeliveryNote } from '../agora/incomingDeliveryNotesImport.js';
+import { importPurchaseOrders } from '../agora/purchaseOrdersImport.js';
 import { leerConfigAlbaranes } from './config.js';
 import { MENSAJE_SIN_NUMERO, reservarNumeroAlbaran } from './contador.js';
 import { duplicadoIgp } from './duplicados.js';
@@ -96,6 +97,7 @@ const POR_DEFECTO = {
   exportIncomingDeliveryNotes,
   exportPurchaseOrders,
   importar: importIncomingDeliveryNote,
+  importarPedido: (pedido) => importPurchaseOrders({ purchaseOrders: [pedido] }),
 };
 
 let deps = { ...POR_DEFECTO };
@@ -148,8 +150,56 @@ function nombreProducto(l) {
 
 // ─── Mensajes ───
 
-export function mensajePedidoBorrador(serie, numero) {
-  return `El pedido ${serie}-${numero} está en borrador en Ágora. Confírmalo en Ágora antes de confirmar el albarán.`;
+export function mensajePedidoBorrador(serie, numero, { cuadran = true } = {}) {
+  const ref = `${serie}-${numero}`;
+  if (cuadran) {
+    return `El pedido ${ref} está en borrador. Desde la ficha se confirma en Ágora y, al crear el albarán, queda servido.`;
+  }
+  return `El pedido ${ref} está en borrador y las líneas no coinciden. Desde la ficha se puede confirmar igualmente.`;
+}
+
+/** Líneas enlazadas que no coinciden en cantidad pendiente o en precio, dentro de la tolerancia. */
+export function diferenciasConPedido(enlazadas, lineasPedido, tolPct = 1) {
+  const porIndice = new Map();
+  for (const p of lineasPedido || []) {
+    const idx = Number(p?.lineIndex ?? p?.Index);
+    if (Number.isInteger(idx)) porIndice.set(idx, p);
+  }
+  const out = [];
+  for (const l of enlazadas || []) {
+    const p = porIndice.get(Number(l?.pedidoLineIndex));
+    if (!p) continue;
+    const unidadPedido = texto(p.purchaseUnitId ?? p.PurchaseUnitId);
+    if (unidadPedido && texto(l.purchaseUnitId) !== unidadPedido) continue;
+    const pendiente = pendienteDeLineaPedido(p);
+    const servida = Number(l.cantidad);
+    if (pendiente != null && servida < pendiente - EPS_EXCESO) {
+      out.push(`Línea ${numeroLinea(l)} (${nombreProducto(l)}): se sirven ${cantidadTexto(servida)} y el pedido tiene ${cantidadTexto(pendiente)} pendiente.`);
+    }
+    const precioPedido = Number(p.price ?? p.Price);
+    const precio = Number(l.precio);
+    if (Number.isFinite(precioPedido) && precioPedido > 0 && Number.isFinite(precio)) {
+      const pct = ((precio - precioPedido) / precioPedido) * 100;
+      if (Math.abs(pct) > tolPct + 1e-6) {
+        out.push(`Línea ${numeroLinea(l)} (${nombreProducto(l)}): precio ${cantidadTexto(precio)} frente a ${cantidadTexto(precioPedido)} del pedido.`);
+      }
+    }
+  }
+  return out;
+}
+
+function cantidadTexto(n) {
+  const x = Math.round(Number(n) * 1000) / 1000;
+  return String(x).replace('.', ',');
+}
+
+const EPS_EXCESO = 0.001;
+
+function pendienteDeLineaPedido(p) {
+  const pedida = Number(p?.orderedQuantity ?? p?.OrderedQuantity);
+  const servida = Number(p?.deliveredQuantity ?? p?.DeliveredQuantity) || 0;
+  if (!Number.isFinite(pedida)) return null;
+  return Math.max(0, pedida - servida);
 }
 
 export function mensajeFormatoDistinto(linea, unidadPedido) {
@@ -283,13 +333,37 @@ function redondear(n, dec) {
   return Math.round((n + Number.EPSILON) * f) / f;
 }
 
+/** Cantidades en millonésimas para que 2,055 − 2 dé 0,055 y la suma no se desplace. */
+const MICRO = 1_000_000;
+
+function aMicros(n) {
+  const x = Number(n);
+  if (!Number.isFinite(x)) return 0;
+  return Math.round(x * MICRO);
+}
+
+function notaSobrante(cantidad, unidad, pedido) {
+  const ref = pedido?.serie ? ` al pedido ${texto(pedido.serie)}-${Number(pedido.numero)}` : '';
+  const uni = unidad ? ` ${unidad}` : '';
+  return `Entrega de más: ${cantidadTexto(cantidad)}${uni} sin enlace${ref}.`;
+}
+
 /**
  * Líneas de Ágora. Lanza 409 si a una le falta el nombre o el impuesto.
+ * Con `envioExceso: 'partir'` y `pendientes` (índice de pedido → cantidad
+ * pendiente), lo que pasa de lo pendiente sale en una segunda línea, sin
+ * `DeliveredOrder`, con el mismo precio y descuento.
  * @param {object[]} enviables
- * @param {{ pedido?: { serie: string, numero: number } | null, unidadesPedido?: Map<number, { id: string, nombre: string }>, impuestos?: Map<string, object> }} ctx
+ * @param {{ pedido?: { serie: string, numero: number } | null, unidadesPedido?: Map<number, { id: string, nombre: string }>, impuestos?: Map<string, object>, pendientes?: Map<number, number> | null, envioExceso?: string }} ctx
  */
-export function construirLineas(enviables, { pedido = null, unidadesPedido = new Map(), impuestos = new Map() } = {}) {
-  return enviables.map((l, i) => {
+export function construirLineas(enviables, { pedido = null, unidadesPedido = new Map(), impuestos = new Map(), pendientes = null, envioExceso = 'partir' } = {}) {
+  const resto = new Map();
+  if (pendientes) {
+    for (const [k, v] of pendientes) resto.set(Number(k), aMicros(v));
+  }
+  const partir = envioExceso !== 'entero';
+  const out = [];
+  for (const l of enviables) {
     const productId = idAgora(l.productId);
     const unidadId = idAgora(l.purchaseUnitId);
     const productName = texto(l.productName);
@@ -302,8 +376,7 @@ export function construirLineas(enviables, { pedido = null, unidadesPedido = new
       throw fallo(409, `La línea ${numeroLinea(l)} (${nombreProducto(l)}) no tiene impuesto: enlázala al pedido o revisa el artículo en Ágora`, 'sin_impuesto');
     }
     const descuento = Number(l.descuentoPct);
-    const linea = {
-      Index: i,
+    const base = {
       ProductId: productId,
       ProductName: productName,
       PurchaseUnitId: unidadId,
@@ -311,25 +384,48 @@ export function construirLineas(enviables, { pedido = null, unidadesPedido = new
       VatId: imp.vatId,
       VatRate: imp.vatRate,
       SurchargeRate: imp.surchargeRate,
-      Quantity: Number(l.cantidad),
       Price: Number(l.precio) >= 0 ? Number(l.precio) : 0,
       DiscountRate: Number.isFinite(descuento) && descuento > 0 && descuento <= 100 ? redondear(descuento / 100, 6) : 0,
       CashDiscount: 0,
       Notes: '',
     };
-    if (l.pedidoLineIndex != null && pedido?.serie) {
-      const delPedido = unidadesPedido.get(Number(l.pedidoLineIndex));
-      if (delPedido && delPedido.id !== texto(l.purchaseUnitId)) {
-        linea.Notes = `Pedido: ${texto(l.pedidoUnidadNombre) || delPedido.nombre}`;
+    const idx = l.pedidoLineIndex != null && pedido?.serie ? Number(l.pedidoLineIndex) : null;
+    const puedeEnlazar = idx != null && Number.isInteger(idx);
+    const delPedido = puedeEnlazar ? unidadesPedido.get(idx) : null;
+    const mismaUnidad = !delPedido || delPedido.id === texto(l.purchaseUnitId);
+    let servidaM = aMicros(l.cantidad);
+    let sobranteM = 0;
+    if (puedeEnlazar && partir && mismaUnidad && resto.has(idx)) {
+      const pendienteM = resto.get(idx);
+      if (servidaM > pendienteM + aMicros(EPS_EXCESO)) {
+        const enlazada = Math.max(0, Math.min(pendienteM, servidaM));
+        sobranteM = servidaM - enlazada;
+        servidaM = enlazada;
       }
-      linea.DeliveredOrder = {
-        Serie: texto(pedido.serie),
-        Number: Number(pedido.numero),
-        LineIndex: Number(l.pedidoLineIndex),
-      };
+      resto.set(idx, Math.max(0, pendienteM - servidaM));
     }
-    return linea;
-  });
+    const enlace = puedeEnlazar ? {
+      Serie: texto(pedido.serie),
+      Number: Number(pedido.numero),
+      LineIndex: idx,
+    } : null;
+    const notasFormato = delPedido && delPedido.id !== texto(l.purchaseUnitId)
+      ? `Pedido: ${texto(l.pedidoUnidadNombre) || delPedido.nombre}`
+      : '';
+    const anadir = (micros, conEnlace, notas) => {
+      if (micros <= 0) return;
+      const linea = { ...base, Quantity: micros / MICRO, Notes: notas };
+      if (conEnlace && enlace) linea.DeliveredOrder = enlace;
+      out.push(linea);
+    };
+    if (sobranteM > 0) {
+      anadir(servidaM, true, notasFormato);
+      anadir(sobranteM, false, notaSobrante(sobranteM / MICRO, unidadNombre, pedido));
+    } else {
+      anadir(servidaM, true, notasFormato);
+    }
+  }
+  return out.map((linea, i) => ({ Index: i, ...linea }));
 }
 
 /** Notas de cabecera: serie-número, incidencias abiertas y líneas dadas por servidas. */
@@ -530,26 +626,38 @@ class Envio {
     return ok;
   }
 
+  /** Si el pedido ya se confirmó en este envío, el fallo lo dice. */
+  textoFallo(mensaje) {
+    if (!this.pedidoConfirmado) return mensaje;
+    const { serie, numero } = this.pedidoConfirmado;
+    const aviso = `El pedido ${serie}-${numero} ya quedó confirmado en Ágora.`;
+    return String(mensaje || '').startsWith(aviso) ? mensaje : `${aviso} ${mensaje}`;
+  }
+
   /** Vuelve a `listo_confirmar` con el motivo y lanza. El número reservado queda gastado. */
-  async soltar(status, mensaje, code, extraSet = {}) {
+  async soltar(status, mensaje, code, extraSet = {}, publico = {}) {
+    const texto = this.textoFallo(mensaje);
     await this.escribir({
       estado: ESTADOS.LISTO_CONFIRMAR,
-      motivoError: mensaje,
+      motivoError: texto,
       ...(this.numero != null && { agoraNumeroReservado: this.numero }),
       ...extraSet,
     }, QUITAR_ENVIO);
-    throw fallo(status, mensaje, code);
+    throw fallo(status, texto, code, publico);
   }
 
   /** Se queda en `enviando` con el mismo número, para que el reintento compruebe Ágora. */
-  async retener(status, mensaje, code) {
-    await this.escribir({ envioIncierto: marca(), motivoError: mensaje });
-    throw fallo(status, mensaje, code);
+  async retener(status, mensaje, code, publico = {}) {
+    const texto = this.textoFallo(mensaje);
+    await this.escribir({ envioIncierto: marca(), motivoError: texto });
+    throw fallo(status, texto, code, publico);
   }
 
   /** Fallo antes del POST: suelta si este número nunca se ha enviado; si no, lo retiene. */
-  fallar(status, mensaje, code, extraSet = {}) {
-    return this.posteado ? this.retener(status, mensaje, code) : this.soltar(status, mensaje, code, extraSet);
+  fallar(status, mensaje, code, extraSet = {}, publico = {}) {
+    return this.posteado
+      ? this.retener(status, mensaje, code, publico)
+      : this.soltar(status, mensaje, code, extraSet, publico);
   }
 
   incierto(mensaje) {
@@ -603,6 +711,7 @@ async function enviar(envio, ctx) {
   let warehouse;
   let supplier;
   let unidadesPedido = new Map();
+  let pendientesPedido = null;
   let lineas;
   try {
     const serie = envio.serie || ctx.config.serie;
@@ -642,7 +751,22 @@ async function enviar(envio, ctx) {
         return await envio.fallar(409, `No se encuentra el pedido ${pSerie}-${pNumero} en Ágora. Revisa el vínculo antes de confirmar.`, 'pedido_no_encontrado');
       }
       if (texto(po.Status) === 'Draft') {
-        return await envio.fallar(409, mensajePedidoBorrador(pSerie, pNumero), 'pedido_borrador');
+        const tolPct = Number(ctx.config?.toleranciaLevePct) > 0 ? Number(ctx.config.toleranciaLevePct) : 1;
+        const diferencias = diferenciasConPedido(enlazadas, po.Lines, tolPct);
+        const cuadran = diferencias.length === 0;
+        const aceptado = ctx.confirmarPedidoBorrador === true && (cuadran || ctx.aceptarDiferencias === true);
+        if (!aceptado) {
+          return await envio.fallar(409, mensajePedidoBorrador(pSerie, pNumero, { cuadran }), 'pedido_borrador', {}, { cuadran, diferencias });
+        }
+        try {
+          const pedido = structuredClone(po);
+          pedido.Status = 'Confirmed';
+          await deps.importarPedido(pedido);
+          envio.pedidoConfirmado = { serie: texto(pSerie), numero: pNumero };
+        } catch (err) {
+          console.warn('[albaranes/confirmar] No se pudo confirmar el pedido', pSerie, pNumero, ':', err?.message || err);
+          return await envio.fallar(502, `No se ha podido confirmar el pedido ${pSerie}-${pNumero} en Ágora. No se ha creado el albarán.`, 'pedido_no_confirmado');
+        }
       }
       const lineasPo = new Map((po.Lines || []).map((ln) => [Number(ln?.Index), ln]));
       for (const l of enlazadas) {
@@ -655,6 +779,7 @@ async function enviar(envio, ctx) {
         }
       }
       unidadesPedido = new Map([...lineasPo].map(([idx, ln]) => [idx, { id: texto(ln.PurchaseUnitId), nombre: texto(ln.PurchaseUnitName) }]));
+      pendientesPedido = new Map([...lineasPo].map(([idx, ln]) => [idx, pendienteDeLineaPedido(ln) ?? 0]));
     }
 
     const igp = await duplicadoIgp(meta);
@@ -691,7 +816,13 @@ async function enviar(envio, ctx) {
       return await envio.fallar(502, MENSAJE_AGORA_CAIDA, 'agora_caida');
     }
     try {
-      lineas = construirLineas(ctx.enviables, { pedido: meta.pedido, unidadesPedido, impuestos });
+      lineas = construirLineas(ctx.enviables, {
+        pedido: meta.pedido,
+        unidadesPedido,
+        impuestos,
+        pendientes: pendientesPedido,
+        envioExceso: ctx.config?.envioExceso,
+      });
     } catch (err) {
       if (!err?.expose) throw err;
       return await envio.fallar(err.status, err.message, err.code);
@@ -841,9 +972,9 @@ async function retomar(meta, usuarioId) {
  * llamador relee el META); lanza con `status` y mensaje en español si no.
  *
  * @param {object} meta META ya leído (permiso y almacén comprobados).
- * @param {{ version?: string, usuarioId?: string, comprobarVersion?: boolean }} opts
+ * @param {{ version?: string, usuarioId?: string, comprobarVersion?: boolean, confirmarPedidoBorrador?: boolean, aceptarDiferencias?: boolean }} opts
  */
-export async function confirmarAlbaran(meta, { version, usuarioId = '', comprobarVersion = true } = {}) {
+export async function confirmarAlbaran(meta, { version, usuarioId = '', comprobarVersion = true, confirmarPedidoBorrador = false, aceptarDiferencias = false } = {}) {
   if (!meta) throw fallo(404, 'Albarán no encontrado');
   if (meta.estado === ESTADOS.CREADO_EN_AGORA) {
     await avisosSinRomper(meta);
@@ -886,7 +1017,7 @@ export async function confirmarAlbaran(meta, { version, usuarioId = '', comproba
   }
   const motivo = motivoNoConfirmable(meta, ctx.lineas, ctx.pedidoCopia?.lineas, { pedidoNoEncontrado: ctx.pedidoNoEncontrado });
   if (motivo) return envio.fallar(409, motivo, 'no_confirmable');
-  return enviar(envio, ctx);
+  return enviar(envio, { ...ctx, confirmarPedidoBorrador, aceptarDiferencias });
 }
 
 /**

@@ -108,6 +108,13 @@ import {
 import { empresaPorCif, proveedoresAgora, resolverProveedor } from '../lib/albaranes/proveedor.js';
 import { guardarEquivalencia } from '../lib/albaranes/equivalencias.js';
 import {
+  MAX_DESCARTAR,
+  albaranesDelLote,
+  descartarAlbaranes,
+  errorMotivoDescarte,
+  recuperarAlbaran,
+} from '../lib/albaranes/descartar.js';
+import {
   actualizarIncidencia,
   aIncidencia,
   borrarIncidencia,
@@ -909,6 +916,84 @@ router.put(`${BASE}/albaranes/:albaranId/equivalencia`, requirePermission('albar
   }
 });
 
+// ─── Descarte ───
+
+function motivoDelCuerpo(body) {
+  const motivo = typeof body?.motivo === 'string' ? body.motivo.trim() : '';
+  const comentario = body?.comentario == null ? '' : String(body.comentario);
+  const error = errorMotivoDescarte(motivo, comentario);
+  if (error) {
+    const err = new Error(error);
+    err.status = 400;
+    err.expose = true;
+    throw err;
+  }
+  return { motivo, comentario: comentario.trim() };
+}
+
+function errorDescarte(res, err, mensaje) {
+  const extra = {};
+  if (Array.isArray(err?.albaranIds)) extra.albaranIds = err.albaranIds;
+  if (Array.isArray(err?.fallos)) extra.fallos = err.fallos;
+  return responderError(res, err, { mensaje, extra });
+}
+
+router.post(`${BASE}/albaranes/:albaranId/descartar`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const { motivo, comentario } = motivoDelCuerpo(req.body);
+    if (meta.estado === ESTADOS.DESCARTADO) return res.json(await vistaAlbaran(meta));
+    await descartarAlbaranes([meta], { motivo, comentario, usuarioId: usuarioId(req) });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return errorDescarte(res, err, 'Error descartando el albarán');
+  }
+});
+
+router.post(`${BASE}/albaranes/:albaranId/recuperar`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const { meta: fresco, aviso } = await recuperarAlbaran(meta);
+    return res.json({ ...(await vistaAlbaran(fresco)), ...(aviso && { aviso }) });
+  } catch (err) {
+    return errorDescarte(res, err, 'Error recuperando el albarán');
+  }
+});
+
+router.post(`${BASE}/descartar`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map((id) => String(id ?? '').trim()).filter(Boolean))] : [];
+    if (!ids.length) return res.status(400).json({ error: 'Indica los albaranes a descartar.' });
+    if (ids.length > MAX_DESCARTAR) return res.status(400).json({ error: `Máximo ${MAX_DESCARTAR} albaranes a la vez.` });
+    const { motivo, comentario } = motivoDelCuerpo(req.body);
+    const metas = [];
+    for (const id of ids) {
+      const meta = await getAlbaran(id);
+      if (!meta) return res.status(404).json({ error: 'No se ha encontrado un albarán de la selección.' });
+      if (!(await permiteAlmacen(req, meta.warehouseId))) return sinAcceso(res);
+      metas.push(meta);
+    }
+    const hechos = await descartarAlbaranes(metas, { motivo, comentario, usuarioId: usuarioId(req) });
+    return res.json({ descartados: hechos.map((m) => m.albaranId) });
+  } catch (err) {
+    return errorDescarte(res, err, 'Error descartando los albaranes');
+  }
+});
+
+router.post(`${BASE}/lotes/:loteId/descartar`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const lote = await loteConAcceso(req, res);
+    if (!lote) return undefined;
+    const { motivo, comentario } = motivoDelCuerpo(req.body);
+    const hechos = await descartarAlbaranes(await albaranesDelLote(lote), { motivo, comentario, usuarioId: usuarioId(req) });
+    return res.json({ descartados: hechos.map((m) => m.albaranId) });
+  } catch (err) {
+    return errorDescarte(res, err, 'Error descartando el lote');
+  }
+});
+
 // ─── Confirmación en Ágora (checkpoint F) ───
 
 router.post(`${BASE}/albaranes/:albaranId/confirmar`, requirePermission('albaranes.confirmar'), async (req, res) => {
@@ -919,10 +1004,18 @@ router.post(`${BASE}/albaranes/:albaranId/confirmar`, requirePermission('albaran
     if (typeof version !== 'string' || !version) {
       return res.status(400).json({ error: 'Falta la versión del albarán' });
     }
-    await confirmarAlbaran(meta, { version, usuarioId: usuarioId(req) });
+    await confirmarAlbaran(meta, {
+      version,
+      usuarioId: usuarioId(req),
+      confirmarPedidoBorrador: req.body?.confirmarPedidoBorrador === true,
+      aceptarDiferencias: req.body?.aceptarDiferencias === true,
+    });
     return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
   } catch (err) {
-    return responderError(res, err, { mensaje: 'Error confirmando el albarán' });
+    const extra = err?.code === 'pedido_borrador'
+      ? { cuadran: err.cuadran === true, diferencias: Array.isArray(err.diferencias) ? err.diferencias : [] }
+      : undefined;
+    return responderError(res, err, { mensaje: 'Error confirmando el albarán', extra });
   }
 });
 

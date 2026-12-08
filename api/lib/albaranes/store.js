@@ -543,7 +543,7 @@ export async function recalcularContadoresLote(loteId) {
       Key: { PK: lote.PK, SK: SK_META },
       UpdateExpression: 'SET numAlbaranes = :n, numLeidos = :l, numError = :e',
       ConditionExpression: 'attribute_exists(PK)',
-      ExpressionAttributeValues: { ':n': ids.length, ':l': p.leidos, ':e': p.error },
+      ExpressionAttributeValues: { ':n': p.total, ':l': p.leidos, ':e': p.error },
     }));
   } catch (err) {
     if (!esConflicto(err)) throw err;
@@ -556,6 +556,8 @@ export async function recalcularContadoresLote(loteId) {
 export function progresoDe(albaranes) {
   const p = { total: 0, leidos: 0, error: 0, enCurso: 0 };
   for (const a of albaranes || []) {
+    // Un descartado sigue en el lote, pero no es lectura ni error ni trabajo en curso.
+    if (a.estado === ESTADOS.DESCARTADO) continue;
     p.total += 1;
     if (a.estado === ESTADOS.ERROR_LECTURA) p.error += 1;
     else if (ESTADOS_EN_CURSO.includes(a.estado)) p.enCurso += 1;
@@ -651,6 +653,15 @@ export function aResumen(meta) {
     duplicado: aDuplicado(meta.duplicado),
     agoraSerie: meta.agoraNumero != null ? nulo(meta.agoraSerie) : null,
     agoraNumero: meta.agoraNumero ?? null,
+    descarte: meta.descarteMotivo
+      ? {
+        motivo: meta.descarteMotivo,
+        comentario: nulo(meta.descarteComentario),
+        usuario: nulo(meta.descarteUsuario),
+        fecha: nulo(meta.descarteFecha),
+        estadoAnterior: nulo(meta.estadoAnterior),
+      }
+      : null,
   };
 }
 

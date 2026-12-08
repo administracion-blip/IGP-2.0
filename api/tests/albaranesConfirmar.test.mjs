@@ -225,7 +225,7 @@ function agoraFalso({
   vats = [{ Id: 4, VatRate: 0.21, SurchargeRate: 0.052 }],
   importar,
 } = {}) {
-  const f = { importadas: [], exportesNotas: [], notas };
+  const f = { importadas: [], pedidosImportados: [], exportesNotas: [], notas };
   restaurar.push(fijarDependenciasConfirmar({
     exportWarehouses: async () => almacenes,
     exportSuppliers: async () => proveedores,
@@ -240,6 +240,10 @@ function agoraFalso({
       if (importar) return importar(nota);
       (notas[nota.Date] ||= []).push(nota);
       return { ok: true, status: 200 };
+    },
+    importarPedido: async (pedido) => {
+      f.pedidosImportados.push(structuredClone(pedido));
+      return { ok: true };
     },
   }));
   return f;
@@ -451,12 +455,173 @@ test('pedido en Draft en Ágora: 409 con el mensaje y el contador no se mueve', 
   const ag = agoraFalso({ pedidos: { [FECHA_PEDIDO]: [pedidoAgora({ status: 'Draft' })] } });
   const r = await api('POST', URL(), { version: V });
   assert.equal(r.status, 409);
-  assert.equal(r.body.error, 'El pedido PC-3829 está en borrador en Ágora. Confírmalo en Ágora antes de confirmar el albarán.');
-  assert.equal(r.body.error, mensajePedidoBorrador('PC', 3829));
+  assert.equal(r.body.code, 'pedido_borrador');
+  assert.equal(r.body.cuadran, false);
+  assert.ok(r.body.diferencias.length > 0);
+  assert.equal(r.body.error, mensajePedidoBorrador('PC', 3829, { cuadran: false }));
   assert.equal(ag.importadas.length, 0);
+  assert.equal(ag.pedidosImportados.length, 0);
   assert.equal(contador(), null);
   assert.equal(meta().estado, 'listo_confirmar');
   assert.equal(meta().motivoError, r.body.error);
+});
+
+test('pedido en Draft que cuadra: la ficha lo confirma y luego crea el albarán', async () => {
+  montar();
+  sembrarPedidoCopia();
+  sembrarAlbaran({
+    lineas: [{
+      productId: '1721', productName: 'Tomate triturado', purchaseUnitId: '33', purchaseUnitName: 'Lata 1 kg',
+      cantidad: 2, precio: 2.5, pedidoLineIndex: 0, vatId: 4, vatRate: 0.1, diferencia: 'ninguna', revisada: true,
+    }],
+  });
+  const ag = agoraFalso({ pedidos: { [FECHA_PEDIDO]: [pedidoAgora({ status: 'Draft' })] } });
+  const sin = await api('POST', URL(), { version: V });
+  assert.equal(sin.status, 409);
+  assert.equal(sin.body.cuadran, true);
+  assert.deepEqual(sin.body.diferencias, []);
+  assert.equal(ag.pedidosImportados.length, 0);
+
+  const r = await api('POST', URL(), { version: meta().actualizadoEn, confirmarPedidoBorrador: true });
+  assert.equal(r.status, 200);
+  assert.equal(ag.pedidosImportados.length, 1);
+  assert.equal(ag.pedidosImportados[0].Status, 'Confirmed');
+  assert.equal(ag.pedidosImportados[0].Lines[0].OrderedQuantity, 2);
+  assert.equal(ag.importadas.length, 1);
+  assert.equal(meta().estado, 'creado_en_agora');
+});
+
+test('pedido en Draft que no cuadra exige aceptarlo; si el albarán falla, el pedido ya quedó confirmado', async () => {
+  montar();
+  sembrarPedidoCopia();
+  sembrarAlbaran();
+  const ag = agoraFalso({
+    pedidos: { [FECHA_PEDIDO]: [pedidoAgora({ status: 'Draft' })] },
+    importar: async () => {
+      const err = Object.assign(new Error('rechazo'), { conocido: true, agoraTexto: 'serie mal' });
+      throw err;
+    },
+  });
+  const sinMarca = await api('POST', URL(), { version: V, confirmarPedidoBorrador: true });
+  assert.equal(sinMarca.status, 409);
+  assert.equal(sinMarca.body.cuadran, false);
+  assert.equal(ag.pedidosImportados.length, 0);
+
+  const r = await api('POST', URL(), {
+    version: meta().actualizadoEn,
+    confirmarPedidoBorrador: true,
+    aceptarDiferencias: true,
+  });
+  assert.equal(r.status, 502);
+  assert.match(r.body.error, /ya quedó confirmado en Ágora/);
+  assert.equal(ag.pedidosImportados.length, 1);
+  assert.equal(ag.pedidosImportados[0].Lines[0].OrderedQuantity, 2);
+  assert.equal(ag.importadas.length, 1);
+  assert.equal(meta().estado, 'listo_confirmar');
+});
+
+test('la confirmación en lote no confirma un pedido en borrador', async () => {
+  montar();
+  sembrarPedidoCopia();
+  sembrarAlbaran({ albaranId: 'lote-b' });
+  const ag = agoraFalso({ pedidos: { [FECHA_PEDIDO]: [pedidoAgora({ status: 'Draft' })] } });
+  const r = await api('POST', '/api/albaranes-proveedor/confirmar', { ids: ['lote-b'] });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.resultados[0].ok, false);
+  assert.match(r.body.resultados[0].error, /borrador/);
+  assert.equal(ag.pedidosImportados.length, 0);
+  assert.equal(ag.importadas.length, 0);
+});
+
+test('servir más de lo pendiente se confirma y el albarán se parte según lo pendiente en Ágora', async () => {
+  montar();
+  sembrarPedidoCopia(pedidoAgora());
+  const linea = {
+    productId: '1721', productName: 'Tomate triturado', purchaseUnitId: '33', purchaseUnitName: 'Lata 1 kg',
+    cantidad: 7, precio: 2.5, pedidoLineIndex: 0, vatId: 4, vatRate: 0.1, diferencia: 'exceso', revisada: true,
+  };
+  sembrarAlbaran({ lineas: [linea] });
+
+  const get = await api('GET', '/api/albaranes-proveedor/albaranes/a1');
+  assert.equal(get.body.confirmable.ok, true);
+  const ag = agoraFalso();
+  const r = await api('POST', URL(), { version: V });
+  assert.equal(r.status, 200);
+  assert.equal(ag.importadas.length, 1);
+  const [servida, sobrante] = ag.importadas[0].Lines;
+  assert.equal(servida.Quantity, 2);
+  assert.deepEqual(servida.DeliveredOrder, { Serie: 'PC', Number: 3829, LineIndex: 0 });
+  assert.equal(sobrante.Quantity, 5);
+  assert.equal('DeliveredOrder' in sobrante, false);
+  assert.equal(servida.Price, sobrante.Price);
+  assert.equal(meta().estado, 'creado_en_agora');
+
+  // La copia dice que caben 7, pero Ágora solo tiene 2 pendientes: se parte por el directo.
+  montar();
+  const ancho = pedidoAgora();
+  ancho.Lines[0].OrderedQuantity = 7;
+  sembrarPedidoCopia(ancho);
+  sembrarAlbaran({ lineas: [linea] });
+  const ag2 = agoraFalso();
+  const directo = await api('POST', URL(), { version: V });
+  assert.equal(directo.status, 200);
+  assert.equal(directo.body.code, undefined);
+  assert.equal(ag2.importadas[0].Lines[0].Quantity, 2);
+  assert.equal(ag2.importadas[0].Lines[1].Quantity, 5);
+  assert.equal('DeliveredOrder' in ag2.importadas[0].Lines[1], false);
+});
+
+test('partir una entrega de más conserva precio, descuento y los decimales del sobrante', () => {
+  const ctx = (pendiente) => ({
+    pedido: { serie: 'PC', numero: 3829 },
+    unidadesPedido: new Map([[0, { id: '1', nombre: 'kg' }]]),
+    pendientes: new Map([[0, pendiente]]),
+  });
+  const linea = (cantidad, mas = {}) => ({
+    indice: 0, productId: '1721', productName: 'Bacalao', purchaseUnitId: '1', purchaseUnitName: 'kg',
+    cantidad, precio: 17.96, descuentoPct: 10, pedidoLineIndex: 0, vatId: 4, vatRate: 0.1, ...mas,
+  });
+  const importe = (l) => l.Quantity * l.Price * (1 - l.DiscountRate);
+
+  const dosYMedio = construirLineas([linea(2.5)], ctx(2));
+  assert.equal(dosYMedio.length, 2);
+  assert.equal(dosYMedio[0].Quantity, 2);
+  assert.deepEqual(dosYMedio[0].DeliveredOrder, { Serie: 'PC', Number: 3829, LineIndex: 0 });
+  assert.equal(dosYMedio[1].Quantity, 0.5);
+  assert.equal('DeliveredOrder' in dosYMedio[1], false);
+
+  const justo = construirLineas([linea(2)], ctx(2));
+  assert.equal(justo.length, 1);
+  assert.equal(justo[0].Quantity, 2);
+  assert.ok(justo[0].DeliveredOrder);
+
+  const siete = construirLineas([linea(7)], ctx(1));
+  assert.deepEqual(siete.map((l) => l.Quantity), [1, 6]);
+  assert.ok(siete[0].DeliveredOrder);
+  assert.equal('DeliveredOrder' in siete[1], false);
+
+  const fino = construirLineas([linea(2.055)], ctx(2));
+  assert.equal(fino[0].Quantity, 2);
+  assert.equal(fino[1].Quantity, 0.055);
+  assert.equal(fino[0].Price, 17.96);
+  assert.equal(fino[1].Price, 17.96);
+  assert.equal(fino[0].DiscountRate, 0.1);
+  assert.equal(fino[1].DiscountRate, 0.1);
+  assert.equal(importe(fino[0]) + importe(fino[1]), importe({ Quantity: 2.055, Price: 17.96, DiscountRate: 0.1 }));
+  assert.match(fino[1].Notes, /0,055 kg/);
+  assert.match(fino[1].Notes, /sin enlace/);
+
+  const dentro = construirLineas([linea(1.2)], ctx(1));
+  assert.deepEqual(dentro.map((l) => l.Quantity), [1, 0.2]);
+
+  const entero = construirLineas([linea(7)], { ...ctx(1), envioExceso: 'entero' });
+  assert.equal(entero.length, 1);
+  assert.equal(entero[0].Quantity, 7);
+  assert.ok(entero[0].DeliveredOrder);
+
+  const compartida = construirLineas([linea(1.5), linea(1.5, { indice: 1 })], ctx(2));
+  assert.deepEqual(compartida.map((l) => [l.Quantity, Boolean(l.DeliveredOrder)]), [[1.5, true], [0.5, true], [1, false]]);
+  assert.deepEqual(compartida.map((l) => l.Index), [0, 1, 2]);
 });
 
 test('línea enlazada con otra unidad que la del pedido: 409 (copia y directo) sin mover el contador', async () => {

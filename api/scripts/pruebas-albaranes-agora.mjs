@@ -26,6 +26,8 @@
  *   p2        Sirve la misma línea con otra unidad (--unidad-alt).
  *   p3        Igual que p1; avisa si el pedido no está en Draft.
  *   p4        Igual que p1; compara --confirmado si / no.
+ *   p5        Sirve más cantidad que lo pendiente, misma unidad. Sin --cantidad
+ *             usa lo pendiente + 1. El pedido no puede estar en Draft.
  *   deshacer  El mismo producto y unidad en negativo, con otro número.
  *             Sin DeliveredOrder salvo --con-enlace. Para devolver una p2,
  *             pasa la misma --unidad-alt.
@@ -47,7 +49,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(dir, '..', '.env.local'), quiet: true });
 dotenv.config({ path: path.join(dir, '..', '.env'), quiet: true });
 
-const PRUEBAS = ['p1', 'p2', 'p3', 'p4', 'deshacer'];
+const PRUEBAS = ['p1', 'p2', 'p3', 'p4', 'p5', 'deshacer'];
 const SERIES_PROHIBIDAS = ['MIAAL'];
 const TIMEOUT_IMPORT_MS = 60_000;
 const ESPERA_REEXPORT_MS = 3000;
@@ -133,6 +135,7 @@ function parametros(args) {
   };
   if (!p.pedidoSerie) throw new Error('--pedido-serie es obligatoria');
   if (p.prueba === 'p2' && p.unidadAlt == null) throw new Error('p2 necesita --unidad-alt');
+  if (p.prueba === 'p5' && args.cantidad == null) p.cantidad = null;
   if (p.unidadAlt != null && !['p2', 'deshacer'].includes(p.prueba)) {
     throw new Error('--unidad-alt solo vale en p2 y en deshacer (para devolver una p2)');
   }
@@ -356,6 +359,17 @@ async function main() {
   });
   if (p.prueba === 'p3' && pedido.Status !== 'Draft') {
     console.warn(`\nAVISO: P3 necesita un pedido en Draft y este está en ${pedido.Status}.`);
+  }
+  if (p.prueba === 'p5') {
+    if (pedido.Status === 'Draft') {
+      throw new Error('P5 necesita un pedido confirmado. Ágora rechaza servir un Draft.');
+    }
+    const pendiente = Math.max(0, Number(linea.OrderedQuantity) - Number(linea.DeliveredQuantity || 0));
+    if (p.cantidad == null) p.cantidad = pendiente + 1;
+    if (!(p.cantidad > pendiente)) {
+      throw new Error(`P5 tiene que servir más de lo pendiente (${pendiente}). Pasa --cantidad mayor, o quítala para usar ${pendiente + 1}.`);
+    }
+    console.log(`\nP5: se sirven ${p.cantidad} frente a ${pendiente} pendiente.`);
   }
 
   const { warehouse, supplier } = await leerMaestros(agora, p);
