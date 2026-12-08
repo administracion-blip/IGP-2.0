@@ -433,6 +433,16 @@ export function calcularRevision(input) {
       pedidoSinRatio,
     }, enlazar || pedidoNoEncontrado, tolPct, margenExceso(config, producto));
 
+    // Aceptar una línea bloqueada no se guarda: el cliente revierte el icono.
+    if (estricto && l.revisada === true && cls.bloqueada) {
+      return fallo(400, textoLinea({
+        bloqueada: true,
+        diferencia: cls.diferencia,
+        productId: l.productId,
+        unidadSinFormato: l.unidadSinFormato === true,
+      }));
+    }
+
     const cubreEsta = cls.diferencia === 'exceso'
       ? l.revisada === true
       : lineaConfirmada(l, cantidadBase, pedidoCantidadBase);

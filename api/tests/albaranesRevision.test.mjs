@@ -304,12 +304,21 @@ test('8 UDS a 2,10 € cruzan con 1 Caja 8 a 16,80 €; sin ese formato, bloquea
   const sinUnidad = revisar({
     formatos: new Map([['100', { nombre: 'Burratina', formatos: [{ id: 'caja', nombre: 'Caja 8', ratio: 8 }] }]]),
     pedidoLineas: pedido,
-    lineas: [linea],
+    lineas: [{ ...linea, revisada: false }],
   });
+  assert.equal(sinUnidad.error, null);
   assert.equal(sinUnidad.lineas[0].bloqueada, true);
   assert.equal(sinUnidad.lineas[0].diferencia, 'formato_inexistente');
   assert.equal(sinUnidad.lineas[0].comparacion.texto, 'El formato no existe en Ágora');
   assert.equal(sinUnidad.comparacion.puedeListo, false);
+
+  const aceptada = revisar({
+    formatos: new Map([['100', { nombre: 'Burratina', formatos: [{ id: 'caja', nombre: 'Caja 8', ratio: 8 }] }]]),
+    pedidoLineas: pedido,
+    lineas: [linea],
+  });
+  assert.equal(aceptada.error?.status, 400);
+  assert.match(aceptada.error?.message || '', /formato/i);
 });
 
 test('dos líneas del mismo producto sirven la misma del pedido, sumando', () => {
@@ -577,4 +586,76 @@ test('la tolerancia de exceso solo decide el aviso, y el peso usa IsSoldByWeight
   });
   assert.equal(fuera.lineas[0].diferencia, 'exceso');
   assert.equal(fuera.estado, 'listo_confirmar');
+});
+
+test('aceptar guarda revisada y quitarla no la deja escrita', () => {
+  const base = {
+    hayPedido: false,
+    lineas: [{ productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 2.5, descripcionLeida: 'TOMATE' }],
+  };
+  const aceptada = revisar({ ...base, lineas: [{ ...base.lineas[0], revisada: true }] });
+  assert.equal(aceptada.error, null);
+  assert.equal(aceptada.persistir[0].revisada, true);
+  assert.equal(aceptada.lineas[0].revisada, true);
+
+  const quitada = revisar({ ...base, lineas: [{ ...base.lineas[0], revisada: false }] });
+  assert.equal(quitada.error, null);
+  assert.equal(quitada.persistir[0].revisada, undefined);
+  assert.equal(quitada.lineas[0].revisada, false);
+});
+
+test('una línea bloqueada no se acepta aunque el cliente lo pida', () => {
+  const sinProducto = revisar({
+    hayPedido: false,
+    lineas: [{ cantidad: 1, precio: 1, revisada: true, descripcionLeida: 'SIN CODIGO' }],
+  });
+  assert.equal(sinProducto.error?.status, 400);
+  assert.match(sinProducto.error?.message || '', /producto/i);
+  assert.equal(sinProducto.persistir, undefined);
+
+  const formato = revisar({
+    hayPedido: false,
+    lineas: [{ productId: '1721', purchaseUnitId: 'no-existe', cantidad: 1, precio: 1, revisada: true }],
+  });
+  assert.equal(formato.error?.status, 400);
+  assert.match(formato.error?.message || '', /formato/i);
+
+  const sinAceptar = revisar({
+    hayPedido: false,
+    lineas: [{ cantidad: 1, precio: 1, revisada: false, descripcionLeida: 'SIN CODIGO' }],
+  });
+  assert.equal(sinAceptar.error, null);
+  assert.equal(sinAceptar.lineas[0].bloqueada, true);
+  assert.equal(sinAceptar.persistir[0].revisada, undefined);
+
+  const yaGuardada = revisar({
+    estricto: false,
+    hayPedido: false,
+    lineas: [{ cantidad: 1, precio: 1, revisada: true, descripcionLeida: 'SIN CODIGO' }],
+  });
+  assert.equal(yaGuardada.error, null);
+  assert.equal(yaGuardada.lineas[0].bloqueada, true);
+});
+
+test('la cantidad corta aceptada se queda en dejar pendiente', () => {
+  const corta = revisar({
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{
+      productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 2.5, revisada: true, decisionFalta: 'pendiente',
+    }],
+  });
+  assert.equal(corta.error, null);
+  assert.equal(corta.lineas[0].diferencia, 'cantidad');
+  assert.equal(corta.lineas[0].revisada, true);
+  assert.equal(corta.lineas[0].decisionFalta, 'pendiente');
+  assert.equal(corta.persistir[0].decisionFalta, 'pendiente');
+  assert.equal(corta.estado, 'listo_confirmar');
+
+  const servida = revisar({
+    pedidoLineas: [PEDIDO_LATA],
+    lineas: [{
+      productId: '1721', purchaseUnitId: '33', cantidad: 1, precio: 2.5, revisada: true, decisionFalta: 'servida',
+    }],
+  });
+  assert.equal(servida.lineas[0].decisionFalta, 'servida');
 });

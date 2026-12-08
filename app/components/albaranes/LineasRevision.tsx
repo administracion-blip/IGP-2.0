@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View, type TextStyle } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, fontFamily, fontSizes, inputCursorProps, inputCursorStyle, radius, statusColors } from '../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../constants/layout';
@@ -37,6 +37,7 @@ type Props = {
   onDecision: (clave: string, decision: DecisionFalta) => void;
   onDecisionFalta: (pedidoLineIndex: number, decision: DecisionFalta) => void;
   onAceptar: (clave: string, recordar: boolean) => void;
+  onQuitarAceptacion: (clave: string) => void;
   onAceptarCuadran: (lineas: { clave: string; recordar: boolean }[]) => void;
   onTerminarCampo: () => void;
   /** Pie impreso del albarán, para contrastarlo con las líneas y con el pedido. */
@@ -75,6 +76,7 @@ export function LineasRevision({
   onDecision,
   onDecisionFalta,
   onAceptar,
+  onQuitarAceptacion,
   onAceptarCuadran,
   onTerminarCampo,
   totalesLeidos,
@@ -85,6 +87,7 @@ export function LineasRevision({
   const [productoAbierto, setProductoAbierto] = useState<string | null>(null);
   const [soloDif, setSoloDif] = useState(false);
   const [recordar, setRecordar] = useState<Record<string, boolean>>({});
+  const [avisoCandado, setAvisoCandado] = useState<{ clave: string; texto: string } | null>(null);
   const pedidoPorIndice = new Map(pedidoLineas.map((pl) => [pl.lineIndex, pl]));
 
   const quiereRecordar = (clave: string) => recordar[clave] !== false;
@@ -162,6 +165,9 @@ export function LineasRevision({
           onDecision={onDecision}
           onDecisionFalta={onDecisionFalta}
           onAceptar={onAceptar}
+          onQuitarAceptacion={onQuitarAceptacion}
+          avisoCandado={avisoCandado}
+          onAvisarCandado={(clave, texto) => setAvisoCandado({ clave, texto })}
           onRecordar={(clave, v) => setRecordar((prev) => ({ ...prev, [clave]: v }))}
           onTerminarCampo={onTerminarCampo}
         />
@@ -217,6 +223,9 @@ export function LineasRevision({
                 onDecision={(d) => onDecision(l.clave, d)}
                 onRecordar={(v) => setRecordar((prev) => ({ ...prev, [l.clave]: v }))}
                 onAceptar={() => onAceptar(l.clave, quiereRecordar(l.clave))}
+                onQuitarAceptacion={() => onQuitarAceptacion(l.clave)}
+                avisoCandado={avisoCandado?.clave === l.clave ? avisoCandado.texto : null}
+                onAvisarCandado={(texto) => setAvisoCandado({ clave: l.clave, texto })}
                 onTerminarCampo={onTerminarCampo}
               />
             ) : (
@@ -246,6 +255,9 @@ export function LineasRevision({
                 onDecision={(d) => onDecision(l.clave, d)}
                 onRecordar={(v) => setRecordar((prev) => ({ ...prev, [l.clave]: v }))}
                 onAceptar={() => onAceptar(l.clave, quiereRecordar(l.clave))}
+                onQuitarAceptacion={() => onQuitarAceptacion(l.clave)}
+                avisoCandado={avisoCandado?.clave === l.clave ? avisoCandado.texto : null}
+                onAvisarCandado={(texto) => setAvisoCandado({ clave: l.clave, texto })}
                 onTerminarCampo={onTerminarCampo}
               />
             )}
@@ -426,8 +438,86 @@ type FilaProps = {
   onDecision: (d: DecisionFalta) => void;
   onRecordar: (v: boolean) => void;
   onAceptar: () => void;
+  onQuitarAceptacion?: () => void;
+  avisoCandado?: string | null;
+  onAvisarCandado?: (texto: string) => void;
   onTerminarCampo: () => void;
 };
+
+function nombreLinea(l: BorradorLinea): string {
+  return (l.productName || l.descripcionLeida || 'línea').trim() || 'línea';
+}
+
+function motivoCandado(l: BorradorLinea): string {
+  return l.comparacion?.texto || (l.productId ? 'El formato no existe en Ágora' : 'Falta el producto');
+}
+
+const DIFERENCIAS_AVISO = new Set(['exceso', 'precio', 'cantidad', 'formato']);
+
+function IconoAceptar({
+  linea,
+  editable,
+  onAceptar,
+  onQuitar,
+  onAvisar,
+}: {
+  linea: BorradorLinea;
+  editable: boolean;
+  onAceptar: () => void;
+  onQuitar: () => void;
+  onAvisar: (texto: string) => void;
+}) {
+  const { isDesktop } = useBreakpoint();
+  const [foco, setFoco] = useState(false);
+  const nombre = nombreLinea(linea);
+  const candado = linea.bloqueada;
+  const aviso = !linea.revisada && DIFERENCIAS_AVISO.has(linea.diferencia);
+  const icono = candado ? 'lock' : linea.revisada ? 'check-circle' : 'radio-button-unchecked';
+  const color = candado
+    ? colors.textDisabled
+    : linea.revisada
+      ? colors.success
+      : aviso
+        ? colors.warning
+        : colors.textSecondary;
+  const motivo = candado ? motivoCandado(linea) : '';
+  const etiqueta = candado
+    ? `No se puede aceptar: ${motivo}`
+    : linea.revisada
+      ? `Quitar aceptación: ${nombre}`
+      : `Aceptar línea: ${nombre}`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={etiqueta}
+      accessibilityState={{ disabled: !editable }}
+      disabled={!editable}
+      hitSlop={isDesktop ? 6 : 0}
+      onPress={() => {
+        if (candado) {
+          onAvisar(motivo);
+          return;
+        }
+        if (linea.revisada) onQuitar();
+        else onAceptar();
+      }}
+      onLongPress={() => {
+        if (candado) onAvisar(motivo);
+      }}
+      onFocus={() => setFoco(true)}
+      onBlur={() => setFoco(false)}
+      style={({ pressed }) => [
+        styles.iconoAceptar,
+        !isDesktop && styles.iconoAceptarTactil,
+        pressed && editable && styles.iconoAceptarPressed,
+        foco && styles.iconoAceptarFoco,
+      ]}
+      {...(Platform.OS === 'web' && motivo ? { title: motivo } : {})}
+    >
+      <MaterialIcons name={icono} size={isDesktop ? 22 : 26} color={color} />
+    </Pressable>
+  );
+}
 
 function NombreConId({ nombre, id, lines = 1 }: { nombre: string; id?: string | null; lines?: number }) {
   return (
@@ -449,12 +539,24 @@ function FilaTabla(p: FilaProps) {
   return (
     <View>
       <View style={styles.filaLinea}>
-        <TouchableOpacity style={styles.colProducto} onPress={p.onAbrirProducto} disabled={!p.editable} accessibilityLabel="Editar producto">
-          <NombreConId nombre={l.productName || 'Elegir producto'} id={l.productId} />
-          <Text style={styles.desc} numberOfLines={1}>
-            {l.descripcionLeida || 'Línea nueva'}
-          </Text>
-        </TouchableOpacity>
+        <View style={styles.colProducto}>
+          <View style={styles.productoCab}>
+            <IconoAceptar
+              linea={l}
+              editable={p.editable}
+              onAceptar={p.onAceptar}
+              onQuitar={p.onQuitarAceptacion ?? (() => {})}
+              onAvisar={p.onAvisarCandado ?? (() => {})}
+            />
+            <TouchableOpacity style={styles.flex1} onPress={p.onAbrirProducto} disabled={!p.editable} accessibilityLabel="Editar producto">
+              <NombreConId nombre={l.productName || 'Elegir producto'} id={l.productId} />
+              <Text style={styles.desc} numberOfLines={1}>
+                {l.descripcionLeida || 'Línea nueva'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          {p.avisoCandado ? <Text style={styles.avisoCandado}>{p.avisoCandado}</Text> : null}
+        </View>
         <View style={[styles.colNum, styles.bloquePedido]}>
           {p.pedido ? (
             <PedidoEnColumna
@@ -536,9 +638,17 @@ function Tarjeta(p: FilaProps & { onCerrarProducto: () => void }) {
   return (
     <View style={styles.tarjeta}>
       <View style={styles.tarjetaCab}>
+        <IconoAceptar
+          linea={l}
+          editable={p.editable}
+          onAceptar={p.onAceptar}
+          onQuitar={p.onQuitarAceptacion ?? (() => {})}
+          onAvisar={p.onAvisarCandado ?? (() => {})}
+        />
         <View style={styles.flex1}>
           <NombreConId nombre={l.productName || l.descripcionLeida || 'Línea nueva'} id={l.productId} />
           {l.descripcionLeida ? <Text style={styles.desc}>{l.descripcionLeida}</Text> : null}
+          {p.avisoCandado ? <Text style={styles.avisoCandado}>{p.avisoCandado}</Text> : null}
         </View>
         <TouchableOpacity onPress={p.onToggle} style={styles.flecha} accessibilityLabel="Abrir detalle">
           <MaterialIcons name={p.abierta ? 'expand-less' : 'chevron-right'} size={22} color={colors.textMuted} />
@@ -907,6 +1017,9 @@ function CotejoColumnas({
   onDecision,
   onDecisionFalta,
   onAceptar,
+  onQuitarAceptacion,
+  avisoCandado,
+  onAvisarCandado,
   onRecordar,
   onTerminarCampo,
 }: {
@@ -931,6 +1044,9 @@ function CotejoColumnas({
   onDecision: (clave: string, decision: DecisionFalta) => void;
   onDecisionFalta: (pedidoLineIndex: number, decision: DecisionFalta) => void;
   onAceptar: (clave: string, recordar: boolean) => void;
+  onQuitarAceptacion: (clave: string) => void;
+  avisoCandado: { clave: string; texto: string } | null;
+  onAvisarCandado: (clave: string, texto: string) => void;
   onRecordar: (clave: string, v: boolean) => void;
   onTerminarCampo: () => void;
 }) {
@@ -997,9 +1113,17 @@ function CotejoColumnas({
                   g.lineas.map((l) => (
                     <View key={l.clave} style={styles.cotejoLinea}>
                       <View style={styles.cotejoCabLinea}>
+                        <IconoAceptar
+                          linea={l}
+                          editable={editable}
+                          onAceptar={() => onAceptar(l.clave, recordar(l.clave))}
+                          onQuitar={() => onQuitarAceptacion(l.clave)}
+                          onAvisar={(texto) => onAvisarCandado(l.clave, texto)}
+                        />
                         <TouchableOpacity style={styles.cotejoProd} onPress={() => toggle(l.clave)} disabled={!editable} accessibilityLabel="Editar producto">
                           <NombreConId nombre={l.productName || 'Elegir producto'} id={l.productId} />
                           <Text style={styles.desc} numberOfLines={1}>{l.descripcionLeida || 'Línea nueva'}</Text>
+                          {avisoCandado?.clave === l.clave ? <Text style={styles.avisoCandado}>{avisoCandado.texto}</Text> : null}
                         </TouchableOpacity>
                         <TouchableOpacity onPress={() => toggle(l.clave)} style={styles.flecha} accessibilityLabel={abiertas.has(l.clave) ? 'Cerrar detalle' : 'Abrir detalle'}>
                           <MaterialIcons name={abiertas.has(l.clave) ? 'expand-less' : 'chevron-right'} size={22} color={colors.textMuted} />
@@ -1137,6 +1261,20 @@ const styles = StyleSheet.create({
   cotejoCol: { flex: 1, minWidth: 0, justifyContent: 'center', overflow: 'hidden' },
   cotejoLinea: { gap: 2, paddingVertical: 2 },
   cotejoCabLinea: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  productoCab: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  iconoAceptar: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  iconoAceptarTactil: { width: MIN_TOUCH, height: MIN_TOUCH },
+  iconoAceptarPressed: { backgroundColor: colors.navPressed },
+  iconoAceptarFoco: { borderColor: colors.accent },
+  avisoCandado: { fontSize: fontSizes[12], color: colors.textSecondary, marginTop: 2 },
   cotejoProd: { flex: 1, minWidth: 0 },
   cotejoCifras: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   cotejoMarca: { width: 3, borderRadius: 2, backgroundColor: colors.border },

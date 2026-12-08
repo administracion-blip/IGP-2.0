@@ -1336,6 +1336,50 @@ test('guardado largo: más de 100 operaciones, sin revisionMarca y sin PRECIO#',
   assert.equal(items.find((it) => it.SK === 'META').revisadoPor, '000080');
 });
 
+test('icono de aceptar: guarda y quita revisada; la bloqueada no se escribe y la equivalencia va por su ruta', async () => {
+  montar();
+  sembrarTomate();
+  sembrarLote({ albaranes: [{ albaranId: 'a1', paginas: [pag(1)], mas: { supplierId: '412' } }] });
+  const linea = () => db.listar(tables.albaranesProveedor).find((it) => it.PK === 'ALB#a1' && String(it.SK).startsWith('LINEA#'));
+  const cuerpo = {
+    fechaAlbaran: '2026-11-29',
+    numeroProveedor: 'A-9',
+    lineas: [{ descripcionLeida: 'Tomate', productId: '1721', purchaseUnitId: '33', cantidad: 2, precio: 2.5, revisada: true }],
+  };
+  const aceptar = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', { ...cuerpo, version: V }, ENCARGADO);
+  assert.equal(aceptar.status, 200);
+  assert.equal(linea().revisada, true);
+
+  const eq = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/equivalencia', {
+    descripcion: 'Tomate', productId: '1721', purchaseUnitId: '33',
+  }, ENCARGADO);
+  assert.equal(eq.status, 200);
+  assert.equal(db.listar(tables.equivalenciasProveedor).length, 1);
+
+  const quitar = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', {
+    version: aceptar.body.albaran.actualizadoEn,
+    fechaAlbaran: '2026-11-29',
+    numeroProveedor: 'A-9',
+    lineas: [{ ...cuerpo.lineas[0], revisada: false }],
+  }, ENCARGADO);
+  assert.equal(quitar.status, 200);
+  assert.equal(linea().revisada, undefined);
+
+  const antes = linea().actualizadoEn;
+  const bloqueada = await api('PUT', '/api/albaranes-proveedor/albaranes/a1/revision', {
+    version: quitar.body.albaran.actualizadoEn,
+    fechaAlbaran: '2026-11-29',
+    numeroProveedor: 'A-9',
+    lineas: [{ descripcionLeida: 'Tomate', cantidad: 2, precio: 2.5, revisada: true }],
+  }, ENCARGADO);
+  assert.equal(bloqueada.status, 400);
+  assert.match(String(bloqueada.body.error), /producto/i);
+  assert.equal(linea().revisada, undefined);
+  assert.equal(linea().productId, '1721');
+  assert.equal(linea().actualizadoEn, antes);
+  assert.equal(db.listar(tables.equivalenciasProveedor).length, 1);
+});
+
 test('incidencia sin comentario 400; equivalencia sin ratio 400', async () => {
   montar();
   sembrarTomate();

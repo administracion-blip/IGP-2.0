@@ -452,11 +452,10 @@ export default function AlbaranProveedorScreen() {
 
   const tocarBorrador = (fn: (b: BorradorRevision) => BorradorRevision) => {
     marcarSucio(true);
-    setBorrador((prev) => {
-      const next = prev ? fn(prev) : prev;
-      borradorRef.current = next;
-      return next;
-    });
+    const prev = borradorRef.current;
+    const next = prev ? fn(prev) : prev;
+    borradorRef.current = next;
+    setBorrador(next);
   };
 
   const cambiarLinea = (clave: string, patch: Partial<BorradorLinea>) => {
@@ -513,20 +512,28 @@ export default function AlbaranProveedorScreen() {
     }));
   };
 
-  const guardarAuto = async () => {
+  const guardarAuto = async (): Promise<boolean> => {
     if (guardandoRef.current) {
       pendienteGuardadoRef.current = true;
-      return;
+      let visto: Promise<void> | null = null;
+      while (guardandoRef.current || pendienteGuardadoRef.current) {
+        const curso = guardadoEnCursoRef.current;
+        if (!curso || curso === visto) break;
+        visto = curso;
+        await curso;
+      }
+      return !guardadoFallidoRef.current;
     }
     const b = borradorRef.current;
     const d = datosRef.current;
-    if (!b || !d || !puedeSubir || !ESTADOS_REVISION.includes(d.albaran.estado)) return;
+    if (!b || !d || !puedeSubir || !ESTADOS_REVISION.includes(d.albaran.estado)) return false;
     const preparado = prepararRevision(b, d.pedidoVinculado, d.faltas);
     if (!preparado.ok) {
       setAvisoGuardado({ tipo: 'error', texto: preparado.error });
-      return;
+      return false;
     }
     guardandoRef.current = true;
+    guardadoFallidoRef.current = false;
     let terminar = () => {};
     guardadoEnCursoRef.current = new Promise<void>((resolve) => {
       terminar = resolve;
@@ -534,6 +541,7 @@ export default function AlbaranProveedorScreen() {
     setGuardando(true);
     marcarSucio(false);
     setAvisoGuardado({ tipo: 'guardando', texto: 'Guardando…' });
+    let validacion = false;
     try {
       const r = await guardarRevision(d.albaran.albaranId, {
         version: d.albaran.actualizadoEn,
@@ -545,19 +553,25 @@ export default function AlbaranProveedorScreen() {
       const mas = sucioRef.current;
       integrar(r, mas ? 'conservar' : 'sustituir');
       if (!mas) setAvisoGuardado({ tipo: 'ok', texto: 'Guardado' });
+      return true;
     } catch (e) {
       guardadoFallidoRef.current = true;
       marcarSucio(true);
+      validacion = e instanceof ErrorApiAlbaranes && e.status === 400;
       const texto = errorMessage(e, 'No se pudo guardar');
       setAvisoGuardado({ tipo: 'error', texto });
       if (e instanceof ErrorApiAlbaranes && e.status === 409) await recargarTrasConflicto(texto, d.albaran.actualizadoEn);
+      return false;
     } finally {
       guardandoRef.current = false;
       setGuardando(false);
       terminar();
-      if (pendienteGuardadoRef.current || sucioRef.current) {
+      // Un 400 es la línea, no un corte: reintentarlo deja el mismo rechazo en bucle.
+      if (!validacion && (pendienteGuardadoRef.current || sucioRef.current)) {
         pendienteGuardadoRef.current = false;
         void guardarAuto();
+      } else if (validacion) {
+        pendienteGuardadoRef.current = false;
       }
     }
   };
@@ -582,22 +596,50 @@ export default function AlbaranProveedorScreen() {
     }
   };
 
-  const aceptarLinea = async (clave: string, recordar: boolean) => {
-    cambiarLinea(clave, { revisada: true });
+  const aceptarLinea = async (clave: string, recordar: boolean, opts?: { forzarPendiente?: boolean }) => {
+    const linea = borradorRef.current?.lineas.find((l) => l.clave === clave);
+    if (!linea) return;
+    const antes = { revisada: linea.revisada, decisionFalta: linea.decisionFalta };
+    const patch: Partial<BorradorLinea> = { revisada: true };
+    if (opts?.forzarPendiente && linea.diferencia === 'cantidad') patch.decisionFalta = 'pendiente';
+    cambiarLinea(clave, patch);
+    const ok = await guardarAuto();
+    if (!ok) {
+      cambiarLinea(clave, antes);
+      return;
+    }
     if (recordar) await recordarLinea(clave);
-    await guardarAuto();
+  };
+
+  const quitarAceptacion = async (clave: string) => {
+    const linea = borradorRef.current?.lineas.find((l) => l.clave === clave);
+    if (!linea) return;
+    const antes = linea.revisada;
+    cambiarLinea(clave, { revisada: false });
+    const ok = await guardarAuto();
+    if (!ok) cambiarLinea(clave, { revisada: antes });
   };
 
   const aceptarCuadran = async (lineas: { clave: string; recordar: boolean }[]) => {
     const set = new Set(lineas.map((l) => l.clave));
+    const antes = new Map(
+      (borradorRef.current?.lineas ?? []).filter((l) => set.has(l.clave)).map((l) => [l.clave, l.revisada] as const),
+    );
     tocarBorrador((b) => ({
       ...b,
       lineas: b.lineas.map((l) => (set.has(l.clave) ? { ...l, revisada: true } : l)),
     }));
+    const ok = await guardarAuto();
+    if (!ok) {
+      tocarBorrador((b) => ({
+        ...b,
+        lineas: b.lineas.map((l) => (antes.has(l.clave) ? { ...l, revisada: antes.get(l.clave) === true } : l)),
+      }));
+      return;
+    }
     for (const linea of lineas) {
       if (linea.recordar) await recordarLinea(linea.clave);
     }
-    await guardarAuto();
   };
 
   const actuarIncidencia = async (fn: (version: string) => Promise<RespuestaAlbaran>): Promise<boolean> => {
@@ -1094,6 +1136,7 @@ export default function AlbaranProveedorScreen() {
               void guardarAuto();
             }}
             onAceptar={(clave, recordar) => void aceptarLinea(clave, recordar)}
+            onQuitarAceptacion={(clave) => void quitarAceptacion(clave)}
             onAceptarCuadran={(claves) => void aceptarCuadran(claves)}
             onTerminarCampo={() => void guardarAuto()}
             totalesLeidos={al.totalesLeidos}
