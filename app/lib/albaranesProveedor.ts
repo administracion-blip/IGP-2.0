@@ -156,7 +156,34 @@ export type AlbaranResumen = {
   /** Solo con número asignado en Ágora. */
   agoraSerie: string | null;
   agoraNumero: number | null;
+  descarte: DescarteAlbaran | null;
 };
+
+export const MOTIVOS_DESCARTE = [
+  { id: 'escaneo_erroneo', etiqueta: 'Escaneo erróneo' },
+  { id: 'duplicado', etiqueta: 'Duplicado' },
+  { id: 'no_es_albaran', etiqueta: 'No es un albarán' },
+  { id: 'otro', etiqueta: 'Otro' },
+] as const;
+
+export type MotivoDescarte = (typeof MOTIVOS_DESCARTE)[number]['id'];
+
+export type DescarteAlbaran = {
+  motivo: MotivoDescarte;
+  comentario: string | null;
+  usuario: string | null;
+  fecha: string | null;
+  estadoAnterior: string | null;
+};
+
+export function etiquetaMotivoDescarte(motivo: string | null | undefined): string {
+  return MOTIVOS_DESCARTE.find((m) => m.id === motivo)?.etiqueta ?? 'Descartado';
+}
+
+/** Aún no se envía a Ágora y no está ya descartado. */
+export function sePuedeDescartar(estado: string | null | undefined): boolean {
+  return !!estado && estado !== 'enviando' && estado !== 'creado_en_agora' && estado !== 'descartado';
+}
 
 export type ProgresoLote = { total: number; leidos: number; error: number; enCurso: number };
 
@@ -234,6 +261,7 @@ export type DiferenciaLinea =
   | 'no_pedido'
   | 'formato'
   | 'cantidad'
+  | 'exceso'
   | 'precio'
   | 'ninguna';
 
@@ -504,6 +532,7 @@ const ETIQUETA_DIFERENCIA: Record<DiferenciaLinea, string> = {
   no_pedido: 'No pedido',
   formato: 'Otro formato',
   cantidad: 'Cantidad',
+  exceso: 'Llega de más',
   precio: 'Precio',
   ninguna: 'Cuadra',
 };
@@ -615,10 +644,22 @@ export function etiquetaStatusPedido(status: string | null | undefined): string 
 /** Error de la API con el código HTTP, para tratar 409/429/502 aparte. */
 export class ErrorApiAlbaranes extends Error {
   status: number;
-  constructor(mensaje: string, status: number) {
+  code: string | null;
+  /** Pedido en borrador: las líneas enlazadas coinciden con lo pendiente. */
+  cuadran: boolean | null;
+  /** Pedido en borrador: diferencias por línea cuando no cuadran. */
+  diferencias: string[];
+  constructor(
+    mensaje: string,
+    status: number,
+    extra?: { code?: string | null; cuadran?: boolean | null; diferencias?: string[] },
+  ) {
     super(mensaje);
     this.name = 'ErrorApiAlbaranes';
     this.status = status;
+    this.code = extra?.code ?? null;
+    this.cuadran = extra?.cuadran ?? null;
+    this.diferencias = extra?.diferencias ?? [];
   }
 }
 
@@ -627,6 +668,7 @@ const DIFERENCIAS_LINEA = new Set<DiferenciaLinea>([
   'no_pedido',
   'formato',
   'cantidad',
+  'exceso',
   'precio',
   'ninguna',
 ]);
@@ -764,6 +806,19 @@ function normalizarAvisoTotal(v: unknown): AvisoTotal | null {
   };
 }
 
+function normalizarDescarte(v: unknown): DescarteAlbaran | null {
+  if (!v || typeof v !== 'object') return null;
+  const d = v as Partial<DescarteAlbaran>;
+  if (!MOTIVOS_DESCARTE.some((m) => m.id === d.motivo)) return null;
+  return {
+    motivo: d.motivo as MotivoDescarte,
+    comentario: textoONull(d.comentario),
+    usuario: textoONull(d.usuario),
+    fecha: textoONull(d.fecha),
+    estadoAnterior: textoONull(d.estadoAnterior),
+  };
+}
+
 function normalizarAvisoFecha(v: unknown): AvisoFecha | null {
   if (!v || typeof v !== 'object') return null;
   const a = v as Partial<AvisoFecha>;
@@ -801,6 +856,7 @@ export function normalizarAlbaran<T extends Partial<AlbaranDetalle>>(a: T): T & 
     revisadoPor: a.revisadoPor ?? null,
     agoraSerie: textoONull(a.agoraSerie),
     agoraNumero: numeroONull(a.agoraNumero),
+    descarte: normalizarDescarte(a.descarte),
     confirmadoPor: textoONull(a.confirmadoPor),
     confirmadoEn: textoONull(a.confirmadoEn),
     agoraNumeroReservado: numeroONull(a.agoraNumeroReservado),
@@ -839,9 +895,15 @@ function normalizarConfirmable(v: unknown): Confirmable {
 }
 
 async function respuestaAlbaran(res: Response, fallo: string): Promise<RespuestaAlbaran> {
-  const data = await leerJson<RespuestaAlbaran>(res);
+  const data = await leerJson<RespuestaAlbaran & { code?: string; cuadran?: boolean; diferencias?: string[] }>(res);
   const r = res.ok ? normalizarRespuestaAlbaran(data) : null;
-  if (!r) throw new ErrorApiAlbaranes(data.error || fallo, res.status);
+  if (!r) {
+    throw new ErrorApiAlbaranes(data.error || fallo, res.status, {
+      code: typeof data.code === 'string' ? data.code : null,
+      cuadran: typeof data.cuadran === 'boolean' ? data.cuadran : null,
+      diferencias: Array.isArray(data.diferencias) ? data.diferencias.filter((d) => typeof d === 'string') : [],
+    });
+  }
   return r;
 }
 
@@ -1032,11 +1094,63 @@ export async function guardarEquivalencia(
 const TIMEOUT_CONFIRMAR_MS = 150000;
 export const MAX_CONFIRMAR_LOTE = 20;
 
+export async function descartarAlbaran(
+  albaranId: string,
+  motivo: MotivoDescarte,
+  comentario = '',
+): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/descartar`, {
+    method: 'POST',
+    body: JSON.stringify({ motivo, comentario }),
+  });
+  return respuestaAlbaran(res, 'No se pudo descartar el albarán');
+}
+
+export async function recuperarAlbaran(albaranId: string): Promise<RespuestaAlbaran & { aviso: string | null }> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/recuperar`, { method: 'POST', body: JSON.stringify({}) });
+  const data = await leerJson<RespuestaAlbaran & { aviso?: string }>(res);
+  const r = res.ok ? normalizarRespuestaAlbaran(data) : null;
+  if (!r) throw new ErrorApiAlbaranes(data.error || 'No se pudo recuperar el albarán', res.status);
+  return { ...r, aviso: typeof data.aviso === 'string' && data.aviso ? data.aviso : null };
+}
+
+export async function descartarAlbaranes(
+  ids: string[],
+  motivo: MotivoDescarte,
+  comentario = '',
+): Promise<string[]> {
+  const res = await apiFetch(`${API_ALBARANES}/descartar`, {
+    method: 'POST',
+    body: JSON.stringify({ ids, motivo, comentario }),
+  });
+  const data = await leerJson<{ descartados?: string[] }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudieron descartar los albaranes', res.status);
+  return Array.isArray(data.descartados) ? data.descartados.map(String) : [];
+}
+
+export async function descartarLote(loteId: string, motivo: MotivoDescarte, comentario = ''): Promise<string[]> {
+  const res = await apiFetch(`${API_ALBARANES}/lotes/${encodeURIComponent(loteId)}/descartar`, {
+    method: 'POST',
+    body: JSON.stringify({ motivo, comentario }),
+  });
+  const data = await leerJson<{ descartados?: string[] }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudo descartar el lote', res.status);
+  return Array.isArray(data.descartados) ? data.descartados.map(String) : [];
+}
+
 /** `POST /confirmar`. 502: Ágora lo rechazó; 504: sin respuesta, se queda en `enviando`. */
-export async function confirmarAlbaran(albaranId: string, version: string): Promise<RespuestaAlbaran> {
+export async function confirmarAlbaran(
+  albaranId: string,
+  version: string,
+  opciones?: { confirmarPedidoBorrador?: boolean; aceptarDiferencias?: boolean },
+): Promise<RespuestaAlbaran> {
   const res = await apiFetch(`${urlAlbaran(albaranId)}/confirmar`, {
     method: 'POST',
-    body: JSON.stringify({ version }),
+    body: JSON.stringify({
+      version,
+      ...(opciones?.confirmarPedidoBorrador ? { confirmarPedidoBorrador: true } : {}),
+      ...(opciones?.aceptarDiferencias ? { aceptarDiferencias: true } : {}),
+    }),
     timeoutMs: TIMEOUT_CONFIRMAR_MS,
   });
   return respuestaAlbaran(res, 'No se pudo confirmar el albarán en Ágora');

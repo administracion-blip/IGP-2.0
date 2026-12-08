@@ -20,6 +20,7 @@ import { SelectorDesplegable } from '../../../components/SelectorDesplegable';
 import { AyudaDesplegable } from '../../../components/ui/AyudaDesplegable';
 import { PostitTooltip } from '../../../components/PostitTooltip';
 import { EstadoAlbaranBadge } from '../../../components/albaranes/EstadoAlbaranBadge';
+import { DescartarAlbaranModal } from '../../../components/albaranes/DescartarAlbaranModal';
 import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../constants/layout';
 import {
@@ -33,6 +34,10 @@ import {
   MAX_CONFIRMAR_LOTE,
   elegirArchivosAlbaran,
   confirmarAlbaranes,
+  descartarAlbaran,
+  descartarAlbaranes,
+  recuperarAlbaran,
+  sePuedeDescartar,
   fusionarPrimeraPagina,
   leerJson,
   rutaAlbaran,
@@ -115,6 +120,8 @@ export default function AlbaranesProveedorBandeja() {
   const [mensaje, setMensaje] = useState<Mensaje | null>(null);
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [confirmandoLote, setConfirmandoLote] = useState(false);
+  const [descartando, setDescartando] = useState(false);
+  const [descarteIds, setDescarteIds] = useState<string[] | null>(null);
   const [recarga, setRecarga] = useState(0);
 
   const peticionRef = useRef(0);
@@ -187,8 +194,8 @@ export default function AlbaranesProveedorBandeja() {
   const consultar = useCallback(
     async (opts: { cursor?: string | null; limite?: number }) => {
       if (!warehouseId) return { albaranes: [], cursor: null, lotes: {} } as RespuestaBandeja;
-      let qs = `warehouseId=${encodeURIComponent(warehouseId)}&limite=${opts.limite ?? LIMITE}`;
-      if (estados.length) qs += `&estado=${encodeURIComponent(estados.join(','))}`;
+      const filtro = estados.length ? estados : ESTADOS_ALBARAN.filter((e) => e !== 'descartado');
+      let qs = `warehouseId=${encodeURIComponent(warehouseId)}&limite=${opts.limite ?? LIMITE}&estado=${encodeURIComponent(filtro.join(','))}`;
       if (opts.cursor) qs += `&cursor=${encodeURIComponent(opts.cursor)}`;
       const res = await apiFetch(`${API_ALBARANES}/albaranes?${qs}`);
       const data = await leerJson<RespuestaBandeja>(res);
@@ -294,6 +301,10 @@ export default function AlbaranesProveedorBandeja() {
   };
 
   const elegibles = useMemo(() => filas.filter((a) => a.estado === 'listo_confirmar'), [filas]);
+  const marcables = useMemo(
+    () => filas.filter((a) => (puedeSubir ? sePuedeDescartar(a.estado) : puedeConfirmar && a.estado === 'listo_confirmar')),
+    [filas, puedeSubir, puedeConfirmar],
+  );
 
   useEffect(() => {
     setSeleccion(new Set());
@@ -302,7 +313,11 @@ export default function AlbaranesProveedorBandeja() {
   useEffect(() => {
     setSeleccion((prev) => {
       if (prev.size === 0) return prev;
-      const validos = new Set(filas.filter((f) => f.estado === 'listo_confirmar').map((f) => f.albaranId));
+      const validos = new Set(
+        filas
+          .filter((f) => (puedeSubir ? sePuedeDescartar(f.estado) : f.estado === 'listo_confirmar'))
+          .map((f) => f.albaranId),
+      );
       let cambia = false;
       for (const id of prev) {
         if (!validos.has(id)) {
@@ -315,12 +330,14 @@ export default function AlbaranesProveedorBandeja() {
       for (const id of prev) if (validos.has(id)) next.add(id);
       return next;
     });
-  }, [filas]);
+  }, [filas, puedeSubir]);
+
+  const ocupadoSeleccion = confirmandoLote || descartando;
 
   const alternarCabecera = () => {
-    if (confirmandoLote) return;
+    if (ocupadoSeleccion) return;
     setSeleccion((prev) => {
-      const ids = elegibles.slice(0, MAX_CONFIRMAR_LOTE).map((a) => a.albaranId);
+      const ids = marcables.slice(0, MAX_CONFIRMAR_LOTE).map((a) => a.albaranId);
       if (ids.length > 0 && ids.every((id) => prev.has(id))) {
         const next = new Set(prev);
         for (const id of ids) next.delete(id);
@@ -330,12 +347,15 @@ export default function AlbaranesProveedorBandeja() {
     });
   };
 
+  const filaMarcable = (a: AlbaranResumen) =>
+    puedeSubir ? sePuedeDescartar(a.estado) : puedeConfirmar && a.estado === 'listo_confirmar';
+
   const alternarFila = (a: AlbaranResumen) => {
-    if (confirmandoLote || a.estado !== 'listo_confirmar') return;
+    if (ocupadoSeleccion || !filaMarcable(a)) return;
     if (!seleccion.has(a.albaranId) && seleccion.size >= MAX_CONFIRMAR_LOTE) {
       setMensaje({
         tipo: 'error',
-        texto: `Solo se pueden confirmar ${MAX_CONFIRMAR_LOTE} albaranes a la vez.`,
+        texto: `Solo se pueden marcar ${MAX_CONFIRMAR_LOTE} albaranes a la vez.`,
       });
       return;
     }
@@ -348,8 +368,11 @@ export default function AlbaranesProveedorBandeja() {
   };
 
   const confirmarSeleccion = async () => {
-    if (!puedeConfirmar || confirmandoLote || seleccion.size === 0) return;
-    const ids = [...seleccion].slice(0, MAX_CONFIRMAR_LOTE);
+    if (!puedeConfirmar || ocupadoSeleccion) return;
+    const ids = [...seleccion]
+      .filter((id) => filas.some((a) => a.albaranId === id && a.estado === 'listo_confirmar'))
+      .slice(0, MAX_CONFIRMAR_LOTE);
+    if (ids.length === 0) return;
     const n = ids.length;
     const aceptado = await confirmar(
       'Confirmar en Ágora',
@@ -386,6 +409,45 @@ export default function AlbaranesProveedorBandeja() {
     } finally {
       setSeleccion(new Set());
       setConfirmandoLote(false);
+      setRecarga((x) => x + 1);
+    }
+  };
+
+  const aplicarDescarte = async (motivo: Parameters<typeof descartarAlbaranes>[1], comentario: string) => {
+    const ids = descarteIds ?? [];
+    if (!ids.length || descartando) return;
+    setDescartando(true);
+    setMensaje(null);
+    try {
+      const n = ids.length === 1
+        ? await descartarAlbaran(ids[0], motivo, comentario).then(() => 1)
+        : (await descartarAlbaranes(ids, motivo, comentario)).length;
+      setDescarteIds(null);
+      setSeleccion(new Set());
+      setMensaje({ tipo: 'ok', texto: n === 1 ? '1 albarán descartado.' : `${n} albaranes descartados.` });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudieron descartar los albaranes') });
+    } finally {
+      setDescartando(false);
+      setRecarga((x) => x + 1);
+    }
+  };
+
+  const recuperarFila = async (a: AlbaranResumen) => {
+    if (descartando || a.estado !== 'descartado') return;
+    const ok = await confirmar('Recuperar albarán', 'Vuelve al estado en el que estaba antes de descartarlo.', {
+      confirmarLabel: 'Recuperar',
+    });
+    if (!ok) return;
+    setDescartando(true);
+    setMensaje(null);
+    try {
+      const r = await recuperarAlbaran(a.albaranId);
+      setMensaje({ tipo: 'ok', texto: r.aviso ?? 'Albarán recuperado.' });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo recuperar el albarán') });
+    } finally {
+      setDescartando(false);
       setRecarga((x) => x + 1);
     }
   };
@@ -452,20 +514,26 @@ export default function AlbaranesProveedorBandeja() {
   }
 
   const almacenNombre = almacenes.find((a) => a.warehouseId === warehouseId)?.nombre;
-  const anchoTabla = ANCHO_TABLA + (puedeConfirmar ? MIN_TOUCH : 0);
-  const topeSeleccion = elegibles.slice(0, MAX_CONFIRMAR_LOTE);
+  const puedeMarcar = puedeConfirmar || puedeSubir;
+  const anchoTabla = ANCHO_TABLA + (puedeMarcar ? MIN_TOUCH : 0);
+  const topeSeleccion = marcables.slice(0, MAX_CONFIRMAR_LOTE);
   const todosMarcados = topeSeleccion.length > 0 && topeSeleccion.every((a) => seleccion.has(a.albaranId));
-  const parcialCabecera = !todosMarcados && elegibles.some((a) => seleccion.has(a.albaranId));
+  const parcialCabecera = !todosMarcados && marcables.some((a) => seleccion.has(a.albaranId));
+  const listosSeleccionados = [...seleccion].filter((id) => elegibles.some((a) => a.albaranId === id));
   const textoConfirmarLote =
-    elegibles.length > MAX_CONFIRMAR_LOTE && seleccion.size === MAX_CONFIRMAR_LOTE
-      ? `Confirmar en Ágora (${seleccion.size}, máximo)`
-      : `Confirmar en Ágora (${seleccion.size})`;
+    listosSeleccionados.length > 0 ? `Confirmar en Ágora (${listosSeleccionados.length})` : 'Confirmar en Ágora';
+  const textoMarcar =
+    marcables.length > MAX_CONFIRMAR_LOTE
+      ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros`
+      : puedeSubir
+        ? 'Marcar albaranes'
+        : 'Marcar listos para confirmar';
 
   const casillaFila = (a: AlbaranResumen) =>
-    puedeConfirmar ? (
+    puedeMarcar ? (
       <Casilla
         marcado={seleccion.has(a.albaranId)}
-        disabled={a.estado !== 'listo_confirmar' || confirmandoLote}
+        disabled={!filaMarcable(a) || ocupadoSeleccion}
         onPress={() => alternarFila(a)}
         label={`Seleccionar albarán ${a.numeroProveedor?.trim() || idCortoAlbaran(a.albaranId)}`}
       />
@@ -519,6 +587,26 @@ export default function AlbaranesProveedorBandeja() {
             <MaterialIcons name="refresh" size={16} color={colors.accent} />
           )}
           <Text style={styles.btnSecundarioText}>Reintentar</Text>
+        </TouchableOpacity>
+      ) : null}
+      {puedeSubir && sePuedeDescartar(a.estado) ? (
+        <TouchableOpacity
+          style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+          onPress={() => setDescarteIds([a.albaranId])}
+          disabled={descartando}
+          accessibilityLabel="Descartar albarán"
+        >
+          <MaterialIcons name="delete-outline" size={16} color={colors.danger} />
+        </TouchableOpacity>
+      ) : null}
+      {puedeSubir && a.estado === 'descartado' ? (
+        <TouchableOpacity
+          style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+          onPress={() => void recuperarFila(a)}
+          disabled={descartando}
+          accessibilityLabel="Recuperar albarán"
+        >
+          <MaterialIcons name="restore" size={16} color={colors.accent} />
         </TouchableOpacity>
       ) : null}
     </View>
@@ -651,27 +739,19 @@ export default function AlbaranesProveedorBandeja() {
     }
     return modoTarjetas ? (
       <View style={styles.tarjetas}>
-        {puedeConfirmar && elegibles.length > 0 ? (
+        {puedeMarcar && marcables.length > 0 ? (
           <TouchableOpacity
             style={styles.marcarTodos}
             onPress={alternarCabecera}
-            disabled={confirmandoLote}
+            disabled={ocupadoSeleccion}
             accessibilityRole="checkbox"
-            accessibilityState={{ checked: todosMarcados, disabled: confirmandoLote }}
-            accessibilityLabel={
-              elegibles.length > MAX_CONFIRMAR_LOTE
-                ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros listos`
-                : 'Marcar listos para confirmar'
-            }
+            accessibilityState={{ checked: todosMarcados, disabled: ocupadoSeleccion }}
+            accessibilityLabel={textoMarcar}
           >
             <View style={styles.casilla}>
-              <IconoCasilla marcado={todosMarcados} parcial={parcialCabecera} disabled={confirmandoLote} />
+              <IconoCasilla marcado={todosMarcados} parcial={parcialCabecera} disabled={ocupadoSeleccion} />
             </View>
-            <Text style={styles.marcarTodosText}>
-              {elegibles.length > MAX_CONFIRMAR_LOTE
-                ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros listos`
-                : 'Marcar listos para confirmar'}
-            </Text>
+            <Text style={styles.marcarTodosText}>{textoMarcar}</Text>
           </TouchableOpacity>
         ) : null}
         {filas.map(renderTarjeta)}
@@ -680,18 +760,14 @@ export default function AlbaranesProveedorBandeja() {
       <ScrollView horizontal contentContainerStyle={styles.tablaScroll}>
         <View style={{ width: anchoTabla }}>
           <View style={styles.tableHeader}>
-            {puedeConfirmar ? (
+            {puedeMarcar ? (
               <View style={styles.thCasilla}>
                 <Casilla
                   marcado={todosMarcados}
                   parcial={parcialCabecera}
-                  disabled={elegibles.length === 0 || confirmandoLote}
+                  disabled={marcables.length === 0 || ocupadoSeleccion}
                   onPress={alternarCabecera}
-                  label={
-                    elegibles.length > MAX_CONFIRMAR_LOTE
-                      ? `Marcar los ${MAX_CONFIRMAR_LOTE} primeros listos`
-                      : 'Marcar listos para confirmar'
-                  }
+                  label={textoMarcar}
                 />
               </View>
             ) : null}
@@ -753,18 +829,36 @@ export default function AlbaranesProveedorBandeja() {
           vacioTexto="No tienes almacenes con acceso."
         />
         <View style={[styles.toolbarDerecha, shouldStackToolbar && styles.toolbarDerechaApilada]}>
+          {puedeSubir ? (
+            <TouchableOpacity
+              style={[
+                styles.btnSecundario,
+                isPhone && styles.btnTactil,
+                (seleccion.size === 0 || ocupadoSeleccion) && styles.btnDeshabilitado,
+              ]}
+              onPress={() => setDescarteIds([...seleccion])}
+              disabled={seleccion.size === 0 || ocupadoSeleccion}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: seleccion.size === 0 || ocupadoSeleccion, busy: descartando }}
+            >
+              <MaterialIcons name="delete-outline" size={18} color={colors.danger} />
+              <Text style={[styles.btnSecundarioText, { color: colors.danger }]}>
+                Descartar{seleccion.size ? ` (${seleccion.size})` : ''}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           {puedeConfirmar ? (
             <TouchableOpacity
               style={[
                 styles.btnPrimario,
                 styles.btnConfirmarLote,
                 shouldStackToolbar && styles.btnConfirmarLoteAncho,
-                seleccion.size === 0 && !confirmandoLote && styles.btnDeshabilitado,
+                (listosSeleccionados.length === 0 || ocupadoSeleccion) && styles.btnDeshabilitado,
               ]}
               onPress={() => void confirmarSeleccion()}
-              disabled={seleccion.size === 0 || confirmandoLote}
+              disabled={listosSeleccionados.length === 0 || ocupadoSeleccion}
               accessibilityRole="button"
-              accessibilityState={{ disabled: seleccion.size === 0 || confirmandoLote, busy: confirmandoLote }}
+              accessibilityState={{ disabled: listosSeleccionados.length === 0 || ocupadoSeleccion, busy: confirmandoLote }}
             >
               {confirmandoLote ? (
                 <ActivityIndicator size="small" color={colors.surface} />
@@ -872,6 +966,15 @@ export default function AlbaranesProveedorBandeja() {
         ) : null}
       </ScrollView>
       {ConfirmarView}
+      <DescartarAlbaranModal
+        visible={descarteIds != null}
+        titulo={descarteIds && descarteIds.length > 1 ? `Descartar ${descarteIds.length} albaranes` : 'Descartar albarán'}
+        ocupado={descartando}
+        onCerrar={() => {
+          if (!descartando) setDescarteIds(null);
+        }}
+        onConfirmar={(motivo, comentario) => void aplicarDescarte(motivo, comentario)}
+      />
     </View>
   );
 }

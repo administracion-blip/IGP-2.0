@@ -22,6 +22,7 @@ import { abrirEnlaceExterno } from '../../../../utils/enlaceExterno';
 import { AyudaDesplegable } from '../../../../components/ui/AyudaDesplegable';
 import { PostitTooltip } from '../../../../components/PostitTooltip';
 import { EstadoAlbaranBadge } from '../../../../components/albaranes/EstadoAlbaranBadge';
+import { DescartarAlbaranModal } from '../../../../components/albaranes/DescartarAlbaranModal';
 import { SelectorProveedorAlbaran } from '../../../../components/albaranes/SelectorProveedorAlbaran';
 import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../../constants/layout';
@@ -31,7 +32,9 @@ import {
   albaranEnCurso,
   clavePagina,
   clonarGrupos,
+  descartarLote,
   leerJson,
+  sePuedeDescartar,
   mismaSeparacion,
   normalizarAlbaran,
   quitarPagina,
@@ -112,6 +115,8 @@ export default function LoteAlbaranesScreen() {
   const [cargandoDetalle, setCargandoDetalle] = useState(false);
   const [errorDetalle, setErrorDetalle] = useState<string | null>(null);
   const [reintentando, setReintentando] = useState(false);
+  const [descarteAbierto, setDescarteAbierto] = useState(false);
+  const [descartando, setDescartando] = useState(false);
 
   const servidor = useMemo(() => datos?.lote.separacion ?? [], [datos]);
   const grupos = borrador ?? servidor;
@@ -172,6 +177,25 @@ export default function LoteAlbaranesScreen() {
   useEffect(() => {
     if (puedeVer) void cargar();
   }, [puedeVer, cargar]);
+
+  const aplicarDescarteLote = async (motivo: Parameters<typeof descartarLote>[1], comentario: string) => {
+    if (!loteId || descartando) return;
+    setDescartando(true);
+    setMensaje(null);
+    try {
+      const ids = await descartarLote(loteId, motivo, comentario);
+      setDescarteAbierto(false);
+      setMensaje({
+        tipo: 'ok',
+        texto: ids.length === 1 ? '1 albarán descartado.' : `${ids.length} albaranes descartados.`,
+      });
+      await cargar(true);
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo descartar el lote') });
+    } finally {
+      setDescartando(false);
+    }
+  };
 
   const enCurso =
     !!datos &&
@@ -819,6 +843,21 @@ export default function LoteAlbaranesScreen() {
             </Text>
           </TouchableOpacity>
         ))}
+        {puedeSubir && datos.albaranes.some((a) => sePuedeDescartar(a.estado)) ? (
+          datos.albaranes.some((a) => a.estado === 'enviando' || a.estado === 'creado_en_agora') ? (
+            <Text style={styles.quitadas}>No se puede descartar el lote: hay albaranes en envío o ya en Ágora.</Text>
+          ) : (
+            <TouchableOpacity
+              style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+              onPress={() => setDescarteAbierto(true)}
+              disabled={descartando}
+              accessibilityLabel="Descartar lote"
+            >
+              <MaterialIcons name="delete-outline" size={16} color={colors.danger} />
+              <Text style={[styles.btnSecundarioText, { color: colors.danger }]}>Descartar lote</Text>
+            </TouchableOpacity>
+          )
+        ) : null}
         {lote.paginasQuitadas.length ? (
           <Text style={styles.quitadas}>
             {lote.paginasQuitadas.length === 1 ? '1 página quitada' : `${lote.paginasQuitadas.length} páginas quitadas`}
@@ -1012,6 +1051,16 @@ export default function LoteAlbaranesScreen() {
       ) : null}
 
       {ConfirmarView}
+      <DescartarAlbaranModal
+        visible={descarteAbierto}
+        titulo="Descartar lote"
+        detalle="Se descartan todos los albaranes de este lote que aún no se han enviado. El archivo no se borra."
+        ocupado={descartando}
+        onCerrar={() => {
+          if (!descartando) setDescarteAbierto(false);
+        }}
+        onConfirmar={(motivo, comentario) => void aplicarDescarteLote(motivo, comentario)}
+      />
     </View>
   );
 }

@@ -14,6 +14,8 @@ export type ConfirmarOpciones = {
   variant?: 'default' | 'danger';
   /** Aviso informativo: solo muestra el botón de confirmar (por defecto «Aceptar»). */
   soloAceptar?: boolean;
+  /** El botón de confirmar queda desactivado hasta marcar esta casilla. */
+  exigirMarca?: string;
 };
 
 type ConfirmarState = {
@@ -23,6 +25,7 @@ type ConfirmarState = {
   cancelarLabel: string;
   variant: 'default' | 'danger';
   soloAceptar: boolean;
+  exigirMarca: string | null;
 };
 
 /**
@@ -31,12 +34,14 @@ type ConfirmarState = {
  */
 export function useConfirmar() {
   const [state, setState] = useState<ConfirmarState | null>(null);
+  const [marcada, setMarcada] = useState(false);
   const resolverRef = useRef<((ok: boolean) => void) | null>(null);
 
   const confirmar = useCallback(
     (titulo: string, mensaje: string, opciones?: ConfirmarOpciones): Promise<boolean> =>
       new Promise((resolve) => {
         resolverRef.current = resolve;
+        setMarcada(false);
         setState({
           titulo,
           mensaje,
@@ -44,6 +49,7 @@ export function useConfirmar() {
           cancelarLabel: opciones?.cancelarLabel ?? 'Cancelar',
           variant: opciones?.variant ?? 'default',
           soloAceptar: !!opciones?.soloAceptar,
+          exigirMarca: opciones?.exigirMarca?.trim() ? opciones.exigirMarca.trim() : null,
         });
       }),
     [],
@@ -66,6 +72,20 @@ export function useConfirmar() {
         <Pressable style={styles.box} onPress={(e) => e.stopPropagation()}>
           <Text style={styles.titulo}>{state.titulo}</Text>
           <Text style={styles.mensaje}>{state.mensaje}</Text>
+          {state.exigirMarca ? (
+            <TouchableOpacity
+              style={styles.marca}
+              onPress={() => setMarcada((v) => !v)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: marcada }}
+              accessibilityLabel={state.exigirMarca}
+            >
+              <View style={[styles.casilla, marcada && styles.casillaMarcada]}>
+                {marcada ? <Text style={styles.casillaMarca}>✓</Text> : null}
+              </View>
+              <Text style={styles.marcaTexto}>{state.exigirMarca}</Text>
+            </TouchableOpacity>
+          ) : null}
           <View style={styles.actions}>
             {state.soloAceptar ? null : (
               <TouchableOpacity style={styles.btnCancel} onPress={() => cerrar(false)}>
@@ -73,8 +93,16 @@ export function useConfirmar() {
               </TouchableOpacity>
             )}
             <TouchableOpacity
-              style={state.variant === 'danger' ? styles.btnDanger : styles.btnConfirm}
-              onPress={() => cerrar(true)}
+              disabled={!!state.exigirMarca && !marcada}
+              accessibilityState={{ disabled: !!state.exigirMarca && !marcada }}
+              style={[
+                state.variant === 'danger' ? styles.btnDanger : styles.btnConfirm,
+                !!state.exigirMarca && !marcada && styles.btnOff,
+              ]}
+              onPress={() => {
+                if (state.exigirMarca && !marcada) return;
+                cerrar(true);
+              }}
             >
               <Text style={styles.btnConfirmText}>{state.confirmarLabel}</Text>
             </TouchableOpacity>
@@ -112,7 +140,41 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#475569',
     lineHeight: 20,
-    marginBottom: 20,
+    marginBottom: 16,
+  },
+  marca: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 16,
+    minHeight: 44,
+  },
+  casilla: {
+    width: 22,
+    height: 22,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: '#64748b',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  casillaMarcada: {
+    backgroundColor: '#0ea5e9',
+    borderColor: '#0ea5e9',
+  },
+  casillaMarca: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  marcaTexto: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  btnOff: {
+    opacity: 0.45,
   },
   actions: {
     flexDirection: 'row',

@@ -387,8 +387,21 @@ function totalDifiereDeLeido(l: BorradorLinea, total: number | null): boolean {
 }
 
 function textoDiferencia(l: BorradorLinea): string {
+  if (l.diferencia === 'exceso') return l.comparacion?.texto || etiquetaDiferencia(l.diferencia) || 'Llega de más';
   if (!l.revisada && l.motivoPropuesta) return l.motivoPropuesta;
   return etiquetaDiferencia(l.diferencia) || (l.revisada ? 'Cuadra' : '—');
+}
+
+/** Una cantidad por encima de lo pendiente, en la misma unidad, no se acepta sola. */
+function patchCantidad(l: BorradorLinea, cantidad: string, pedido: LineaPedidoVista | null): Partial<BorradorLinea> {
+  const n = parseImporte(cantidad);
+  const mismaUnidad = Boolean(pedido && l.purchaseUnitId && l.purchaseUnitId === pedido.purchaseUnitId);
+  const deMas = mismaUnidad && n != null && n > pedido!.pendienteQuantity + 0.001;
+  if (deMas) return { cantidad, revisada: false, diferencia: 'exceso' };
+  if (l.precargada) {
+    return { cantidad, revisada: true, ...(l.diferencia === 'exceso' ? { diferencia: 'cantidad' as const } : {}) };
+  }
+  return { cantidad, ...(l.diferencia === 'exceso' ? { diferencia: 'cantidad' as const } : {}) };
 }
 
 type FilaProps = {
@@ -431,7 +444,7 @@ function NombreConId({ nombre, id, lines = 1 }: { nombre: string; id?: string | 
 
 function FilaTabla(p: FilaProps) {
   const l = p.linea;
-  const amberCant = l.diferencia === 'cantidad';
+  const amberCant = l.diferencia === 'cantidad' || l.diferencia === 'exceso';
   const amberPrecio = l.diferencia === 'precio';
   return (
     <View>
@@ -461,7 +474,7 @@ function FilaTabla(p: FilaProps) {
             amber={amberCant}
             punto={distintoDeLeido(l.cantidad, l.cantidadLeida)}
             onCommit={(cantidad) => {
-              p.onCambio(l.clave, l.precargada ? { cantidad, revisada: true } : { cantidad });
+              p.onCambio(l.clave, patchCantidad(l, cantidad, p.pedido));
               p.onTerminarCampo();
             }}
           />
@@ -997,10 +1010,10 @@ function CotejoColumnas({
                           valor={l.cantidad}
                           etiqueta="Cant."
                           editable={editable}
-                          amber={l.diferencia === 'cantidad' || cot.cantidad}
+                          amber={l.diferencia === 'cantidad' || l.diferencia === 'exceso' || cot.cantidad}
                           punto={distintoDeLeido(l.cantidad, l.cantidadLeida)}
                           onCommit={(cantidad) => {
-                            onCambio(l.clave, l.precargada ? { cantidad, revisada: true } : { cantidad });
+                            onCambio(l.clave, patchCantidad(l, cantidad, g.pedido));
                             onTerminarCampo();
                           }}
                         />

@@ -26,6 +26,7 @@ import {
 } from '../../../../components/albaranes/BuscarPedidoAgoraModal';
 import { catalogoProductos, type SeleccionProducto } from '../../../../components/albaranes/SelectorProductoFormato';
 import { LineasRevision } from '../../../../components/albaranes/LineasRevision';
+import { DescartarAlbaranModal } from '../../../../components/albaranes/DescartarAlbaranModal';
 import { IncidenciasAlbaran } from '../../../../components/albaranes/IncidenciasAlbaran';
 import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../../constants/layout';
@@ -41,7 +42,11 @@ import {
   borrarIncidencia,
   cargarAlbaran,
   confirmarAlbaran,
+  descartarAlbaran,
+  etiquetaMotivoDescarte,
   liberarEnvioAlbaran,
+  recuperarAlbaran,
+  sePuedeDescartar,
   crearIncidencia,
   enlazarPedido,
   faltasVisibles,
@@ -121,6 +126,8 @@ export default function AlbaranProveedorScreen() {
   const [ocupado, setOcupado] = useState<AccionVinculo | null>(null);
   const [buscarAbierto, setBuscarAbierto] = useState(false);
   const [visorAbierto, setVisorAbierto] = useState(true);
+  const [descarteAbierto, setDescarteAbierto] = useState(false);
+  const [descartando, setDescartando] = useState(false);
 
   const seqRef = useRef(0);
   const enVueloRef = useRef(0);
@@ -662,20 +669,99 @@ export default function AlbaranProveedorScreen() {
         setMensaje({ tipo: 'error', texto: actual.confirmable.motivo ?? 'El albarán ya no se puede confirmar.' });
         return;
       }
-      try {
-        const r = await confirmarAlbaran(actual.albaran.albaranId, actual.albaran.actualizadoEn);
+      const anunciarCreado = (r: RespuestaAlbaran) => {
         seqRef.current += 1;
         integrar(r, 'sustituir');
         const ref = textoAgora(r.albaran);
         setMensaje({ tipo: 'ok', texto: ref ? `Creado en Ágora como ${ref}` : 'Creado en Ágora.' });
-      } catch (e) {
+      };
+      const anunciarFallo = async (e: unknown) => {
         const texto = errorMessage(e, 'No se pudo confirmar el albarán en Ágora');
         await cargar(true);
-        setMensaje({ tipo: 'error', texto });
+        const motivo = datosRef.current?.albaran.motivoError;
+        if (motivo !== texto) setMensaje({ tipo: 'error', texto });
+      };
+      try {
+        const r = await confirmarAlbaran(actual.albaran.albaranId, actual.albaran.actualizadoEn);
+        anunciarCreado(r);
+      } catch (e) {
+        if (e instanceof ErrorApiAlbaranes && e.code === 'pedido_borrador') {
+          const fresco = await cargar(true);
+          const actual2 = fresco ?? datosRef.current;
+          if (!actual2) return;
+          const cuadran = e.cuadran === true;
+          const diferencias = e.diferencias.filter(Boolean);
+          const textoPedido = cuadran
+            ? 'El pedido está en borrador en Ágora. Se confirmará tal como está, sin cambiar sus cantidades, y al crear el albarán quedará servido.'
+            : `El pedido está en borrador y estas líneas no coinciden:\n\n${diferencias.join('\n')}\n\nSe confirmará el pedido tal como está en Ágora, sin cambiar sus cantidades.`;
+          const okPedido = await confirmar(
+            'Pedido en borrador',
+            textoPedido,
+            cuadran
+              ? { confirmarLabel: 'Aceptar' }
+              : { confirmarLabel: 'Confirmar', exigirMarca: 'Confirmar igualmente' },
+          );
+          if (!okPedido) return;
+          try {
+            const r2 = await confirmarAlbaran(actual2.albaran.albaranId, actual2.albaran.actualizadoEn, {
+              confirmarPedidoBorrador: true,
+              aceptarDiferencias: !cuadran,
+            });
+            anunciarCreado(r2);
+          } catch (e2) {
+            await anunciarFallo(e2);
+          }
+          return;
+        }
+        await anunciarFallo(e);
       }
     } finally {
       accionAgoraRef.current = false;
       setConfirmando(false);
+    }
+  };
+
+  const aplicarDescarte = async (motivo: Parameters<typeof descartarAlbaran>[1], comentario: string) => {
+    const actual = datosRef.current;
+    if (!actual || descartando) return;
+    setDescartando(true);
+    setMensaje(null);
+    try {
+      const r = await descartarAlbaran(actual.albaran.albaranId, motivo, comentario);
+      seqRef.current += 1;
+      integrar(r, 'sustituir');
+      setDescarteAbierto(false);
+      setMensaje({ tipo: 'ok', texto: 'Albarán descartado. El archivo se conserva y se puede recuperar.' });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo descartar el albarán') });
+    } finally {
+      setDescartando(false);
+    }
+  };
+
+  const recuperar = async () => {
+    const actual = datosRef.current;
+    if (!actual || actual.albaran.estado !== 'descartado' || descartando) return;
+    const ok = await confirmar(
+      'Recuperar albarán',
+      'Vuelve al estado en el que estaba antes de descartarlo.',
+      { confirmarLabel: 'Recuperar' },
+    );
+    if (!ok) return;
+    setDescartando(true);
+    setMensaje(null);
+    try {
+      const r = await recuperarAlbaran(actual.albaran.albaranId);
+      seqRef.current += 1;
+      integrar(r, 'sustituir');
+      setMensaje({
+        tipo: r.aviso ? 'aviso' : 'ok',
+        texto: r.aviso ?? 'Albarán recuperado.',
+      });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo recuperar el albarán') });
+    } finally {
+      setDescartando(false);
     }
   };
 
@@ -767,6 +853,32 @@ export default function AlbaranProveedorScreen() {
       {al ? (
         <View style={styles.headerDerecha}>
           <EstadoAlbaranBadge estado={al.estado} />
+          {puedeSubir && sePuedeDescartar(al.estado) ? (
+            <TouchableOpacity
+              style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+              onPress={() => setDescarteAbierto(true)}
+              disabled={descartando}
+              accessibilityLabel="Descartar albarán"
+            >
+              <MaterialIcons name="delete-outline" size={16} color={colors.danger} />
+              {isPhone ? null : <Text style={[styles.btnSecundarioText, { color: colors.danger }]}>Descartar</Text>}
+            </TouchableOpacity>
+          ) : null}
+          {puedeSubir && al.estado === 'descartado' ? (
+            <TouchableOpacity
+              style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+              onPress={() => void recuperar()}
+              disabled={descartando}
+              accessibilityLabel="Recuperar albarán"
+            >
+              {descartando ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <MaterialIcons name="restore" size={16} color={colors.accent} />
+              )}
+              {isPhone ? null : <Text style={styles.btnSecundarioText}>Recuperar</Text>}
+            </TouchableOpacity>
+          ) : null}
           {puedeSubir && ESTADOS_REVISION.includes(al.estado) ? (
             <TouchableOpacity
               style={[styles.btnSecundario, isPhone && styles.btnTactil]}
@@ -883,7 +995,17 @@ export default function AlbaranProveedorScreen() {
         </View>
       ) : null}
 
-      {al.motivoError ? (
+      {al.estado === 'descartado' && al.descarte ? (
+        <View style={styles.barraAviso}>
+          <MaterialIcons name="delete-outline" size={16} color={statusColors.warning.text} />
+          <Text style={styles.avisoText}>
+            Descartado: {etiquetaMotivoDescarte(al.descarte.motivo)}
+            {al.descarte.comentario ? `. ${al.descarte.comentario}` : ''}
+          </Text>
+        </View>
+      ) : null}
+
+      {al.motivoError && al.motivoError !== mensaje?.texto ? (
         <View style={styles.barraError}>
           <MaterialIcons name="error-outline" size={16} color={colors.danger} />
           <Text style={styles.errorText}>{al.motivoError}</Text>
@@ -1123,6 +1245,15 @@ export default function AlbaranProveedorScreen() {
       ) : null}
 
       {ConfirmarView}
+      <DescartarAlbaranModal
+        visible={descarteAbierto}
+        titulo="Descartar albarán"
+        ocupado={descartando}
+        onCerrar={() => {
+          if (!descartando) setDescarteAbierto(false);
+        }}
+        onConfirmar={(motivo, comentario) => void aplicarDescarte(motivo, comentario)}
+      />
     </View>
   );
 }
