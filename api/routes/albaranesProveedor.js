@@ -116,6 +116,11 @@ import {
   recuperarAlbaran,
 } from '../lib/albaranes/descartar.js';
 import {
+  MAX_CAMBIAR_ALMACEN,
+  cambiarAlmacenAlbaranes,
+  planCambioAlmacen,
+} from '../lib/albaranes/cambiarAlmacen.js';
+import {
   actualizarIncidencia,
   aIncidencia,
   borrarIncidencia,
@@ -968,6 +973,56 @@ router.post(`${BASE}/albaranes/:albaranId/descartar`, requirePermission('albaran
     return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
   } catch (err) {
     return errorDescarte(res, err, 'Error descartando el albarán');
+  }
+});
+
+async function metasParaMover(req, res, ids) {
+  const metas = [];
+  for (const id of ids) {
+    const meta = await getAlbaran(id);
+    if (!meta) {
+      res.status(404).json({ error: 'No se ha encontrado un albarán de la selección.' });
+      return null;
+    }
+    if (!(await permiteAlmacen(req, meta.warehouseId))) {
+      sinAcceso(res);
+      return null;
+    }
+    metas.push(meta);
+  }
+  return metas;
+}
+
+router.post(`${BASE}/albaranes/:albaranId/almacen`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const meta = await albaranConAcceso(req, res);
+    if (!meta) return undefined;
+    const wid = warehouseIdValido(req.body?.warehouseId);
+    if (!wid) return res.status(400).json({ error: 'El almacén no es válido.' });
+    if (!(await permiteAlmacen(req, wid))) return sinAcceso(res);
+    if (req.body?.comprobar === true) return res.json(await planCambioAlmacen([meta], wid));
+    await cambiarAlmacenAlbaranes([meta], { warehouseId: wid, usuarioId: usuarioId(req) });
+    return res.json(await vistaAlbaran(await getAlbaran(meta.albaranId)));
+  } catch (err) {
+    return errorDescarte(res, err, 'Error cambiando el almacén');
+  }
+});
+
+router.post(`${BASE}/almacen`, requirePermission('albaranes.subir'), async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map((id) => String(id ?? '').trim()).filter(Boolean))] : [];
+    if (!ids.length) return res.status(400).json({ error: 'Indica los albaranes a mover.' });
+    if (ids.length > MAX_CAMBIAR_ALMACEN) return res.status(400).json({ error: `Máximo ${MAX_CAMBIAR_ALMACEN} albaranes a la vez.` });
+    const wid = warehouseIdValido(req.body?.warehouseId);
+    if (!wid) return res.status(400).json({ error: 'El almacén no es válido.' });
+    if (!(await permiteAlmacen(req, wid))) return sinAcceso(res);
+    const metas = await metasParaMover(req, res, ids);
+    if (!metas) return undefined;
+    if (req.body?.comprobar === true) return res.json(await planCambioAlmacen(metas, wid));
+    const { movidos, soltados } = await cambiarAlmacenAlbaranes(metas, { warehouseId: wid, usuarioId: usuarioId(req) });
+    return res.json({ movidos: movidos.map((m) => m.albaranId), soltados });
+  } catch (err) {
+    return errorDescarte(res, err, 'Error cambiando el almacén');
   }
 });
 

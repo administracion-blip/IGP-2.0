@@ -180,6 +180,7 @@ export type AlbaranResumen = {
   agoraSerie: string | null;
   agoraNumero: number | null;
   descarte: DescarteAlbaran | null;
+  cambiosAlmacen: CambioAlmacen[];
 };
 
 export const MOTIVOS_DESCARTE = [
@@ -197,6 +198,17 @@ export type DescarteAlbaran = {
   usuario: string | null;
   fecha: string | null;
   estadoAnterior: string | null;
+};
+
+export type CambioAlmacen = {
+  desde: string;
+  hacia: string;
+  usuario: string | null;
+  fecha: string;
+};
+
+export type PlanCambioAlmacen = {
+  soltaran: { albaranId: string; numeroProveedor: string | null; pedido: string | null }[];
 };
 
 export function etiquetaMotivoDescarte(motivo: string | null | undefined): string {
@@ -842,6 +854,19 @@ function normalizarDescarte(v: unknown): DescarteAlbaran | null {
   };
 }
 
+function normalizarCambiosAlmacen(v: unknown): CambioAlmacen[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const c = item as Partial<CambioAlmacen>;
+    const desde = textoONull(c.desde);
+    const hacia = textoONull(c.hacia);
+    const fecha = textoONull(c.fecha);
+    if (!desde || !hacia || !fecha) return [];
+    return [{ desde, hacia, usuario: textoONull(c.usuario), fecha }];
+  });
+}
+
 function normalizarAvisoFecha(v: unknown): AvisoFecha | null {
   if (!v || typeof v !== 'object') return null;
   const a = v as Partial<AvisoFecha>;
@@ -880,6 +905,7 @@ export function normalizarAlbaran<T extends Partial<AlbaranDetalle>>(a: T): T & 
     agoraSerie: textoONull(a.agoraSerie),
     agoraNumero: numeroONull(a.agoraNumero),
     descarte: normalizarDescarte(a.descarte),
+    cambiosAlmacen: normalizarCambiosAlmacen(a.cambiosAlmacen),
     confirmadoPor: textoONull(a.confirmadoPor),
     confirmadoEn: textoONull(a.confirmadoEn),
     agoraNumeroReservado: numeroONull(a.agoraNumeroReservado),
@@ -1192,6 +1218,48 @@ export async function descartarAlbaranes(
   const data = await leerJson<{ descartados?: string[] }>(res);
   if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudieron descartar los albaranes', res.status);
   return Array.isArray(data.descartados) ? data.descartados.map(String) : [];
+}
+
+export async function listarAlmacenesAlbaranes(): Promise<AlmacenAlbaranes[]> {
+  const res = await apiFetch(`${API_ALBARANES}/almacenes`);
+  const data = await leerJson<{ almacenes?: AlmacenAlbaranes[] }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudieron cargar los almacenes', res.status);
+  return Array.isArray(data.almacenes) ? data.almacenes : [];
+}
+
+export async function comprobarCambioAlmacen(ids: string[], warehouseId: string): Promise<PlanCambioAlmacen> {
+  const uno = ids.length === 1;
+  const res = await apiFetch(uno ? `${urlAlbaran(ids[0])}/almacen` : `${API_ALBARANES}/almacen`, {
+    method: 'POST',
+    body: JSON.stringify(uno ? { warehouseId, comprobar: true } : { ids, warehouseId, comprobar: true }),
+  });
+  const data = await leerJson<{ error?: string; soltaran?: PlanCambioAlmacen['soltaran'] }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se puede cambiar el almacén', res.status);
+  return { soltaran: Array.isArray(data.soltaran) ? data.soltaran : [] };
+}
+
+export async function cambiarAlmacenAlbaran(albaranId: string, warehouseId: string): Promise<RespuestaAlbaran> {
+  const res = await apiFetch(`${urlAlbaran(albaranId)}/almacen`, {
+    method: 'POST',
+    body: JSON.stringify({ warehouseId }),
+  });
+  return respuestaAlbaran(res, 'No se pudo cambiar el almacén');
+}
+
+export async function cambiarAlmacenSeleccion(
+  ids: string[],
+  warehouseId: string,
+): Promise<{ movidos: string[]; soltados: string[] }> {
+  const res = await apiFetch(`${API_ALBARANES}/almacen`, {
+    method: 'POST',
+    body: JSON.stringify({ ids, warehouseId }),
+  });
+  const data = await leerJson<{ movidos?: string[]; soltados?: string[] }>(res);
+  if (!res.ok) throw new ErrorApiAlbaranes(data.error || 'No se pudo cambiar el almacén', res.status);
+  return {
+    movidos: Array.isArray(data.movidos) ? data.movidos.map(String) : [],
+    soltados: Array.isArray(data.soltados) ? data.soltados.map(String) : [],
+  };
 }
 
 export async function descartarLote(loteId: string, motivo: MotivoDescarte, comentario = ''): Promise<string[]> {

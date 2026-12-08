@@ -21,6 +21,7 @@ import { AyudaDesplegable } from '../../../components/ui/AyudaDesplegable';
 import { PostitTooltip } from '../../../components/PostitTooltip';
 import { EstadoAlbaranBadge } from '../../../components/albaranes/EstadoAlbaranBadge';
 import { DescartarAlbaranModal } from '../../../components/albaranes/DescartarAlbaranModal';
+import { CambiarAlmacenModal } from '../../../components/albaranes/CambiarAlmacenModal';
 import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../constants/layout';
 import {
@@ -38,6 +39,8 @@ import {
   descartarAlbaranes,
   recuperarAlbaran,
   sePuedeDescartar,
+  comprobarCambioAlmacen,
+  cambiarAlmacenSeleccion,
   fusionarPrimeraPagina,
   leerJson,
   rutaAlbaran,
@@ -122,6 +125,8 @@ export default function AlbaranesProveedorBandeja() {
   const [confirmandoLote, setConfirmandoLote] = useState(false);
   const [descartando, setDescartando] = useState(false);
   const [descarteIds, setDescarteIds] = useState<string[] | null>(null);
+  const [cambioAbierto, setCambioAbierto] = useState(false);
+  const [moviendo, setMoviendo] = useState(false);
   const [recarga, setRecarga] = useState(0);
 
   const peticionRef = useRef(0);
@@ -332,7 +337,7 @@ export default function AlbaranesProveedorBandeja() {
     });
   }, [filas, puedeSubir]);
 
-  const ocupadoSeleccion = confirmandoLote || descartando;
+  const ocupadoSeleccion = confirmandoLote || descartando || moviendo;
 
   const alternarCabecera = () => {
     if (ocupadoSeleccion) return;
@@ -409,6 +414,46 @@ export default function AlbaranesProveedorBandeja() {
     } finally {
       setSeleccion(new Set());
       setConfirmandoLote(false);
+      setRecarga((x) => x + 1);
+    }
+  };
+
+  const pedirCambioAlmacen = async (destino: { warehouseId: string; nombre: string }) => {
+    const ids = [...seleccion].slice(0, MAX_CONFIRMAR_LOTE);
+    if (!ids.length || moviendo) return;
+    setCambioAbierto(false);
+    const refs = ids.map((id) => filas.find((f) => f.albaranId === id)?.numeroProveedor?.trim() || id);
+    let extra = '';
+    try {
+      const plan = await comprobarCambioAlmacen(ids, destino.warehouseId);
+      if (plan.soltaran.length) {
+        const cuales = plan.soltaran.map((s) => s.numeroProveedor || s.albaranId).join(', ');
+        extra = ` Se quitará el pedido vinculado de: ${cuales}.`;
+      }
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se puede cambiar el almacén') });
+      return;
+    }
+    const origen = almacenNombre ?? 'este almacén';
+    const texto = ids.length === 1
+      ? `Mover el albarán ${refs[0]} de ${origen} a ${destino.nombre}.${extra}`
+      : `Mover los albaranes ${refs.join(', ')} de ${origen} a ${destino.nombre}.${extra}`;
+    const ok = await confirmar('Cambiar almacén', texto, { confirmarLabel: 'Mover' });
+    if (!ok) return;
+    setMoviendo(true);
+    setMensaje(null);
+    try {
+      const r = await cambiarAlmacenSeleccion(ids, destino.warehouseId);
+      setSeleccion(new Set());
+      const n = r.movidos.length;
+      setMensaje({
+        tipo: 'ok',
+        texto: n === 1 ? `1 albarán movido a ${destino.nombre}.` : `${n} albaranes movidos a ${destino.nombre}.`,
+      });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo cambiar el almacén') });
+    } finally {
+      setMoviendo(false);
       setRecarga((x) => x + 1);
     }
   };
@@ -836,6 +881,25 @@ export default function AlbaranesProveedorBandeja() {
                 isPhone && styles.btnTactil,
                 (seleccion.size === 0 || ocupadoSeleccion) && styles.btnDeshabilitado,
               ]}
+              onPress={() => setCambioAbierto(true)}
+              disabled={seleccion.size === 0 || ocupadoSeleccion}
+              accessibilityRole="button"
+              accessibilityLabel="Cambiar almacén"
+              accessibilityState={{ disabled: seleccion.size === 0 || ocupadoSeleccion, busy: moviendo }}
+            >
+              <MaterialIcons name="warehouse" size={18} color={colors.accent} />
+              <Text style={styles.btnSecundarioText}>
+                Cambiar almacén{seleccion.size ? ` (${seleccion.size})` : ''}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+          {puedeSubir ? (
+            <TouchableOpacity
+              style={[
+                styles.btnSecundario,
+                isPhone && styles.btnTactil,
+                (seleccion.size === 0 || ocupadoSeleccion) && styles.btnDeshabilitado,
+              ]}
               onPress={() => setDescarteIds([...seleccion])}
               disabled={seleccion.size === 0 || ocupadoSeleccion}
               accessibilityRole="button"
@@ -974,6 +1038,14 @@ export default function AlbaranesProveedorBandeja() {
           if (!descartando) setDescarteIds(null);
         }}
         onConfirmar={(motivo, comentario) => void aplicarDescarte(motivo, comentario)}
+      />
+      <CambiarAlmacenModal
+        visible={cambioAbierto}
+        excluirId={warehouseId}
+        onCerrar={() => {
+          if (!moviendo) setCambioAbierto(false);
+        }}
+        onElegir={(almacen) => void pedirCambioAlmacen(almacen)}
       />
     </View>
   );

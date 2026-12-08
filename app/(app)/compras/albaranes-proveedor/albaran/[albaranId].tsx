@@ -27,6 +27,7 @@ import {
 import { catalogoProductos, type SeleccionProducto } from '../../../../components/albaranes/SelectorProductoFormato';
 import { LineasRevision } from '../../../../components/albaranes/LineasRevision';
 import { DescartarAlbaranModal } from '../../../../components/albaranes/DescartarAlbaranModal';
+import { CambiarAlmacenModal } from '../../../../components/albaranes/CambiarAlmacenModal';
 import { IncidenciasAlbaran } from '../../../../components/albaranes/IncidenciasAlbaran';
 import { colors, fontFamily, fontSizes, radius, statusColors, typography } from '../../../../constants/theme';
 import { MIN_TOUCH, SPACING } from '../../../../constants/layout';
@@ -47,6 +48,9 @@ import {
   liberarEnvioAlbaran,
   recuperarAlbaran,
   sePuedeDescartar,
+  cambiarAlmacenAlbaran,
+  comprobarCambioAlmacen,
+  listarAlmacenesAlbaranes,
   crearIncidencia,
   enlazarPedido,
   faltasVisibles,
@@ -128,6 +132,9 @@ export default function AlbaranProveedorScreen() {
   const [visorAbierto, setVisorAbierto] = useState(true);
   const [descarteAbierto, setDescarteAbierto] = useState(false);
   const [descartando, setDescartando] = useState(false);
+  const [cambioAbierto, setCambioAbierto] = useState(false);
+  const [moviendo, setMoviendo] = useState(false);
+  const [nombresAlmacen, setNombresAlmacen] = useState<Record<string, string>>({});
 
   const seqRef = useRef(0);
   const enVueloRef = useRef(0);
@@ -764,6 +771,55 @@ export default function AlbaranProveedorScreen() {
     }
   };
 
+  useEffect(() => {
+    if (!puedeVer) return undefined;
+    let vivo = true;
+    listarAlmacenesAlbaranes()
+      .then((lista) => {
+        if (!vivo) return;
+        const mapa: Record<string, string> = {};
+        for (const a of lista) mapa[a.warehouseId] = a.nombre;
+        setNombresAlmacen(mapa);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [puedeVer]);
+
+  const nombreAlmacen = (id: string) => nombresAlmacen[id] || id;
+
+  const pedirCambioAlmacen = async (destino: { warehouseId: string; nombre: string }) => {
+    const actual = datosRef.current;
+    if (!actual || moviendo) return;
+    setCambioAbierto(false);
+    const ref = actual.albaran.numeroProveedor?.trim() || 'sin número';
+    let extra = '';
+    try {
+      const plan = await comprobarCambioAlmacen([actual.albaran.albaranId], destino.warehouseId);
+      if (plan.soltaran.length) extra = ' Se quitará el pedido vinculado porque es de otro almacén.';
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se puede cambiar el almacén') });
+      return;
+    }
+    const ok = await confirmar(
+      'Cambiar almacén',
+      `Mover el albarán ${ref} de ${nombreAlmacen(actual.albaran.warehouseId)} a ${destino.nombre}.${extra}`,
+      { confirmarLabel: 'Mover' },
+    );
+    if (!ok) return;
+    setMoviendo(true);
+    try {
+      const r = await cambiarAlmacenAlbaran(actual.albaran.albaranId, destino.warehouseId);
+      integrar(r, 'sustituir');
+      setMensaje({ tipo: 'ok', texto: `Movido a ${destino.nombre}.` });
+    } catch (e) {
+      setMensaje({ tipo: 'error', texto: errorMessage(e, 'No se pudo cambiar el almacén') });
+    } finally {
+      setMoviendo(false);
+    }
+  };
+
   const aplicarDescarte = async (motivo: Parameters<typeof descartarAlbaran>[1], comentario: string) => {
     const actual = datosRef.current;
     if (!actual || descartando) return;
@@ -896,6 +952,17 @@ export default function AlbaranProveedorScreen() {
       {al ? (
         <View style={styles.headerDerecha}>
           <EstadoAlbaranBadge estado={al.estado} />
+          {puedeSubir && sePuedeDescartar(al.estado) ? (
+            <TouchableOpacity
+              style={[styles.btnSecundario, isPhone && styles.btnTactil]}
+              onPress={() => setCambioAbierto(true)}
+              disabled={moviendo || descartando}
+              accessibilityLabel="Cambiar almacén"
+            >
+              <MaterialIcons name="warehouse" size={16} color={colors.accent} />
+              {isPhone ? null : <Text style={styles.btnSecundarioText}>Cambiar almacén</Text>}
+            </TouchableOpacity>
+          ) : null}
           {puedeSubir && sePuedeDescartar(al.estado) ? (
             <TouchableOpacity
               style={[styles.btnSecundario, isPhone && styles.btnTactil]}
@@ -1045,6 +1112,16 @@ export default function AlbaranProveedorScreen() {
             Descartado: {etiquetaMotivoDescarte(al.descarte.motivo)}
             {al.descarte.comentario ? `. ${al.descarte.comentario}` : ''}
           </Text>
+        </View>
+      ) : null}
+
+      {al.cambiosAlmacen?.length ? (
+        <View style={styles.historial}>
+          {al.cambiosAlmacen.map((c) => (
+            <Text key={`${c.fecha}-${c.hacia}`} style={styles.historialTexto}>
+              {`Movido de ${nombreAlmacen(c.desde)} a ${nombreAlmacen(c.hacia)} · ${formatCreadoEn(c.fecha)}${c.usuario ? ` · ${c.usuario}` : ''}`}
+            </Text>
+          ))}
         </View>
       ) : null}
 
@@ -1298,6 +1375,14 @@ export default function AlbaranProveedorScreen() {
         }}
         onConfirmar={(motivo, comentario) => void aplicarDescarte(motivo, comentario)}
       />
+      <CambiarAlmacenModal
+        visible={cambioAbierto}
+        excluirId={al?.warehouseId ?? null}
+        onCerrar={() => {
+          if (!moviendo) setCambioAbierto(false);
+        }}
+        onElegir={(destino) => void pedirCambioAlmacen(destino)}
+      />
     </View>
   );
 }
@@ -1349,6 +1434,8 @@ const styles = StyleSheet.create({
     color: colors.textStrong,
   },
   headerSubtitle: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: colors.textMuted, marginTop: 2 },
+  historial: { gap: 2 },
+  historialTexto: { fontSize: fontSizes[12], fontFamily: fontFamily.regular, color: colors.textSecondary },
   headerDerecha: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
   scrollApilado: { padding: SPACING.lg, paddingBottom: SPACING.xl, gap: SPACING.md },
   cuerpoFila: { flex: 1, minHeight: 0, flexDirection: 'row' },

@@ -662,6 +662,15 @@ export function aResumen(meta) {
         estadoAnterior: nulo(meta.estadoAnterior),
       }
       : null,
+    cambiosAlmacen: (Array.isArray(meta.cambiosAlmacen) ? meta.cambiosAlmacen : [])
+      .filter((c) => c && c.desde && c.hacia && c.fecha)
+      .slice(-20)
+      .map((c) => ({
+        desde: String(c.desde),
+        hacia: String(c.hacia),
+        usuario: nulo(c.usuario),
+        fecha: String(c.fecha),
+      })),
   };
 }
 
